@@ -14,6 +14,13 @@ import { IParametersRegistry } from "./IParametersRegistry.sol";
 import { IStakingModule } from "./IStakingModule.sol";
 import { IStETH } from "./IStETH.sol";
 
+// The values 0 and 1 preserve entries in the former isValidatorWithdrawn mapping.
+enum KeyStatus {
+    NONE,
+    WITHDRAWN,
+    EXITED
+}
+
 struct NodeOperator {
     // All the counters below are used together e.g. in the _updateDepositableValidatorsCount
     /* 1 */ uint32 totalAddedKeys; // @dev increased and decreased when removed
@@ -24,7 +31,7 @@ struct NodeOperator {
     /* 1 */ uint32 depositableValidatorsCount; // @dev any value
     /* 1 */ uint32 targetLimit;
     /* 1 */ uint8 targetLimitMode;
-    /* 2 */ uint32 totalExitedKeys; // @dev only increased except for the unsafe updates
+    /* 2 */ uint32 totalExitedKeys; // @dev only increased after migration
     /* 2 */ uint32 enqueuedCount; // Tracks how many places are occupied by the node operator's keys in the queue.
     /* 2 */ address managerAddress;
     /* 3 */ address proposedManagerAddress;
@@ -71,6 +78,7 @@ interface IBaseModule is IStakingModule, IAccessControlEnumerable, IAssetRecover
         uint256 targetValidatorsCount
     );
     event ValidatorWithdrawn(uint256 indexed nodeOperatorId, uint256 keyIndex, bytes pubkey);
+    event ValidatorExited(uint256 indexed nodeOperatorId, uint256 indexed keyIndex);
     event NodeOperatorBalanceUpdated(uint256 indexed operatorId, uint256 balanceWei);
     event ValidatorSlashingReported(uint256 indexed nodeOperatorId, uint256 keyIndex, bytes pubkey);
     event SlashingSettleDeadlineChanged(uint256 indexed nodeOperatorId, uint256 deadline);
@@ -121,6 +129,7 @@ interface IBaseModule is IStakingModule, IAccessControlEnumerable, IAssetRecover
     error ZeroExitBalance();
     error SlashingPenaltyIsNotApplicable();
     error ValidatorAlreadyWithdrawn();
+    error ValidatorAlreadyExited();
 
     error InvalidAmount();
     error InvalidInput();
@@ -392,8 +401,7 @@ interface IBaseModule is IStakingModule, IAccessControlEnumerable, IAssetRecover
     function getSlashingSettleDeadline(uint256 nodeOperatorId) external view returns (uint256);
 
     /// @notice Returns tracked operator balance (active validator base stake plus tracked extra).
-    /// @dev The tracked extra is intentionally monotonic for active validators and is reduced on withdrawal reporting,
-    ///      not on intermediate balance decreases, so the value serves both top-up allocation and withdrawal penalty accounting.
+    /// @dev A key stops contributing to the balance when its exit is recorded.
     /// @param nodeOperatorId ID of the Node Operator
     function getNodeOperatorBalance(uint256 nodeOperatorId) external view returns (uint256);
 
@@ -432,6 +440,18 @@ interface IBaseModule is IStakingModule, IAccessControlEnumerable, IAssetRecover
     /// @param keyIndex Index of the key in the Node Operator's keys storage
     /// @param timeToWithdrawable Time left until the slashed key becomes withdrawable on the Consensus Layer
     function reportValidatorSlashing(uint256 nodeOperatorId, uint256 keyIndex, uint256 timeToWithdrawable) external;
+
+    /// @notice Report that a deposited key has a scheduled exit on the Consensus Layer.
+    /// @dev Only the Verifier can call this. Reverts if the key is already exited or withdrawn.
+    /// @param nodeOperatorId ID of the Node Operator
+    /// @param keyIndex Index of the key in the Node Operator's keys storage
+    function reportValidatorExited(uint256 nodeOperatorId, uint256 keyIndex) external;
+
+    /// @notice Get the recorded exit or withdrawal status of a signing key.
+    /// @param nodeOperatorId ID of the Node Operator
+    /// @param keyIndex Index of the key in the Node Operator's keys storage
+    /// @return status The recorded status. NONE may also indicate an unused key.
+    function getKeyStatus(uint256 nodeOperatorId, uint256 keyIndex) external view returns (KeyStatus status);
 
     /// @notice Get cumulative top-up amounts allocated to Node Operator keys (above MIN_ACTIVATION_BALANCE)
     /// @param nodeOperatorId ID of the Node Operator

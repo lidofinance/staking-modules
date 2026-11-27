@@ -162,26 +162,18 @@ abstract contract StakingRouterIntegrationTestBase is ModuleTypeBase {
         );
 
         NodeOperator memory no = module.getNodeOperator(noId);
-        assertEq(no.totalExitedKeys, newExited);
+        assertEq(no.totalExitedKeys, exitedKeysBefore);
     }
 
     function test_getStakingModuleSummary() public assertInvariants {
         (uint256 noId, uint256 keysCount) = integrationHelpers.getDepositableNodeOperator(nextAddress());
 
         IStakingRouter.StakingModuleSummary memory summaryOld = stakingRouter.getStakingModuleSummary(moduleId);
+        uint256 keyIndex = module.getNodeOperator(noId).totalDepositedKeys;
 
         hugeDeposit();
-
         uint256 depositedDelta = moduleDepositWithNoGasMetering(keysCount);
-
-        uint256 exitedKeysBefore = module.getNodeOperator(noId).totalExitedKeys;
-        uint256 newExited = exitedKeysBefore + 1;
-        vm.prank(agent);
-        stakingRouter.reportStakingModuleExitedValidatorsCountByNodeOperator(
-            moduleId,
-            _encodeNodeOperatorId(noId),
-            _encodeUint128Value(newExited)
-        );
+        _reportValidatorExited(noId, keyIndex);
 
         IStakingRouter.StakingModuleSummary memory summary = stakingRouter.getStakingModuleSummary(moduleId);
         assertEq(summary.totalExitedValidators, summaryOld.totalExitedValidators + 1);
@@ -201,12 +193,7 @@ abstract contract StakingRouterIntegrationTestBase is ModuleTypeBase {
         hugeDeposit();
         moduleDepositWithNoGasMetering(keysCount);
 
-        vm.prank(agent);
-        stakingRouter.reportStakingModuleExitedValidatorsCountByNodeOperator(
-            moduleId,
-            _encodeNodeOperatorId(noId),
-            _encodeUint128Value(++exited)
-        );
+        _reportValidatorExited(noId, depositedValidatorsBefore);
 
         IStakingRouter.NodeOperatorSummary memory summary = stakingRouter.getNodeOperatorSummary(moduleId, noId);
         assertEq(summary.targetLimitMode, 0);
@@ -214,51 +201,33 @@ abstract contract StakingRouterIntegrationTestBase is ModuleTypeBase {
         assertEq(summary.stuckValidatorsCount, 0);
         assertEq(summary.refundedValidatorsCount, 0);
         assertEq(summary.stuckPenaltyEndTimestamp, 0);
-        assertEq(summary.totalExitedValidators, exited);
+        assertEq(summary.totalExitedValidators, exited + 1);
         uint256 depositedDelta = summary.totalDepositedValidators - depositedValidatorsBefore;
         assertGt(depositedDelta, 0);
         assertEq(summary.depositableValidatorsCount + depositedDelta, depositableValidatorsCount);
     }
 
-    function test_unsafeSetExitedValidatorsCount() public assertInvariants {
-        hugeDeposit();
-        uint256 noId;
-        uint256 keysCount;
-        uint256 exited;
-
-        for (;;) {
-            (noId, keysCount) = integrationHelpers.getDepositableNodeOperator(nextAddress());
-            moduleDepositWithNoGasMetering(keysCount);
-            NodeOperator memory no = module.getNodeOperator(noId);
-            /// we need to be sure there are more than 1 keys for further checks
-            if (no.totalDepositedKeys > 1) {
-                exited = no.totalExitedKeys;
-                break;
-            }
-        }
-
-        vm.prank(agent);
-        stakingRouter.reportStakingModuleExitedValidatorsCountByNodeOperator(
-            moduleId,
-            _encodeNodeOperatorId(noId),
-            _encodeUint128Value(++exited)
-        );
-
+    function test_unsafeSetExitedValidatorsCount() public {
+        (uint256 noId, ) = integrationHelpers.getDepositableNodeOperator(nextAddress());
+        uint256 exited = module.getNodeOperator(noId).totalExitedKeys;
         IStakingRouter.StakingModule memory moduleInfo = stakingRouter.getStakingModule(moduleId);
-
-        uint256 unsafeExited = exited;
-
+        (uint256 totalExited, , ) = module.getStakingModuleSummary();
         IStakingRouter.ValidatorsCountsCorrection memory correction = IStakingRouter.ValidatorsCountsCorrection({
             currentModuleExitedValidatorsCount: moduleInfo.exitedValidatorsCount,
             currentNodeOperatorExitedValidatorsCount: exited,
-            // dirty hack since prev call does not update total counts
-            newModuleExitedValidatorsCount: moduleInfo.exitedValidatorsCount,
-            newNodeOperatorExitedValidatorsCount: unsafeExited
+            newModuleExitedValidatorsCount: totalExited,
+            newNodeOperatorExitedValidatorsCount: exited
         });
+
         vm.prank(agent);
         stakingRouter.unsafeSetExitedValidatorsCount(moduleId, noId, false, correction);
+        assertEq(module.getNodeOperator(noId).totalExitedKeys, exited);
+    }
 
-        assertEq(module.getNodeOperator(noId).totalExitedKeys, unsafeExited);
+    function _reportValidatorExited(uint256 noId, uint256 keyIndex) internal {
+        address verifier = module.getRoleMember(module.VERIFIER_ROLE(), 0);
+        vm.prank(verifier);
+        module.reportValidatorExited(noId, keyIndex);
     }
 
     function _getExpectedRouterDepositRequestCount() internal returns (uint256 expected) {

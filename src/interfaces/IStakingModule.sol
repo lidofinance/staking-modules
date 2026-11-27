@@ -107,7 +107,8 @@ interface IStakingModule {
         bytes calldata vettedSigningKeysCounts
     ) external;
 
-    /// @notice Updates the number of the validators in the EXITED state for node operator with given id
+    /// @notice Legacy StakingRouter callback for reporting exited validator counts by node operator.
+    /// @dev No-op in this repository. Modules account for exits from per-key proofs.
     /// @param nodeOperatorIds Packed array of the node operators id
     /// @param exitedValidatorsCounts Packed array of the new number of EXITED validators for the node operators
     function updateExitedValidatorsCount(
@@ -128,8 +129,8 @@ interface IStakingModule {
         uint256 targetLimit
     ) external;
 
-    /// @notice Unsafely updates the number of validators in the EXITED/STUCK states for node operator with given id
-    ///      'unsafely' means that this method can both increase and decrease exited and stuck counters
+    /// @notice Legacy StakingRouter callback for correcting a node operator's exited validator count.
+    /// @dev No-op in this repository. Modules account for exits from per-key proofs.
     /// @param _nodeOperatorId Id of the node operator
     /// @param _exitedValidatorsCount New number of EXITED validators for the node operator
     function unsafeUpdateValidatorsCount(uint256 _nodeOperatorId, uint256 _exitedValidatorsCount) external;
@@ -169,9 +170,14 @@ interface IStakingModule {
 
 interface IStakingModuleV2 {
     /// @notice Returns the total tracked stake of the module in wei.
-    /// @dev This is the sum of the activation base for active validators and tracked extra stake.
-    ///      The tracked extra is intentionally reduced on withdrawal reporting rather than on intermediate validator balance decreases.
+    /// @dev This is the activation base for deposited keys without a recorded exit plus tracked extra stake.
     function getTotalModuleStake() external view returns (uint256 totalModuleStakeWei);
+
+    /// @notice Returns the number of deposited keys without a recorded exit.
+    /// @dev The router uses this count to estimate top-up capacity for 0x02 modules. The count includes keys awaiting
+    ///      activation and keys with no remaining top-up headroom.
+    /// @return keysCount Deposited keys minus keys with a recorded exit.
+    function getTopUpCapacity() external view returns (uint256 keysCount);
 
     /// @notice Validates that provided keys belong to the corresponding operators in the module and calculates deposit allocations for top-up
     /// @dev Reverts if any key doesn't belong to the module or data is invalid

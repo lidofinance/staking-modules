@@ -503,20 +503,12 @@ abstract contract ModuleStakingRouterAccessControl is ModuleFixtures {
         module.onWithdrawalCredentialsChanged();
     }
 
-    function test_stakingRouterRole_unsafeUpdateValidatorsCountRole() public {
-        uint256 noId = createNodeOperator();
+    function test_stakingRouterRole_unsafeUpdateValidatorsCount_revert() public {
         bytes32 role = module.STAKING_ROUTER_ROLE();
-        vm.prank(admin);
-        module.grantRole(role, actor);
 
-        uint256 nonce = module.getNonce();
-
-        vm.expectEmit(address(module));
-        emit IBaseModule.ExitedSigningKeysCountChanged(noId, 0);
-        vm.prank(actor);
-        module.unsafeUpdateValidatorsCount(noId, 0);
-
-        assertEq(module.getNonce(), nonce);
+        vm.prank(stranger);
+        expectRoleRevert(stranger, role);
+        module.unsafeUpdateValidatorsCount(0, 0);
     }
 
     function test_stakingRouterRole_unvetKeys() public {
@@ -541,7 +533,7 @@ abstract contract ModuleStakingRouterAccessControl is ModuleFixtures {
 
 abstract contract ModuleMisc is ModuleFixtures {
     function test_getInitializedVersion() public view virtual {
-        assertEq(module.getInitializedVersion(), 3);
+        assertEq(module.getInitializedVersion(), 4);
     }
 
     function test_updateDepositInfo_NodeOperatorDoesNotRevertOrChangeNonce() public assertInvariants {

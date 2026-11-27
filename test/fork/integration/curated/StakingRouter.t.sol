@@ -238,7 +238,8 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
     }
 
     function test_routerTopUp_slashedKeyIsNotAllocated() public whenUpgradedToV2 whenGloasVerifier assertInvariants {
-        (uint256 noId, ) = _addDepositedNodeOperator();
+        // The second key keeps the module eligible for a router allocation after the first key exits.
+        uint256 noId = integrationHelpers.addDepositedNodeOperator(nextAddress(), 2);
         _enableTopUpAllocation(noId);
         assertEq(
             _topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP),
@@ -275,7 +276,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
     }
 
     function test_routerTopUp_withdrawnKeyIsNotAllocated() public whenUpgradedToV2 whenGloasVerifier assertInvariants {
-        (uint256 noId, ) = _addDepositedNodeOperator();
+        uint256 noId = integrationHelpers.addDepositedNodeOperator(nextAddress(), 2);
         _enableTopUpAllocation(noId);
         assertEq(
             _topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP),

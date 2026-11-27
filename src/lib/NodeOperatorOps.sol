@@ -5,7 +5,7 @@ pragma solidity 0.8.33;
 
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 
-import { IBaseModule, NodeOperator, NodeOperatorManagementProperties } from "../interfaces/IBaseModule.sol";
+import { IBaseModule, KeyStatus, NodeOperator, NodeOperatorManagementProperties } from "../interfaces/IBaseModule.sol";
 import { FORCED_TARGET_LIMIT_MODE_ID } from "../interfaces/IStakingModule.sol";
 import { IAccounting } from "../interfaces/IAccounting.sol";
 import { IParametersRegistry } from "../interfaces/IParametersRegistry.sol";
@@ -16,6 +16,7 @@ import { ValidatorBalanceLimits } from "./ValidatorBalanceLimits.sol";
 import { KeyPointerLib } from "./KeyPointerLib.sol";
 import { TransientUintUintMap, TransientUintUintMapLib } from "./TransientUintUintMapLib.sol";
 import { SigningKeys } from "./SigningKeys.sol";
+import { StakeTracker } from "./StakeTracker.sol";
 
 /// @dev External deployment-linked library used by BaseModule-compatible modules
 ///      to reduce bytecode size.
@@ -80,29 +81,38 @@ library NodeOperatorOps {
         emit IBaseModule.TargetValidatorsCountChanged(nodeOperatorId, targetLimitMode, targetLimit);
     }
 
-    function updateExitedValidatorsCount(
-        ModuleLinearStorage.BaseModuleStorage storage $,
-        bytes calldata nodeOperatorIds,
-        bytes calldata exitedValidatorsCounts
-    ) external {
-        uint256 operatorsInReport = ValidatorCountsReport.safeCountOperators(nodeOperatorIds, exitedValidatorsCounts);
+    /// @dev Seeds the exited counters from per-key withdrawals when switching away from oracle counts.
+    function migrateExitedValidatorsCount(ModuleLinearStorage.BaseModuleStorage storage $) external {
+        uint64 totalWithdrawn;
+        uint256 nodeOperatorsCount = $.nodeOperatorsCount;
+        for (uint256 nodeOperatorId; nodeOperatorId < nodeOperatorsCount; ++nodeOperatorId) {
+            NodeOperator storage no = $.nodeOperators[nodeOperatorId];
+            uint32 withdrawn = no.totalWithdrawnKeys;
+            totalWithdrawn += withdrawn;
+            if (no.totalExitedKeys == withdrawn) continue;
 
-        for (uint256 i = 0; i < operatorsInReport; ++i) {
-            (uint256 nodeOperatorId, uint256 exitedValidatorsCount) = ValidatorCountsReport.next(
-                nodeOperatorIds,
-                exitedValidatorsCounts,
-                i
-            );
-            _updateExitedValidatorsCount($, nodeOperatorId, exitedValidatorsCount, false);
+            no.totalExitedKeys = withdrawn;
+            emit IBaseModule.ExitedSigningKeysCountChanged(nodeOperatorId, withdrawn);
         }
+
+        $.totalExitedValidators = totalWithdrawn;
     }
 
-    function unsafeUpdateValidatorsCount(
+    function reportValidatorExited(
         ModuleLinearStorage.BaseModuleStorage storage $,
         uint256 nodeOperatorId,
-        uint256 exitedValidatorsCount
+        uint256 keyIndex
     ) external {
-        _updateExitedValidatorsCount($, nodeOperatorId, exitedValidatorsCount, true);
+        _onlyExistingNodeOperator(nodeOperatorId, $.nodeOperatorsCount);
+        if (keyIndex >= $.nodeOperators[nodeOperatorId].totalDepositedKeys)
+            revert IBaseModule.SigningKeysInvalidOffset();
+
+        uint256 pointer = KeyPointerLib.keyPointer(nodeOperatorId, keyIndex);
+        if ($.keyStatus[pointer] != KeyStatus.NONE) revert IBaseModule.ValidatorAlreadyExited();
+
+        $.keyStatus[pointer] = KeyStatus.EXITED;
+        StakeTracker.recordValidatorExit($, nodeOperatorId, pointer);
+        emit IBaseModule.ValidatorExited(nodeOperatorId, keyIndex);
     }
 
     function decreaseVettedSigningKeysCount(
@@ -338,9 +348,8 @@ library NodeOperatorOps {
         TransientUintUintMap reservedByKey = TransientUintUintMapLib.create();
         for (uint256 i; i < len; ++i) {
             uint256 pointer = KeyPointerLib.keyPointer(operatorIds[i], keyIndices[i]);
-            // Withdrawn and slashed keys must not receive new top-ups, but returning zero keeps CSM queue cleanup
-            // working for stale or rewound head items.
-            if ($.isValidatorWithdrawn[pointer]) continue;
+            // Return zero for terminal or slashed keys so CSM can dequeue stale or rewound head items.
+            if ($.keyStatus[pointer] != KeyStatus.NONE) continue;
             if ($.isValidatorSlashed[pointer]) continue;
 
             if (isTargetLimitReached($.nodeOperators[operatorIds[i]])) continue;
@@ -395,32 +404,6 @@ library NodeOperatorOps {
                 nodeOperatorIds[i] = offset++;
             }
         }
-    }
-
-    function _updateExitedValidatorsCount(
-        ModuleLinearStorage.BaseModuleStorage storage $,
-        uint256 nodeOperatorId,
-        uint256 exitedValidatorsCount,
-        bool allowDecrease
-    ) internal {
-        _onlyExistingNodeOperator(nodeOperatorId, $.nodeOperatorsCount);
-        NodeOperator storage no = $.nodeOperators[nodeOperatorId];
-        if (exitedValidatorsCount > no.totalDepositedKeys) revert IBaseModule.InvalidInput();
-        if (!allowDecrease && exitedValidatorsCount < no.totalExitedKeys) revert IBaseModule.InvalidInput();
-
-        unchecked {
-            // @dev Invariant sum(no.totalExitedKeys for no in nos) == totalExitedValidators.
-            // `totalExitedValidators` accumulates the same uint32 per-operator counts, so pushing
-            // the new value through uint64 preserves the exact result.
-            // forge-lint: disable-next-item(unsafe-typecast)
-            $.totalExitedValidators = ($.totalExitedValidators - no.totalExitedKeys) + uint64(exitedValidatorsCount);
-        }
-        // Each node operator stores its exited count in a uint32 slot; `exitedValidatorsCount`
-        // is validated against `totalDepositedKeys` (also uint32), so the cast is safe.
-        // forge-lint: disable-next-line(unsafe-typecast)
-        no.totalExitedKeys = uint32(exitedValidatorsCount);
-
-        emit IBaseModule.ExitedSigningKeysCountChanged(nodeOperatorId, exitedValidatorsCount);
     }
 
     function _onlyExistingNodeOperator(uint256 nodeOperatorId, uint256 nodeOperatorsCount) internal pure {
