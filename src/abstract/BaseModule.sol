@@ -11,7 +11,7 @@ import { IStETH } from "../interfaces/IStETH.sol";
 import { IParametersRegistry } from "../interfaces/IParametersRegistry.sol";
 import { IAccounting } from "../interfaces/IAccounting.sol";
 import { IExitPenalties } from "../interfaces/IExitPenalties.sol";
-import { NodeOperator, NodeOperatorManagementProperties, WithdrawnValidatorInfo } from "../interfaces/IBaseModule.sol";
+import { KeyStatus, NodeOperator, NodeOperatorManagementProperties, WithdrawnValidatorInfo } from "../interfaces/IBaseModule.sol";
 import { IBaseModule } from "../interfaces/IBaseModule.sol";
 
 import { SigningKeys } from "../lib/SigningKeys.sol";
@@ -233,25 +233,20 @@ abstract contract BaseModule is
         STETH.transferShares(FEE_DISTRIBUTOR, totalShares);
     }
 
-    /// @dev exitedValidatorsCount is not used inside the module, but SR still expects this data to be stored and
-    /// returned. The method should be removed once there are no legacy modules in the Lido protocol and SR no longer
-    /// calls this method.
     /// @inheritdoc IStakingModule
     function updateExitedValidatorsCount(
-        bytes calldata nodeOperatorIds,
-        bytes calldata exitedValidatorsCounts
-    ) external {
+        bytes calldata /* nodeOperatorIds */,
+        bytes calldata /* exitedValidatorsCounts */
+    ) external view {
         _checkStakingRouterRole();
-        NodeOperatorOps.updateExitedValidatorsCount(_baseStorage(), nodeOperatorIds, exitedValidatorsCounts);
     }
 
-    /// @dev exitedValidatorsCount is not used inside the module, but SR still expects this data to be stored and
-    /// returned. The method should be removed once there are no legacy modules in the Lido protocol and SR no longer
-    /// calls this method.
     /// @inheritdoc IStakingModule
-    function unsafeUpdateValidatorsCount(uint256 nodeOperatorId, uint256 exitedValidatorsCount) external {
+    function unsafeUpdateValidatorsCount(
+        uint256 /* nodeOperatorId */,
+        uint256 /* exitedValidatorsCount */
+    ) external view {
         _checkStakingRouterRole();
-        NodeOperatorOps.unsafeUpdateValidatorsCount(_baseStorage(), nodeOperatorId, exitedValidatorsCount);
     }
 
     /// @inheritdoc IStakingModule
@@ -351,7 +346,7 @@ abstract contract BaseModule is
 
         uint256 pointer = KeyPointerLib.keyPointer(nodeOperatorId, keyIndex);
 
-        if ($.isValidatorWithdrawn[pointer]) revert SlashingPenaltyIsNotApplicable();
+        if ($.keyStatus[pointer] == KeyStatus.WITHDRAWN) revert SlashingPenaltyIsNotApplicable();
 
         if (!$.isValidatorSlashed[pointer]) {
             $.isValidatorSlashed[pointer] = true;
@@ -379,6 +374,13 @@ abstract contract BaseModule is
     function reportRegularWithdrawnValidator(WithdrawnValidatorInfo calldata info) external {
         _checkRole(REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE);
         _reportWithdrawnValidator(info, false);
+    }
+
+    /// @inheritdoc IBaseModule
+    function reportValidatorExited(uint256 nodeOperatorId, uint256 keyIndex) external {
+        _checkVerifierRole();
+        NodeOperatorOps.reportValidatorExited(_baseStorage(), nodeOperatorId, keyIndex);
+        _incrementModuleNonce();
     }
 
     /// @inheritdoc IBaseModule
@@ -456,8 +458,13 @@ abstract contract BaseModule is
 
     /// @inheritdoc IBaseModule
     function isValidatorWithdrawn(uint256 nodeOperatorId, uint256 keyIndex) external view returns (bool) {
+        return getKeyStatus(nodeOperatorId, keyIndex) == KeyStatus.WITHDRAWN;
+    }
+
+    /// @inheritdoc IBaseModule
+    function getKeyStatus(uint256 nodeOperatorId, uint256 keyIndex) public view returns (KeyStatus) {
         _onlyValidKeyIndex(nodeOperatorId, keyIndex);
-        return _baseStorage().isValidatorWithdrawn[KeyPointerLib.keyPointer(nodeOperatorId, keyIndex)];
+        return _baseStorage().keyStatus[KeyPointerLib.keyPointer(nodeOperatorId, keyIndex)];
     }
 
     /// @inheritdoc IStakingModule
@@ -604,8 +611,13 @@ abstract contract BaseModule is
     }
 
     /// @inheritdoc IStakingModuleV2
-    function getTotalModuleStake() public view override returns (uint256) {
+    function getTotalModuleStake() external view returns (uint256) {
         return StakeTracker.getTotalModuleStake(_baseStorage());
+    }
+
+    /// @inheritdoc IStakingModuleV2
+    function getTopUpCapacity() external view returns (uint256) {
+        return StakeTracker.getNonExitedKeysCount(_baseStorage());
     }
 
     /// @inheritdoc IBaseModule
@@ -632,17 +644,13 @@ abstract contract BaseModule is
     function _reportWithdrawnValidator(WithdrawnValidatorInfo memory info, bool slashed) internal {
         WithdrawnValidatorLib.PenaltyBasis memory penaltyBasis = _getWithdrawalPenaltyBasis(info);
 
-        uint256 trackedBalanceDecrease = WithdrawnValidatorLib.processValidator({
+        WithdrawnValidatorLib.processWithdrawal({
             penaltyBasis: penaltyBasis,
             info: info,
             slashed: slashed,
             $: _baseStorage()
         });
 
-        unchecked {
-            ++_baseStorage().totalWithdrawnValidators;
-        }
-        StakeTracker.decreaseOperatorBalance(_baseStorage(), info.nodeOperatorId, trackedBalanceDecrease);
         _updateDepositableValidatorsCount({ nodeOperatorId: info.nodeOperatorId, incrementNonceIfUpdated: false });
 
         _incrementModuleNonce();

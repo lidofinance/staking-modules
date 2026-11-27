@@ -13,7 +13,7 @@ import { Strings } from "@openzeppelin/contracts/utils/Strings.sol";
 import { Batch } from "src/lib/DepositQueueLib.sol";
 import { CSModule } from "src/CSModule.sol";
 import { IBondCurve } from "src/interfaces/IBondCurve.sol";
-import { IBaseModule, NodeOperator, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
+import { IBaseModule, KeyStatus, NodeOperator, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
 import { ExitPenaltyInfo, MarkedUint248 } from "src/interfaces/IExitPenalties.sol";
 import { ITopUpQueueLib } from "src/lib/TopUpQueueLib.sol";
 import { ICSModule } from "src/interfaces/ICSModule.sol";
@@ -356,50 +356,7 @@ contract CsmInitialize is CSMCommon {
         assertTrue(csm.hasRole(csm.DEFAULT_ADMIN_ROLE(), address(this)));
         assertEq(csm.getRoleMemberCount(csm.DEFAULT_ADMIN_ROLE()), 1);
         assertTrue(csm.isPaused());
-        assertEq(csm.getInitializedVersion(), 3);
-    }
-
-    function test_finalizeUpgradeV3_ClearsFreeSlotsAndDisablesTopUpQueue() public {
-        CSModule csm = new CSModule({
-            moduleType: "community-staking-module",
-            lidoLocator: address(locator),
-            parametersRegistry: address(parametersRegistry),
-            accounting: address(accounting),
-            exitPenalties: address(exitPenalties)
-        });
-
-        _enableInitializers(address(csm));
-
-        bytes32 slot1 = bytes32(uint256(1));
-        vm.store(address(csm), slot1, bytes32(uint256(1)));
-
-        csm.finalizeUpgradeV3();
-
-        assertEq(vm.load(address(csm), slot1), bytes32(0));
-
-        (bool active, uint256 limit, uint256 length, uint256 head) = csm.getTopUpQueue();
-        assertFalse(active);
-        assertEq(limit, 0);
-        assertEq(length, 0);
-        assertEq(head, 0);
-        assertEq(csm.getInitializedVersion(), 3);
-    }
-
-    function test_finalizeUpgradeV3_RevertWhen_calledTwice() public {
-        CSModule csm = new CSModule({
-            moduleType: "community-staking-module",
-            lidoLocator: address(locator),
-            parametersRegistry: address(parametersRegistry),
-            accounting: address(accounting),
-            exitPenalties: address(exitPenalties)
-        });
-
-        _enableInitializers(address(csm));
-
-        csm.finalizeUpgradeV3();
-
-        vm.expectRevert(Initializable.InvalidInitialization.selector);
-        csm.finalizeUpgradeV3();
+        assertEq(csm.getInitializedVersion(), 4);
     }
 
     function test_initialize_RevertWhen_ZeroAdminAddress() public {
@@ -1097,6 +1054,25 @@ contract CSMTopUpQueue is CSMCommon {
         });
 
         assertEq(allocations, UintArr(4 ether));
+    }
+
+    function test_topUp_exitedHeadKeyIsDequeuedAtZeroBudget() public {
+        uint256 noId = createNodeOperator(1);
+        csm.obtainDepositData(1, "");
+        csm.reportValidatorExited(noId, 0);
+        bytes memory pubkey = csm.getSigningKeys(noId, 0, 1);
+
+        uint256[] memory allocations = csm.allocateDeposits({
+            maxDepositAmount: 0,
+            pubkeys: BytesArr(pubkey),
+            keyIndices: UintArr(0),
+            operatorIds: UintArr(noId),
+            topUpLimits: UintArr(2 ether)
+        });
+
+        assertEq(allocations, UintArr(0));
+        assertEq(_getTopUpQueueLength(), 0);
+        assertFalse(csm.isValidatorWithdrawn(noId, 0));
     }
 
     function test_topUp_emitsKeyAllocatedBalanceChanged() public {
@@ -2151,9 +2127,14 @@ contract CSMGetNodeOperator is ModuleGetNodeOperator, CSMCommon {}
 
 contract CSMUpdateTargetValidatorsLimits is ModuleUpdateTargetValidatorsLimits, CSMCommon {}
 
-contract CSMUpdateExitedValidatorsCount is ModuleUpdateExitedValidatorsCount, CSMCommon {}
+contract CSMProofBasedExitAccounting is ModuleProofBasedExitAccounting, ModuleUpdateExitedValidatorsCount, CSMCommon {}
 
-contract CSMUnsafeUpdateValidatorsCount is ModuleUnsafeUpdateValidatorsCount, CSMCommon {}
+contract CSM0x02ProofBasedExitAccounting is CSMProofBasedExitAccounting {
+    function setUp() public override {
+        topUpQueueLimit = 3;
+        super.setUp();
+    }
+}
 
 contract CSMReportGeneralDelayedPenalty is ModuleReportGeneralDelayedPenalty, CSMCommon {
     function test_reportGeneralDelayedPenalty_UpdatesDepositableAfterUnlock_EmitsBatchEnqueued()
@@ -2753,7 +2734,7 @@ contract CSMRecoverERC20 is ModuleRecoverERC20, CSMCommon {}
 
 contract CSMMisc is ModuleMisc, CSMCommon {
     function test_getInitializedVersion() public view override {
-        assertEq(module.getInitializedVersion(), 3);
+        assertEq(module.getInitializedVersion(), 4);
     }
 
     function test_updateDepositInfo_updatesDepositable() public assertInvariants {

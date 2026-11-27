@@ -41,7 +41,7 @@ contract CSModule is ICSModule, BaseModule {
     bytes32 private constant CSMODULE_STORAGE_LOCATION =
         0x48912ff6aecfe3259bdc07bbe67306543da3ba7172b1471bf49b659c3f4c6d00;
 
-    uint64 internal constant INITIALIZED_VERSION = 3;
+    uint64 internal constant INITIALIZED_VERSION = 4;
 
     constructor(
         bytes32 moduleType,
@@ -62,16 +62,10 @@ contract CSModule is ICSModule, BaseModule {
         _initTopUpQueue(topUpQueueLimit);
     }
 
-    /// @dev This method is expected to be called only when the contract is upgraded from version 2 to version 3 for the existing version 2 deployment.
-    ///      If the version 3 contract is deployed from scratch, the `initialize` method should be used instead.
-    ///      To prevent possible frontrun this method should strictly be called in the same TX as the upgrade transaction and should not be called separately.
-    function finalizeUpgradeV3() external reinitializer(INITIALIZED_VERSION) {
-        BaseModuleStorage storage $ = _baseStorage();
-        // NOTE: Don't call `_initTopUpQueue` because it is disabled by default and existing CSM deployment can only support 0x01 validators mode.
-
-        // The next statement writes to slot `1` replacing old QueueLib.Queue struct pointers.
-        $.totalWithdrawnValidators = 0;
-        $.upToDateOperatorDepositInfoCount = $.nodeOperatorsCount;
+    /// @inheritdoc ICSModule
+    function finalizeUpgradeV4() external reinitializer(INITIALIZED_VERSION) {
+        NodeOperatorOps.migrateExitedValidatorsCount(_baseStorage());
+        _incrementModuleNonce();
     }
 
     /// @inheritdoc IBaseModule

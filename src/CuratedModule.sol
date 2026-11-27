@@ -30,7 +30,7 @@ contract CuratedModule is ICuratedModule, BaseModule {
     /// @inheritdoc ICuratedModule
     bytes32 public constant ENABLE_TOP_UP_ALLOCATION_ROLE = keccak256("ENABLE_TOP_UP_ALLOCATION_ROLE");
 
-    uint64 internal constant INITIALIZED_VERSION = 2;
+    uint64 internal constant INITIALIZED_VERSION = 3;
 
     IMetaRegistry public immutable META_REGISTRY;
 
@@ -59,7 +59,7 @@ contract CuratedModule is ICuratedModule, BaseModule {
     }
 
     /// @inheritdoc ICuratedModule
-    function finalizeUpgradeV2() external reinitializer(INITIALIZED_VERSION) {
+    function finalizeUpgradeV2() external reinitializer(2) {
         BaseModuleStorage storage $ = _baseStorage();
         // Operators without non-withdrawn deposited keys stay disabled, even after new initial deposits.
         for (uint256 i; i < $.nodeOperatorsCount; ++i) {
@@ -69,6 +69,12 @@ contract CuratedModule is ICuratedModule, BaseModule {
             emit TopUpAllocationEnabled(i);
         }
 
+        _incrementModuleNonce();
+    }
+
+    /// @inheritdoc ICuratedModule
+    function finalizeUpgradeV3() external reinitializer(INITIALIZED_VERSION) {
+        NodeOperatorOps.migrateExitedValidatorsCount(_baseStorage());
         _incrementModuleNonce();
     }
 

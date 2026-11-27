@@ -27,6 +27,11 @@ interface ICSModule is IBaseModule, IStakingModuleV2, IDepositQueueLib, ITopUpQu
     /// @param topUpQueueLimit The limit of the top-up queue.
     function initialize(address admin, uint8 topUpQueueLimit) external;
 
+    /// @notice Migrates a V3 CSM proxy to V4.
+    /// @dev Seeds proof-based exit counts from per-operator withdrawal counts.
+    /// @dev Must be called atomically with the implementation upgrade to prevent a frontrunning initializer.
+    function finalizeUpgradeV4() external;
+
     /// @notice Update verified on-chain balance for a key.
     /// @dev The function stores balance relative to MIN_ACTIVATION_BALANCE and only accepts a new proven maximum.
     /// @param nodeOperatorId ID of the Node Operator

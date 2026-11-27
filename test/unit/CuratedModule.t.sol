@@ -350,7 +350,7 @@ contract CuratedInitialize is CuratedCommon {
         assertTrue(module.hasRole(module.DEFAULT_ADMIN_ROLE(), address(this)));
         assertEq(module.getRoleMemberCount(module.DEFAULT_ADMIN_ROLE()), 1);
         assertTrue(module.isPaused());
-        assertEq(module.getInitializedVersion(), 2);
+        assertEq(module.getInitializedVersion(), 3);
     }
 
     function test_initialize_RevertWhen_ZeroAdminAddress() public {
@@ -451,6 +451,22 @@ contract CuratedFinalizeUpgradeV2 is CuratedCommon {
         assertFalse(cm.isTopUpAllocationEnabled(pendingId));
         assertFalse(cm.isTopUpAllocationEnabled(emptyId));
         assertEq(cm.getNonce(), nonceBefore + 1);
+    }
+
+    function test_finalizeUpgradeV3_preservesV2TopUpAllocationFlags() public assertInvariants {
+        uint256 enabledId = createNodeOperator(1);
+        uint256 disabledId = createNodeOperator(1);
+        module.obtainDepositData(2, "");
+        cm.finalizeUpgradeV2();
+
+        vm.prank(nodeOperator);
+        cm.disableTopUpAllocation(disabledId);
+
+        cm.finalizeUpgradeV3();
+
+        assertEq(module.getInitializedVersion(), 3);
+        assertTrue(cm.isTopUpAllocationEnabled(enabledId));
+        assertFalse(cm.isTopUpAllocationEnabled(disabledId));
     }
 
     function test_finalizeUpgradeV2_revertWhen_AlreadyFinalized() public {
@@ -2432,7 +2448,33 @@ contract CuratedUpdateTargetValidatorsLimits is ModuleUpdateTargetValidatorsLimi
 
 contract CuratedUpdateExitedValidatorsCount is ModuleUpdateExitedValidatorsCount, CuratedCommon {}
 
-contract CuratedUnsafeUpdateValidatorsCount is ModuleUnsafeUpdateValidatorsCount, CuratedCommon {}
+contract CuratedProofBasedExitAccounting is ModuleProofBasedExitAccounting, CuratedCommon {
+    function test_reportValidatorSlashing_AfterExitUsesRetainedBalance() public assertInvariants {
+        uint256 noId = createNodeOperator(1);
+        cm.obtainDepositData(1, "");
+        _reportValidatorBalance(noId, 0, 64 ether, 1);
+        module.reportValidatorExited(noId, 0);
+
+        assertEq(module.getNodeOperatorBalance(noId), 0);
+        assertEq(module.getKeyAllocatedBalances(noId, 0, 1), UintArr(32 ether));
+        vm.expectCall(address(accounting), abi.encodeWithSelector(accounting.penalize.selector, noId, 2 ether));
+        module.reportValidatorSlashing(noId, 0, 0);
+
+        assertTrue(module.isValidatorSlashed(noId, 0));
+        assertTrue(module.isValidatorWithdrawn(noId, 0));
+        assertEq(module.getNodeOperator(noId).totalExitedKeys, 1);
+        assertEq(module.getTotalModuleStake(), 0);
+    }
+
+    function test_syncValidatorBalance_RejectsExitedKey() public {
+        uint256 noId = createNodeOperator(1);
+        cm.obtainDepositData(1, "");
+        module.reportValidatorExited(noId, 0);
+
+        vm.expectRevert(IBaseModule.UnreportableBalance.selector);
+        _reportValidatorBalance(noId, 0, 64 ether, 1);
+    }
+}
 
 contract CuratedReportGeneralDelayedPenalty is ModuleReportGeneralDelayedPenalty, CuratedCommon {}
 
@@ -3354,7 +3396,7 @@ contract CuratedRecoverERC20 is ModuleRecoverERC20, CuratedCommon {}
 
 contract CuratedMisc is ModuleMisc, CuratedCommon {
     function test_getInitializedVersion() public view override {
-        assertEq(module.getInitializedVersion(), 2);
+        assertEq(module.getInitializedVersion(), 3);
     }
 
     function test_updateDepositInfo_updatesDepositable() public assertInvariants {
