@@ -8,9 +8,8 @@ import { WCType } from "./utils/WithdrawalCredentials.sol";
 
 abstract contract DeployGloasVerifierHoodi is DeployGloasVerifierBase {
     constructor() DeployGloasVerifierBase("hoodi", 560048) {
-        // TODO: set to GLOAS_FORK_EPOCH * 32 once the Hoodi fork is scheduled
         // @see https://github.com/eth-clients/hoodi/blob/main/metadata/config.yaml
-        verifierGloasSlot = type(uint64).max;
+        verifierGloasSlot = 4595712;
 
         // Lido addresses
         config.lidoLocatorAddress = 0xe2EF9536DAAAEBFf5b1c130957AB3E80056b06D8;
