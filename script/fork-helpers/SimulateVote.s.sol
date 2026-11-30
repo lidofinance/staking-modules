@@ -6,37 +6,21 @@ pragma solidity 0.8.33;
 import { Script } from "forge-std/Script.sol";
 import { console } from "forge-std/console.sol";
 
-import { CSModule } from "../../src/CSModule.sol";
-import { Accounting } from "../../src/Accounting.sol";
-import { Ejector } from "../../src/Ejector.sol";
-import { FeeDistributor } from "../../src/FeeDistributor.sol";
-import { ParametersRegistry } from "../../src/ParametersRegistry.sol";
-import { FeeOracle } from "../../src/FeeOracle.sol";
-import { ValidatorStrikes } from "../../src/ValidatorStrikes.sol";
-import { Verifier } from "../../src/Verifier.sol";
-import { VettedGate } from "../../src/VettedGate.sol";
-import { OneShotCurveSetup } from "../../src/utils/OneShotCurveSetup.sol";
+import { BaseModule } from "../../src/abstract/BaseModule.sol";
 import { IStakingRouter } from "../../src/interfaces/IStakingRouter.sol";
 import { IBurner } from "../../src/interfaces/IBurner.sol";
-import { OssifiableProxy } from "../../src/lib/proxy/OssifiableProxy.sol";
 
 import { ICircuitBreaker } from "../../src/interfaces/ICircuitBreaker.sol";
+import { Votes } from "../votes/Votes.sol";
+import { GloasVerifiers, VerifierSwap } from "../votes/GloasVerifiers.sol";
 import { ForkHelpersCommon } from "./Common.sol";
-import { DeployParams } from "../csm/DeployBase.s.sol";
-import { DeployCSM0x02Params } from "../csm0x02/DeployCSM0x02Base.s.sol";
-import { CuratedDeployParams } from "../curated/DeployBase.s.sol";
 
 contract SimulateVote is Script, ForkHelpersCommon {
-    bytes32 internal constant REPORT_EL_REWARDS_STEALING_PENALTY_ROLE =
-        keccak256("REPORT_EL_REWARDS_STEALING_PENALTY_ROLE");
-    bytes32 internal constant SETTLE_EL_REWARDS_STEALING_PENALTY_ROLE =
-        keccak256("SETTLE_EL_REWARDS_STEALING_PENALTY_ROLE");
-    bytes32 internal constant START_REFERRAL_SEASON_ROLE = keccak256("START_REFERRAL_SEASON_ROLE");
-    bytes32 internal constant END_REFERRAL_SEASON_ROLE = keccak256("END_REFERRAL_SEASON_ROLE");
-    // curated-onchain-v1, the only external module allowed by LIP-33
+    // curated-onchain-v1, the only external module allowed by LIP-33.
     uint8 internal constant NOR_MODULE_ID = 1;
 
     error WrongModuleType();
+    error Phase2ModuleRequired(address module);
 
     /// @dev Simulation helper only.
     ///      In a real governance vote, all steps below are expected to be executed atomically
@@ -107,6 +91,16 @@ contract SimulateVote is Script, ForkHelpersCommon {
             circuitBreaker.registerPauser(address(identifiedDVTClusterGate), cbPauser);
         }
 
+        if (moduleType == ModuleType.Community0x02) {
+            (, uint256 topUpQueueLimit, , ) = module.getTopUpQueue();
+            // Hoodi and local-devnet deployments already use this limit.
+            if (topUpQueueLimit != 32) {
+                module.grantRole(module.MANAGE_TOP_UP_QUEUE_ROLE(), agent);
+                module.setTopUpQueueLimit(32);
+                module.revokeRole(module.MANAGE_TOP_UP_QUEUE_ROLE(), agent);
+            }
+        }
+
         vm.stopBroadcast();
     }
 
@@ -174,199 +168,69 @@ contract SimulateVote is Script, ForkHelpersCommon {
         vm.stopBroadcast();
     }
 
+    /// @dev Simulates the pending votes of the chain found in `VOTES_DIR`, in the order they are to be executed.
+    function run() external {
+        _gloasVerifiers();
+    }
+
     /// @dev Simulation helper only.
     ///      In a real governance vote, all steps below are expected to be executed atomically
     ///      in a single transaction via a temporary vote executor contract.
-    function upgrade() external {
-        _setUp();
-        if (moduleType != ModuleType.Community) revert WrongModuleType();
+    function _gloasVerifiers() internal {
+        (bool pending, string memory json) = _pendingVote(GloasVerifiers.NAME);
+        if (!pending) return;
 
-        Env memory env = envVars();
-        DeploymentConfig memory deploymentConfig;
-        DeployParams memory deployParams;
-        {
-            string memory deploymentConfigContent = vm.readFile(env.DEPLOY_CONFIG);
-            deploymentConfig = parseDeploymentConfig(deploymentConfigContent);
-            deployParams = parseDeployParams(env.DEPLOY_CONFIG);
-        }
-        VettedGate existingVettedGate = VettedGate(deploymentConfig.vettedGate);
-        address admin = _prepareAdmin(deploymentConfig.csm);
-        IBurner burner = IBurner(locator.burner());
-        address burnerAdmin = _prepareAdmin(address(burner));
+        _swapVerifier(json, "csm");
+        _swapVerifier(json, "csm0x02");
+        _swapVerifier(json, "curated");
+    }
 
-        {
-            OssifiableProxy moduleProxy = OssifiableProxy(payable(deploymentConfig.csm));
-            vm.startBroadcast(_prepareProxyAdmin(address(moduleProxy)));
-            // 1-2. Upgrade and finalize CSModule v3 in a single tx
-            moduleProxy.proxy__upgradeToAndCall(
-                deploymentConfig.csmImpl,
-                abi.encodeCall(CSModule.finalizeUpgradeV3, ())
-            );
-            vm.stopBroadcast();
+    /// @dev A vote is pending while its file exists and its Dual Governance proposal is not executed.
+    function _pendingVote(string memory name) internal view returns (bool pending, string memory json) {
+        string memory file = Votes.path(name);
+        if (!vm.isFile(file)) {
+            console.log("No pending vote at", file);
+            return (false, json);
         }
 
-        {
-            OssifiableProxy parametersRegistryProxy = OssifiableProxy(payable(deploymentConfig.parametersRegistry));
-            vm.startBroadcast(_prepareProxyAdmin(address(parametersRegistryProxy)));
-            // 3-4. Upgrade and finalize ParametersRegistry v4 in a single tx
-            parametersRegistryProxy.proxy__upgradeToAndCall(
-                deploymentConfig.parametersRegistryImpl,
-                abi.encodeCall(ParametersRegistry.finalizeUpgradeV4, (deployParams.defaultSlashingPenalty))
-            );
-            vm.stopBroadcast();
-        }
-        {
-            OssifiableProxy oracleProxy = OssifiableProxy(payable(deploymentConfig.oracle));
-            vm.startBroadcast(_prepareProxyAdmin(address(oracleProxy)));
-            // 5-6. Upgrade and finalize FeeOracle v3 in a single tx
-            oracleProxy.proxy__upgradeToAndCall(
-                deploymentConfig.oracleImpl,
-                abi.encodeCall(FeeOracle.finalizeUpgradeV3, (deployParams.consensusVersion))
-            );
-            vm.stopBroadcast();
+        json = vm.readFile(file);
+        if (Votes.isExecuted(json)) {
+            console.log("The vote is executed, remove it with its steps and tests:", file);
+            return (false, json);
         }
 
-        {
-            OssifiableProxy vettedGateProxy = OssifiableProxy(payable(deploymentConfig.vettedGate));
-            vm.startBroadcast(_prepareProxyAdmin(address(vettedGateProxy)));
-            // 6. Upgrade VettedGate implementation
-            vettedGateProxy.proxy__upgradeTo(deploymentConfig.vettedGateImpl);
-            vm.stopBroadcast();
+        console.log("Simulating the vote at", file);
+        return (true, json);
+    }
+
+    function _swapVerifier(string memory json, string memory moduleKey) internal {
+        (bool found, VerifierSwap memory swap) = GloasVerifiers.read(json, moduleKey);
+        if (!found) {
+            console.log("No Verifier swap for", moduleKey);
+            return;
         }
 
-        {
-            OssifiableProxy accountingProxy = OssifiableProxy(payable(deploymentConfig.accounting));
-            vm.startBroadcast(_prepareProxyAdmin(address(accountingProxy)));
-            // 7-8. Upgrade and finalize Accounting v3 in a single tx
-            accountingProxy.proxy__upgradeToAndCall(
-                deploymentConfig.accountingImpl,
-                abi.encodeCall(Accounting.finalizeUpgradeV3, ())
-            );
-            vm.stopBroadcast();
+        BaseModule module = BaseModule(swap.module);
+        // The phase-2 verifiers report withdrawals and slashings through the new module ABI.
+        try module.SLASHING_SETTLE_DELAY() {} catch {
+            revert Phase2ModuleRequired(swap.module);
         }
 
-        {
-            OssifiableProxy feeDistributorProxy = OssifiableProxy(payable(deploymentConfig.feeDistributor));
-            vm.startBroadcast(_prepareProxyAdmin(address(feeDistributorProxy)));
-            // 9-10. Upgrade and finalize FeeDistributor v3 in a single tx
-            feeDistributorProxy.proxy__upgradeToAndCall(
-                deploymentConfig.feeDistributorImpl,
-                abi.encodeCall(FeeDistributor.finalizeUpgradeV3, ())
-            );
-            vm.stopBroadcast();
-        }
+        ICircuitBreaker cb = ICircuitBreaker(swap.circuitBreaker);
 
-        {
-            OssifiableProxy exitPenaltiesProxy = OssifiableProxy(payable(deploymentConfig.exitPenalties));
-            vm.startBroadcast(_prepareProxyAdmin(address(exitPenaltiesProxy)));
-            // 11. Upgrade ExitPenalties implementation
-            exitPenaltiesProxy.proxy__upgradeTo(deploymentConfig.exitPenaltiesImpl);
-            vm.stopBroadcast();
-        }
-
-        {
-            OssifiableProxy strikesProxy = OssifiableProxy(payable(deploymentConfig.strikes));
-            vm.startBroadcast(_prepareProxyAdmin(address(strikesProxy)));
-            // 12. Upgrade ValidatorStrikes implementation
-            strikesProxy.proxy__upgradeTo(deploymentConfig.strikesImpl);
-            vm.stopBroadcast();
-        }
-
-        module = CSModule(deploymentConfig.csm);
-        accounting = Accounting(deploymentConfig.accounting);
-        strikes = ValidatorStrikes(deploymentConfig.strikes);
-
-        address oldPermissionlessGate = module.getRoleMember(module.CREATE_NODE_OPERATOR_ROLE(), 0);
-        if (oldPermissionlessGate == address(existingVettedGate)) {
-            oldPermissionlessGate = module.getRoleMember(module.CREATE_NODE_OPERATOR_ROLE(), 1);
-        }
-        address oldEjector = address(strikes.ejector());
-        {
-            Verifier oldVerifier = Verifier(deploymentConfig.verifier);
-            Ejector oldEjectorContract = Ejector(oldEjector);
-
-            vm.startBroadcast(admin);
-
-            // 14. Point ValidatorStrikes to the new Ejector
-            strikes.setEjector(deploymentConfig.ejector);
-
-            // 15. Grant REPORT_GENERAL_DELAYED_PENALTY_ROLE
-            module.grantRole(module.REPORT_GENERAL_DELAYED_PENALTY_ROLE(), deployParams.generalDelayedPenaltyReporter);
-            // 16. Grant SETTLE_GENERAL_DELAYED_PENALTY_ROLE
-            module.grantRole(module.SETTLE_GENERAL_DELAYED_PENALTY_ROLE(), deployParams.easyTrackEVMScriptExecutor);
-            // 17. Revoke REPORT_EL_REWARDS_STEALING_PENALTY_ROLE
-            module.revokeRole(REPORT_EL_REWARDS_STEALING_PENALTY_ROLE, deployParams.generalDelayedPenaltyReporter);
-            // 18. Revoke SETTLE_EL_REWARDS_STEALING_PENALTY_ROLE
-            module.revokeRole(SETTLE_EL_REWARDS_STEALING_PENALTY_ROLE, deployParams.easyTrackEVMScriptExecutor);
-            // 19. Revoke VERIFIER_ROLE from previous verifier
-            module.revokeRole(module.VERIFIER_ROLE(), deploymentConfig.verifier);
-            // 20. Grant VERIFIER_ROLE to VerifierV3
-            module.grantRole(module.VERIFIER_ROLE(), deploymentConfig.verifierV3);
-            // 21. Grant REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE to VerifierV3
-            module.grantRole(module.REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE(), deploymentConfig.verifierV3);
-            // 23. Revoke CREATE_NODE_OPERATOR_ROLE from old PermissionlessGate
-            module.revokeRole(module.CREATE_NODE_OPERATOR_ROLE(), oldPermissionlessGate);
-            // 24. Grant CREATE_NODE_OPERATOR_ROLE to new PermissionlessGate
-            module.grantRole(module.CREATE_NODE_OPERATOR_ROLE(), deploymentConfig.permissionlessGate);
-
-            // 25. Revoke PAUSE_ROLE from reseal manager on old Verifier
-            oldVerifier.revokeRole(oldVerifier.PAUSE_ROLE(), deployParams.resealManager);
-            // 26. Revoke RESUME_ROLE from reseal manager on old Verifier
-            oldVerifier.revokeRole(oldVerifier.RESUME_ROLE(), deployParams.resealManager);
-            // 27. Revoke PAUSE_ROLE from reseal manager on old Ejector
-            oldEjectorContract.revokeRole(oldEjectorContract.PAUSE_ROLE(), deployParams.resealManager);
-            // 28. Revoke RESUME_ROLE from reseal manager on old Ejector
-            oldEjectorContract.revokeRole(oldEjectorContract.RESUME_ROLE(), deployParams.resealManager);
-
-            // 29-30. Revoke legacy referral program roles
-            existingVettedGate.revokeRole(START_REFERRAL_SEASON_ROLE, deployParams.aragonAgent);
-            existingVettedGate.revokeRole(END_REFERRAL_SEASON_ROLE, deployParams.identifiedCommunityStakersGateManager);
-            // 31. Set human-readable name for migrated Identified Community Stakers gate
-            existingVettedGate.setName(deployParams.identifiedCommunityStakersGateName);
-
-            // 32-42. Setup CircuitBreaker: grant PAUSE_ROLE and register pausers
-            module.grantRole(module.PAUSE_ROLE(), deploymentConfig.circuitBreaker);
-            accounting.grantRole(accounting.PAUSE_ROLE(), deploymentConfig.circuitBreaker);
-            oracle.grantRole(oracle.PAUSE_ROLE(), deploymentConfig.circuitBreaker);
-            existingVettedGate.grantRole(existingVettedGate.PAUSE_ROLE(), deploymentConfig.circuitBreaker);
-
-            ICircuitBreaker cb = ICircuitBreaker(deploymentConfig.circuitBreaker);
-            cb.registerPauser(address(module), deployParams.circuitBreakerPauser);
-            cb.registerPauser(address(accounting), deployParams.circuitBreakerPauser);
-            cb.registerPauser(address(oracle), deployParams.circuitBreakerPauser);
-            cb.registerPauser(address(existingVettedGate), deployParams.circuitBreakerPauser);
-            cb.registerPauser(deploymentConfig.identifiedDVTClusterGate, deployParams.circuitBreakerPauser);
-            cb.registerPauser(deploymentConfig.verifierV3, deployParams.circuitBreakerPauser);
-            cb.registerPauser(deploymentConfig.ejector, deployParams.circuitBreakerPauser);
-            // 43-44. Grant Identified DVT Cluster gate permissions
-            module.grantRole(module.CREATE_NODE_OPERATOR_ROLE(), deploymentConfig.identifiedDVTClusterGate);
-            accounting.grantRole(accounting.SET_BOND_CURVE_ROLE(), deploymentConfig.identifiedDVTClusterGate);
-
-            // 45-47. Deploy Identified DVT Cluster bond curve and parameter overrides
-            accounting.grantRole(accounting.MANAGE_BOND_CURVES_ROLE(), deploymentConfig.identifiedDVTClusterCurveSetup);
-            parametersRegistry.grantRole(
-                parametersRegistry.MANAGE_CURVE_PARAMETERS_ROLE(),
-                deploymentConfig.identifiedDVTClusterCurveSetup
-            );
-            OneShotCurveSetup(deploymentConfig.identifiedDVTClusterCurveSetup).execute();
-
-            // 48. Grant MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE to penaltiesManager
-            parametersRegistry.grantRole(
-                parametersRegistry.MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE(),
-                deployParams.penaltiesManager
-            );
-
-            vm.stopBroadcast();
-        }
-
-        {
-            vm.startBroadcast(burnerAdmin);
-            // 49. Revoke REQUEST_BURN_SHARES_ROLE from Accounting
-            burner.revokeRole(burner.REQUEST_BURN_SHARES_ROLE(), address(accounting));
-            // 50. Grant REQUEST_BURN_MY_STETH_ROLE to Accounting
-            burner.grantRole(burner.REQUEST_BURN_MY_STETH_ROLE(), address(accounting));
-            vm.stopBroadcast();
-        }
-        // TODO: set the ejector's TWG consumer limits once the LIP-38 gateway is live
+        vm.startBroadcast(_prepareAdmin(address(module)));
+        // 1. Revoke VERIFIER_ROLE from the previous Verifier
+        module.revokeRole(module.VERIFIER_ROLE(), swap.oldVerifier);
+        // 2. Revoke REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE from the previous Verifier
+        module.revokeRole(module.REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE(), swap.oldVerifier);
+        // 3. Grant VERIFIER_ROLE to the new Verifier
+        module.grantRole(module.VERIFIER_ROLE(), swap.newVerifier);
+        // 4. Grant REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE to the new Verifier
+        module.grantRole(module.REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE(), swap.newVerifier);
+        // 5. Register the new Verifier in CircuitBreaker with the pauser of the previous one
+        cb.registerPauser(swap.newVerifier, swap.pauser);
+        // 6. Unregister the previous Verifier from CircuitBreaker (a zero pauser removes it)
+        cb.registerPauser(swap.oldVerifier, address(0));
+        vm.stopBroadcast();
     }
 }

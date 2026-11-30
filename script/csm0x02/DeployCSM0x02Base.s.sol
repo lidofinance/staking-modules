@@ -19,7 +19,6 @@ import { PermissionlessGate } from "../../src/PermissionlessGate.sol";
 import { ParametersRegistry } from "../../src/ParametersRegistry.sol";
 
 import { ILidoLocator } from "../../src/interfaces/ILidoLocator.sol";
-import { ICircuitBreaker } from "../../src/interfaces/ICircuitBreaker.sol";
 import { BaseOracle } from "../../src/lib/base-oracle/BaseOracle.sol";
 import { IParametersRegistry } from "../../src/interfaces/IParametersRegistry.sol";
 import { IBondCurve } from "../../src/interfaces/IBondCurve.sol";
@@ -28,8 +27,8 @@ import { JsonObj, Json } from "../utils/Json.sol";
 import { JsonBindings } from "../utils/JsonBindings.sol";
 import { Dummy } from "../utils/Dummy.sol";
 import { CommonScriptUtils } from "../utils/Common.sol";
-import { GIndex } from "../../src/lib/GIndex.sol";
 import { Slot } from "../../src/lib/Types.sol";
+import { WCType, toWC } from "../utils/WithdrawalCredentials.sol";
 import { ExitPenalties } from "../../src/ExitPenalties.sol";
 
 struct DeployCSM0x02Params {
@@ -48,11 +47,14 @@ struct DeployCSM0x02Params {
     address[] oracleMembers;
     uint256 hashConsensusQuorum;
     // Verifier
-    GIndex gIFirstWithdrawal;
-    GIndex gIFirstValidator;
-    GIndex gIFirstHistoricalSummary;
-    GIndex gIFirstBalanceNode;
+    /// @dev Unused, kept for the values recorded in older artifacts.
+    bytes32 gIFirstWithdrawal;
+    bytes32 gIFirstValidator;
+    bytes32 gIFirstHistoricalSummary;
+    bytes32 gIFirstBalanceNode;
     uint256 verifierFirstSupportedSlot;
+    uint256 verifierGloasSlot;
+    WCType verifierWcType;
     uint256 capellaSlot;
     uint256 minWithdrawalRatio;
     // Accounting
@@ -61,7 +63,6 @@ struct DeployCSM0x02Params {
     uint256 minBondLockPeriod;
     uint256 maxBondLockPeriod;
     uint256 bondLockPeriod;
-    address setResetBondCurveAddress;
     address chargePenaltyRecipient;
     // Module
     bytes32 moduleType;
@@ -104,7 +105,6 @@ abstract contract DeployCSM0x02Base is Script {
     string internal chainName;
     uint256 internal chainId;
     ILidoLocator internal locator;
-
     address internal deployer;
     CSModule public csm;
     Accounting public accounting;
@@ -212,24 +212,13 @@ abstract contract DeployCSM0x02Base is Script {
                 )
             );
 
-            // prettier-ignore
             verifier = new Verifier({
-                withdrawalAddress: locator.withdrawalVault(),
+                withdrawalCredentials: toWC(locator.withdrawalVault(), config.verifierWcType),
                 module: address(csm),
                 slotsPerEpoch: uint64(config.slotsPerEpoch),
                 secondsPerSlot: uint64(config.secondsPerSlot),
-                gindices: IVerifier.GIndices({
-                    gIFirstWithdrawalPrev: config.gIFirstWithdrawal,
-                    gIFirstWithdrawalCurr: config.gIFirstWithdrawal,
-                    gIFirstValidatorPrev: config.gIFirstValidator,
-                    gIFirstValidatorCurr: config.gIFirstValidator,
-                    gIFirstHistoricalSummaryPrev: config.gIFirstHistoricalSummary,
-                    gIFirstHistoricalSummaryCurr: config.gIFirstHistoricalSummary,
-                    gIFirstBalanceNodePrev: config.gIFirstBalanceNode,
-                    gIFirstBalanceNodeCurr: config.gIFirstBalanceNode
-                }),
                 firstSupportedSlot: Slot.wrap(uint64(config.verifierFirstSupportedSlot)),
-                pivotSlot: Slot.wrap(uint64(config.verifierFirstSupportedSlot)),
+                gloasSlot: Slot.wrap(uint64(config.verifierGloasSlot)),
                 capellaSlot: Slot.wrap(uint64(config.capellaSlot)),
                 minWithdrawalRatio: config.minWithdrawalRatio,
                 admin: deployer
@@ -360,8 +349,6 @@ abstract contract DeployCSM0x02Base is Script {
             verifier.grantRole(verifier.RESUME_ROLE(), config.resealManager);
             ejector.grantRole(ejector.PAUSE_ROLE(), config.resealManager);
             ejector.grantRole(ejector.RESUME_ROLE(), config.resealManager);
-
-            accounting.grantRole(accounting.SET_BOND_CURVE_ROLE(), address(config.setResetBondCurveAddress));
 
             parametersRegistry.grantRole(
                 parametersRegistry.MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE(),

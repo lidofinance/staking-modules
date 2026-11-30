@@ -15,7 +15,7 @@ import { FeeDistributor } from "../../src/FeeDistributor.sol";
 import { Ejector } from "../../src/Ejector.sol";
 import { ValidatorStrikes } from "../../src/ValidatorStrikes.sol";
 import { FeeOracle } from "../../src/FeeOracle.sol";
-import { Verifier } from "../../src/Verifier.sol";
+import { CuratedVerifier } from "../../src/CuratedVerifier.sol";
 import { ParametersRegistry } from "../../src/ParametersRegistry.sol";
 import { ExitPenalties } from "../../src/ExitPenalties.sol";
 import { MetaRegistry } from "../../src/MetaRegistry.sol";
@@ -29,9 +29,7 @@ import { CuratedGate } from "../../src/CuratedGate.sol";
 import { MerkleGateFactory } from "../../src/MerkleGateFactory.sol";
 
 import { ILidoLocator } from "../../src/interfaces/ILidoLocator.sol";
-import { ICircuitBreaker } from "../../src/interfaces/ICircuitBreaker.sol";
 import { BaseOracle } from "../../src/lib/base-oracle/BaseOracle.sol";
-import { IVerifier } from "../../src/interfaces/IVerifier.sol";
 import { IParametersRegistry } from "../../src/interfaces/IParametersRegistry.sol";
 import { IBondCurve } from "../../src/interfaces/IBondCurve.sol";
 import { IMetaRegistry } from "../../src/interfaces/IMetaRegistry.sol";
@@ -40,8 +38,8 @@ import { JsonObj, Json } from "../utils/Json.sol";
 import { JsonBindings } from "../utils/JsonBindings.sol";
 import { Dummy } from "../utils/Dummy.sol";
 import { CommonScriptUtils } from "../utils/Common.sol";
-import { GIndex } from "../../src/lib/GIndex.sol";
 import { Slot } from "../../src/lib/Types.sol";
+import { WCType, toWC } from "../utils/WithdrawalCredentials.sol";
 
 struct GateCurveParams {
     IParametersRegistry.MarkedUint248 generalDelayedPenaltyAdditionalFine;
@@ -111,11 +109,14 @@ struct CuratedDeployParams {
     address[] oracleMembers;
     uint256 hashConsensusQuorum;
     // Verifier
-    GIndex gIFirstWithdrawal;
-    GIndex gIFirstValidator;
-    GIndex gIFirstHistoricalSummary;
-    GIndex gIFirstBalanceNode;
+    /// @dev Unused, kept for the values recorded in older artifacts.
+    bytes32 gIFirstWithdrawal;
+    bytes32 gIFirstValidator;
+    bytes32 gIFirstHistoricalSummary;
+    bytes32 gIFirstBalanceNode;
     uint256 verifierFirstSupportedSlot;
+    uint256 verifierGloasSlot;
+    WCType verifierWcType;
     uint256 capellaSlot;
     uint256 minWithdrawalRatio;
     // Accounting
@@ -127,6 +128,7 @@ struct CuratedDeployParams {
     // Module
     bytes32 moduleType;
     address generalDelayedPenaltyReporter;
+    address topUpAllocationEnabler;
     // ParametersRegistry
     uint256 queueLowestPriority;
     uint256 defaultKeyRemovalCharge;
@@ -177,7 +179,6 @@ abstract contract DeployBase is Script {
     string internal chainName;
     uint256 internal chainId;
     ILidoLocator internal locator;
-
     address internal deployer;
     CuratedModule public curatedModule;
     Accounting public accounting;
@@ -186,7 +187,7 @@ abstract contract DeployBase is Script {
     ExitPenalties public exitPenalties;
     Ejector public ejector;
     ValidatorStrikes public strikes;
-    Verifier public verifier;
+    CuratedVerifier public verifier;
     HashConsensus public hashConsensus;
     ParametersRegistry public parametersRegistry;
     MetaRegistry public metaRegistry;
@@ -210,6 +211,8 @@ abstract contract DeployBase is Script {
     error InvalidInput(string reason);
 
     function _m(uint256 v) internal pure returns (IParametersRegistry.MarkedUint248 memory) {
+        // Deploy-config inputs fit in uint248 by construction; the narrowing is intentional.
+        // forge-lint: disable-next-line(unsafe-typecast)
         return IParametersRegistry.MarkedUint248({ value: uint248(v), isValue: true });
     }
 
@@ -305,26 +308,14 @@ abstract contract DeployBase is Script {
                 )
             );
 
-            // prettier-ignore
-            verifier = new Verifier({
-                withdrawalAddress: locator.withdrawalVault(),
+            verifier = new CuratedVerifier({
+                withdrawalCredentials: toWC(locator.withdrawalVault(), config.verifierWcType),
                 module: address(curatedModule),
                 slotsPerEpoch: uint64(config.slotsPerEpoch),
                 secondsPerSlot: uint64(config.secondsPerSlot),
-                gindices: IVerifier.GIndices({
-                    gIFirstWithdrawalPrev: config.gIFirstWithdrawal,
-                    gIFirstWithdrawalCurr: config.gIFirstWithdrawal,
-                    gIFirstValidatorPrev: config.gIFirstValidator,
-                    gIFirstValidatorCurr: config.gIFirstValidator,
-                    gIFirstHistoricalSummaryPrev: config.gIFirstHistoricalSummary,
-                    gIFirstHistoricalSummaryCurr: config.gIFirstHistoricalSummary,
-                    gIFirstBalanceNodePrev: config.gIFirstBalanceNode,
-                    gIFirstBalanceNodeCurr: config.gIFirstBalanceNode
-                }),
                 firstSupportedSlot: Slot.wrap(uint64(config.verifierFirstSupportedSlot)),
-                pivotSlot: Slot.wrap(uint64(config.verifierFirstSupportedSlot)),
+                gloasSlot: Slot.wrap(uint64(config.verifierGloasSlot)),
                 capellaSlot: Slot.wrap(uint64(config.capellaSlot)),
-                minWithdrawalRatio: config.minWithdrawalRatio,
                 admin: deployer
             });
 
@@ -603,6 +594,7 @@ abstract contract DeployBase is Script {
 
             curatedModule.grantRole(curatedModule.PAUSE_ROLE(), config.resealManager);
             curatedModule.grantRole(curatedModule.RESUME_ROLE(), config.resealManager);
+            curatedModule.grantRole(curatedModule.ENABLE_TOP_UP_ALLOCATION_ROLE(), config.topUpAllocationEnabler);
             accounting.grantRole(accounting.PAUSE_ROLE(), config.resealManager);
             accounting.grantRole(accounting.RESUME_ROLE(), config.resealManager);
             oracle.grantRole(oracle.PAUSE_ROLE(), config.resealManager);

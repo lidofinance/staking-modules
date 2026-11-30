@@ -13,6 +13,7 @@ import { TransientUintUintMap, TransientUintUintMapLib } from "../TransientUintU
 import { ValidatorBalanceLimits } from "../ValidatorBalanceLimits.sol";
 import { NodeOperatorOps } from "../NodeOperatorOps.sol";
 import { StakeTracker } from "../StakeTracker.sol";
+import { TopUpAllocationLib } from "../TopUpAllocationLib.sol";
 
 /// @notice Curated deposit allocation helpers.
 /// @dev External deployment-linked library used by CuratedModule for bytecode savings.
@@ -66,9 +67,8 @@ library CuratedDepositAllocator {
 
     /// @dev Returns operator-level top-up allocations for the provided operators.
     ///      - Duplicated operator ids are not expected (caller guarantees uniqueness).
-    ///      - Only operators with non-zero allocation weight, usable top-up capacity and explicit target limit not reached are included.
-    ///      - Shares are computed across all eligible operators in the module
-    ///        (non-zero weight, non-zero quantized top-up capacity, explicit target limit not reached),
+    ///      - Only enabled operators with non-zero weight and usable capacity below their target limit are included.
+    ///      - Shares are computed across all eligible operators in the module,
     ///        so a subset cannot bias its share by omitting other eligible operators.
     ///      - Per-operator capacity is computed as:
     ///        `(active_validators * 2048 ETH) - current_operator_balance`, floored at zero.
@@ -93,7 +93,7 @@ library CuratedDepositAllocator {
     ///      - Raw operator ids may contain duplicates; they are deduplicated before operator-level allocation
     ///        to avoid overweighting operators that appear on multiple requested keys.
     ///      - Shares are computed across all eligible operators in the module
-    ///        (non-zero weight, non-zero quantized top-up capacity, explicit target limit not reached),
+    ///        (allocation enabled, non-zero weight and quantized capacity, explicit target limit not reached),
     ///        so a subset cannot bias its share by omitting other eligible operators.
     ///      - Per-operator capacity is computed as:
     ///        `(active_validators * 2048 ETH) - current_operator_balance`, floored at zero.
@@ -280,9 +280,10 @@ library CuratedDepositAllocator {
 
         IMetaRegistry metaRegistry = ICuratedModule(address(this)).META_REGISTRY();
 
-        // Build the global share baseline across operators with non-zero weight, usable capacity
-        // and explicit target limit not reached.
+        // Build the global share baseline across eligible operators.
         for (uint256 i; i < operatorsCount; ++i) {
+            if (!TopUpAllocationLib.isEnabled(i)) continue;
+
             uint256 balance = StakeTracker.getOperatorBalance($, i);
             uint256 capacity = quantizeForTopUp(_topUpCapacity($.nodeOperators[i], balance));
             if (capacity == 0) continue;
@@ -364,8 +365,9 @@ library CuratedDepositAllocator {
 
     /// @notice Returns current top-up allocation targets for all operators.
     /// @dev Target = totalCurrent * operatorWeight / totalWeight (in wei).
-    ///      Includes operators regardless of top-up capacity for informational purposes.
-    ///      Actual allocation recalculates shares only across operators with usable capacity and explicit target limit not reached,
+    ///      Includes operators regardless of whether allocation is enabled or they have usable capacity.
+    ///      Actual allocation recalculates shares only across enabled operators with usable capacity
+    ///      whose explicit target limit has not been reached,
     ///      so real per-operator amounts may differ from the targets shown here.
     ///      Arrays are indexed by operator id; zero-weight operators have zero values.
     /// @param $ Base module storage pointer.
