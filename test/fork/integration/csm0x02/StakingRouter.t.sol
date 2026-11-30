@@ -6,9 +6,9 @@ pragma solidity 0.8.33;
 import { IStakingModuleV2 } from "src/interfaces/IStakingModule.sol";
 import { ICSModule } from "src/interfaces/ICSModule.sol";
 import { IBaseModule, NodeOperator } from "src/interfaces/IBaseModule.sol";
-import { WithdrawnValidatorLib } from "src/lib/WithdrawnValidatorLib.sol";
 import { ValidatorBalanceLimits } from "src/lib/ValidatorBalanceLimits.sol";
 import { SigningKeys } from "src/lib/SigningKeys.sol";
+import { TopUpQueueOps } from "src/lib/TopUpQueueOps.sol";
 import { Vm } from "forge-std/Vm.sol";
 
 import { CSM0x02IntegrationBase } from "../common/ModuleTypeBase.sol";
@@ -258,13 +258,13 @@ contract StakingRouterIntegrationTestCSM0x02 is StakingRouterIntegrationTestBase
         ) = _topUpAndDeepRewind(type(uint256).max);
 
         uint256 keyAllocatedBalanceBefore = module.getKeyAllocatedBalances(noIds[checkedAt], keyIdxs[checkedAt], 1)[0];
-        assertEq(_remainingTopUpCapacity(noIds[checkedAt], keyIdxs[checkedAt]), 0);
+        assertLt(_remainingTopUpCapacity(noIds[checkedAt], keyIdxs[checkedAt]), TopUpQueueOps.TOP_UP_STEP);
 
         (, , uint256 queueLengthBefore, ) = module.getTopUpQueue();
 
         uint256[] memory topUpLimits = new uint256[](noIds.length);
         for (uint256 i; i < noIds.length; i++) {
-            topUpLimits[i] = 1 ether;
+            topUpLimits[i] = (i == checkedAt) ? TopUpQueueOps.TOP_UP_STEP : 1 ether;
         }
 
         vm.recordLogs();
@@ -303,7 +303,7 @@ contract StakingRouterIntegrationTestCSM0x02 is StakingRouterIntegrationTestBase
         assertEq(_countKeyAllocatedBalanceChangedEvents(), 1);
         assertEq(
             module.getKeyAllocatedBalances(noIds[checkedAt], keyIdxs[checkedAt], 1)[0],
-            keyAllocatedBalanceBefore + remainingCapacity
+            keyAllocatedBalanceBefore + remainingCapacity - (remainingCapacity % TopUpQueueOps.TOP_UP_STEP)
         );
         (, , uint256 queueLengthAfter, ) = module.getTopUpQueue();
         assertEq(queueLengthAfter + noIds.length, queueLengthBefore);

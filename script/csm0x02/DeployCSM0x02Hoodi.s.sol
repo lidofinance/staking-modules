@@ -4,7 +4,7 @@
 pragma solidity 0.8.33;
 
 import { DeployCSM0x02Base } from "./DeployCSM0x02Base.s.sol";
-import { GIndices } from "../constants/GIndices.sol";
+import { WCType } from "../utils/WithdrawalCredentials.sol";
 
 contract DeployCSM0x02Hoodi is DeployCSM0x02Base {
     constructor() DeployCSM0x02Base("hoodi", 560048) {
@@ -35,11 +35,11 @@ contract DeployCSM0x02Hoodi is DeployCSM0x02Base {
         config.hashConsensusQuorum = 6;
 
         // Verifier
-        config.gIFirstWithdrawal = GIndices.FIRST_WITHDRAWAL_ELECTRA;
-        config.gIFirstValidator = GIndices.FIRST_VALIDATOR_ELECTRA;
-        config.gIFirstHistoricalSummary = GIndices.FIRST_HISTORICAL_SUMMARY_ELECTRA; // prettier-ignore
-        config.gIFirstBalanceNode = GIndices.FIRST_BALANCE_NODE_ELECTRA;
         config.verifierFirstSupportedSlot = 2048 * config.slotsPerEpoch; // @see https://github.com/eth-clients/hoodi/blob/main/metadata/config.yaml#L41
+        // TODO: set to GLOAS_FORK_EPOCH * config.slotsPerEpoch once the Hoodi fork is scheduled
+        // @see https://github.com/eth-clients/hoodi/blob/main/metadata/config.yaml
+        config.verifierGloasSlot = type(uint64).max;
+        config.verifierWcType = WCType.Compounding;
         config.capellaSlot = 0; // @see https://github.com/eth-clients/hoodi/blob/main/metadata/config.yaml#L33
         config.minWithdrawalRatio = 9900;
 
@@ -50,7 +50,6 @@ contract DeployCSM0x02Hoodi is DeployCSM0x02Base {
         config.minBondLockPeriod = 1 days;
         config.maxBondLockPeriod = 365 days;
         config.bondLockPeriod = 8 weeks;
-        config.setResetBondCurveAddress = 0x4AF43Ee34a6fcD1fEcA1e1F832124C763561dA53; // Dev team EOA
         config.chargePenaltyRecipient = 0x0534aA41907c9631fae990960bCC72d75fA7cfeD; // locator.treasury()
         // Module
         config.moduleType = "community-onchain-v1"; // Type identifier used by the off-chain tooling

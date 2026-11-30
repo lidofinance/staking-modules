@@ -19,12 +19,18 @@ import { NodeOperatorOps } from "./lib/NodeOperatorOps.sol";
 import { WithdrawnValidatorLib } from "./lib/WithdrawnValidatorLib.sol";
 import { KeyPointerLib } from "./lib/KeyPointerLib.sol";
 import { ValidatorBalanceLimits } from "./lib/ValidatorBalanceLimits.sol";
+import { TopUpAllocationLib } from "./lib/TopUpAllocationLib.sol";
 
 contract CuratedModule is ICuratedModule, BaseModule {
     /// @custom:storage-location erc7201:CuratedModule
     struct CuratedModuleStorage {
         mapping(uint256 noKeyIndexPacked => uint64) lastBalanceCheckpointSlot;
     }
+
+    /// @inheritdoc ICuratedModule
+    bytes32 public constant ENABLE_TOP_UP_ALLOCATION_ROLE = keccak256("ENABLE_TOP_UP_ALLOCATION_ROLE");
+
+    uint64 internal constant INITIALIZED_VERSION = 2;
 
     IMetaRegistry public immutable META_REGISTRY;
 
@@ -48,8 +54,41 @@ contract CuratedModule is ICuratedModule, BaseModule {
     /// @dev Initialize contract from scratch. In case of a method call frontrun, the contract instance should be discarded.
     ///      It is recommended to call this method in the same transaction as the deployment transaction
     ///      and perform extensive deployment verification before using the contract instance.
-    function initialize(address admin) external override initializer {
+    function initialize(address admin) external override reinitializer(INITIALIZED_VERSION) {
         __BaseModule_init(admin);
+    }
+
+    /// @inheritdoc ICuratedModule
+    function finalizeUpgradeV2() external reinitializer(INITIALIZED_VERSION) {
+        BaseModuleStorage storage $ = _baseStorage();
+        // Operators without non-withdrawn deposited keys stay disabled, even after new initial deposits.
+        for (uint256 i; i < $.nodeOperatorsCount; ++i) {
+            NodeOperator storage no = $.nodeOperators[i];
+            if (no.totalDepositedKeys == no.totalWithdrawnKeys) continue;
+            TopUpAllocationLib.setState(i, true);
+            emit TopUpAllocationEnabled(i);
+        }
+
+        _incrementModuleNonce();
+    }
+
+    /// @inheritdoc ICuratedModule
+    function enableTopUpAllocation(uint256 nodeOperatorId) external {
+        _checkRole(ENABLE_TOP_UP_ALLOCATION_ROLE);
+        _onlyExistingNodeOperator(nodeOperatorId);
+        TopUpAllocationLib.setState(nodeOperatorId, true);
+        emit TopUpAllocationEnabled(nodeOperatorId);
+    }
+
+    /// @inheritdoc ICuratedModule
+    function disableTopUpAllocation(uint256 nodeOperatorId) external {
+        NodeOperator storage no = _baseStorage().nodeOperators[nodeOperatorId];
+        if (no.managerAddress == address(0)) revert NodeOperatorDoesNotExist();
+        if ((no.extendedManagerPermissions ? no.managerAddress : no.rewardAddress) != msg.sender) {
+            revert SenderIsNotEligible();
+        }
+        TopUpAllocationLib.setState(nodeOperatorId, false);
+        emit TopUpAllocationDisabled(nodeOperatorId);
     }
 
     /// @inheritdoc IStakingModule
@@ -184,6 +223,11 @@ contract CuratedModule is ICuratedModule, BaseModule {
 
         // NOTE: We always increment the nonce since weight change might affect the expected deposit allocation.
         _incrementModuleNonce();
+    }
+
+    /// @inheritdoc ICuratedModule
+    function isTopUpAllocationEnabled(uint256 nodeOperatorId) external view returns (bool enabled) {
+        return TopUpAllocationLib.isEnabled(nodeOperatorId);
     }
 
     /// @inheritdoc ICuratedModule

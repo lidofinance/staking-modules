@@ -4,7 +4,7 @@
 pragma solidity 0.8.33;
 
 import { DeployCSM0x02Base } from "./DeployCSM0x02Base.s.sol";
-import { GIndices } from "../constants/GIndices.sol";
+import { WCType } from "../utils/WithdrawalCredentials.sol";
 
 contract DeployCSM0x02Mainnet is DeployCSM0x02Base {
     constructor() DeployCSM0x02Base("mainnet", 1) {
@@ -34,11 +34,11 @@ contract DeployCSM0x02Mainnet is DeployCSM0x02Base {
         config.hashConsensusQuorum = 5;
 
         // Verifier
-        config.gIFirstWithdrawal = GIndices.FIRST_WITHDRAWAL_ELECTRA;
-        config.gIFirstValidator = GIndices.FIRST_VALIDATOR_ELECTRA;
-        config.gIFirstHistoricalSummary = GIndices.FIRST_HISTORICAL_SUMMARY_ELECTRA; // prettier-ignore
-        config.gIFirstBalanceNode = GIndices.FIRST_BALANCE_NODE_ELECTRA;
         config.verifierFirstSupportedSlot = 364032 * config.slotsPerEpoch; // https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7600.md#activation
+        // TODO: set to GLOAS_FORK_EPOCH * config.slotsPerEpoch once the mainnet fork is scheduled
+        // @see https://github.com/eth-clients/mainnet/blob/main/metadata/config.yaml
+        config.verifierGloasSlot = type(uint64).max;
+        config.verifierWcType = WCType.Compounding;
         config.capellaSlot = 194048 * config.slotsPerEpoch; // @see https://github.com/eth-clients/mainnet/blob/main/metadata/config.yaml#L50
         config.minWithdrawalRatio = 9900;
 
@@ -49,15 +49,13 @@ contract DeployCSM0x02Mainnet is DeployCSM0x02Base {
         config.minBondLockPeriod = 4 weeks;
         config.maxBondLockPeriod = 365 days;
         config.bondLockPeriod = 8 weeks;
-        config.setResetBondCurveAddress = 0xC52fC3081123073078698F1EAc2f1Dc7Bd71880f; // CSM Committee MS
         config.chargePenaltyRecipient = 0x3e40D73EB977Dc6a537aF587D48316feE66E9C8c; // locator.treasury()
 
         // Module
         config.moduleType = "community-onchain-v1"; // Type identifier used by the off-chain tooling
         config.generalDelayedPenaltyReporter = 0xC52fC3081123073078698F1EAc2f1Dc7Bd71880f; // CSM Committee MS
         config.rewindTopUpQueueRoleHolder = 0xC52fC3081123073078698F1EAc2f1Dc7Bd71880f; // CSM Committee MS
-        // TODO: Reconsider the top-up queue limit value for CSM0x02.
-        config.topUpQueueLimit = 32;
+        config.topUpQueueLimit = 16;
 
         // ParametersRegistry
         config.defaultKeyRemovalCharge = 0.02 ether;

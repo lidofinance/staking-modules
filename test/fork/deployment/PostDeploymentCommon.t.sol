@@ -3,6 +3,8 @@
 
 pragma solidity 0.8.33;
 
+import { CommonDeployParams } from "script/utils/CommonDeployParams.sol";
+
 import { Test } from "forge-std/Test.sol";
 
 import { Initializable } from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
@@ -14,12 +16,13 @@ import { IWithdrawalQueue } from "../../../src/interfaces/IWithdrawalQueue.sol";
 import { IBondCurve } from "../../../src/interfaces/IBondCurve.sol";
 import { IParametersRegistry } from "../../../src/interfaces/IParametersRegistry.sol";
 import { BaseOracle } from "../../../src/lib/base-oracle/BaseOracle.sol";
-import { GIndex } from "../../../src/lib/GIndex.sol";
 import { Slot } from "../../../src/lib/Types.sol";
+import { toWC } from "../../../script/utils/WithdrawalCredentials.sol";
 import { Versioned } from "../../../src/lib/utils/Versioned.sol";
 
 contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
     CommonDeployParams internal deployParams;
+    uint256 internal defaultSlashingPenalty;
     uint256 expectedModuleScratchNonce;
     uint256 expectedModuleScratchNonceFromGates;
     uint256 expectedModuleScratchNonceFromWeightBoostProviders;
@@ -31,6 +34,12 @@ contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
         initializeFromDeployment();
         string memory config = vm.readFile(env.DEPLOY_CONFIG);
         deployParams = parseCommonDeployParams(config);
+        string memory penaltyKey = moduleType == ModuleType.Curated
+            ? ".CuratedDeployParams.defaultSlashingPenalty"
+            : ".DeployParams.defaultSlashingPenalty";
+        if (vm.keyExistsJson(config, penaltyKey)) {
+            defaultSlashingPenalty = vm.parseJsonUint(config, penaltyKey);
+        }
 
         if (moduleType == ModuleType.Curated) {
             // Curated deployment sets bond-curve weights once per gate. Each set triggers
@@ -41,8 +50,13 @@ contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
             expectedModuleScratchNonceFromWeightBoostProviders = metaRegistry.getWeightBoostProviders().length;
 
             // Each async weight boost provider config change also requests full update.
-            expectedModuleScratchNonceFromWeightBoostProviderConfigChanges = deployParams
-                .weightBoostProviderConfigChangesCount;
+            string memory configChangesKey = ".CuratedDeployParams.weightBoostProviderConfigChangesCount";
+            if (vm.keyExistsJson(config, configChangesKey)) {
+                expectedModuleScratchNonceFromWeightBoostProviderConfigChanges = vm.parseJsonUint(
+                    config,
+                    configChangesKey
+                );
+            }
 
             expectedModuleScratchNonce =
                 expectedModuleScratchNonceFromGates +
@@ -299,10 +313,6 @@ contract FeeOracleDeploymentTest is DeploymentBaseTest {
 }
 
 contract HashConsensusDeploymentTest is DeploymentBaseTest {
-    struct UtilsDeployParams {
-        address twoPhaseFrameConfigUpdate;
-    }
-
     function test_state() public view {
         (uint256 slotsPerEpoch, uint256 secondsPerSlot, uint256 genesisTime) = hashConsensus.getChainConfig();
         assertEq(slotsPerEpoch, deployParams.slotsPerEpoch);
@@ -351,26 +361,17 @@ contract VerifierDeploymentTest is DeploymentBaseTest {
     }
 
     function test_immutables() public view {
+        assertEq(verifier.WITHDRAWAL_CREDENTIALS(), toWC(locator.withdrawalVault(), deployParams.verifierWcType));
         assertEq(verifier.WITHDRAWAL_ADDRESS(), locator.withdrawalVault());
         assertEq(address(verifier.MODULE()), address(module));
         assertEq(verifier.SLOTS_PER_EPOCH(), deployParams.slotsPerEpoch);
-        assertEq(
-            GIndex.unwrap(verifier.GI_FIRST_HISTORICAL_SUMMARY_PREV()),
-            GIndex.unwrap(deployParams.gIFirstHistoricalSummary)
-        );
-        assertEq(
-            GIndex.unwrap(verifier.GI_FIRST_HISTORICAL_SUMMARY_CURR()),
-            GIndex.unwrap(deployParams.gIFirstHistoricalSummary)
-        );
-        assertEq(GIndex.unwrap(verifier.GI_FIRST_WITHDRAWAL_PREV()), GIndex.unwrap(deployParams.gIFirstWithdrawal));
-        assertEq(GIndex.unwrap(verifier.GI_FIRST_WITHDRAWAL_CURR()), GIndex.unwrap(deployParams.gIFirstWithdrawal));
-        assertEq(GIndex.unwrap(verifier.GI_FIRST_VALIDATOR_PREV()), GIndex.unwrap(deployParams.gIFirstValidator));
-        assertEq(GIndex.unwrap(verifier.GI_FIRST_VALIDATOR_CURR()), GIndex.unwrap(deployParams.gIFirstValidator));
-        assertEq(GIndex.unwrap(verifier.GI_FIRST_BALANCES_NODE_PREV()), GIndex.unwrap(deployParams.gIFirstBalanceNode));
-        assertEq(GIndex.unwrap(verifier.GI_FIRST_BALANCES_NODE_CURR()), GIndex.unwrap(deployParams.gIFirstBalanceNode));
         assertEq(Slot.unwrap(verifier.FIRST_SUPPORTED_SLOT()), deployParams.verifierFirstSupportedSlot);
-        assertEq(Slot.unwrap(verifier.PIVOT_SLOT()), deployParams.verifierFirstSupportedSlot);
+        assertEq(Slot.unwrap(verifier.GLOAS_SLOT()), deployParams.verifierGloasSlot);
         assertEq(Slot.unwrap(verifier.CAPELLA_SLOT()), deployParams.capellaSlot);
+        // `CuratedVerifier` has no withdrawal proofs.
+        if (moduleType != ModuleType.Curated) {
+            assertEq(verifier.MIN_WITHDRAWAL_RATIO(), deployParams.minWithdrawalRatio);
+        }
     }
 
     function test_roles() public view {
@@ -519,7 +520,7 @@ contract ParametersRegistryDeploymentTest is DeploymentBaseTest {
                 defaultAllowedExitDelay: deployParams.defaultAllowedExitDelay,
                 defaultExitDelayFee: deployParams.defaultExitDelayFee,
                 defaultMaxElWithdrawalRequestFee: deployParams.defaultMaxElWithdrawalRequestFee,
-                defaultSlashingPenalty: deployParams.defaultSlashingPenalty
+                defaultSlashingPenalty: defaultSlashingPenalty
             });
     }
 }

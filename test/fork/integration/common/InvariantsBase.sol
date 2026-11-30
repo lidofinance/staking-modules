@@ -3,6 +3,8 @@
 
 pragma solidity 0.8.33;
 
+import { CommonDeployParams } from "script/utils/CommonDeployParams.sol";
+
 import { ModuleTypeBase } from "./ModuleTypeBase.sol";
 
 abstract contract CommunityInvariantsBase is ModuleTypeBase {
