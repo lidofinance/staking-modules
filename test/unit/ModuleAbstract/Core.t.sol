@@ -181,13 +181,11 @@ contract MyModule is BaseModule {
 
     function allocateDeposits(
         uint256 maxDepositAmount,
-        bytes[] calldata pubkeys,
         uint256[] calldata keyIndices,
         uint256[] calldata operatorIds,
         uint256[] calldata topUpLimits
-    ) external returns (uint256[] memory allocations) {
+    ) external returns (bytes[] memory pubkeys, uint256[] memory allocations) {
         maxDepositAmount;
-        pubkeys;
         keyIndices;
         operatorIds;
         topUpLimits;

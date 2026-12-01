@@ -5,7 +5,6 @@ pragma solidity 0.8.33;
 
 import { Initializable } from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 
-import { SigningKeys } from "src/lib/SigningKeys.sol";
 import { StakeTracker } from "src/lib/StakeTracker.sol";
 import { KeyPointerLib } from "src/lib/KeyPointerLib.sol";
 import { TopUpAllocationLib } from "src/lib/TopUpAllocationLib.sol";
@@ -207,8 +206,7 @@ contract CuratedCommon is ModuleFixtures {
         if (!cm.isTopUpAllocationEnabled(nodeOperatorId)) {
             cm.enableTopUpAllocation(nodeOperatorId);
         }
-        bytes memory key = module.getSigningKeys(nodeOperatorId, keyIndex, 1);
-        cm.allocateDeposits(deltaWei, BytesArr(key), UintArr(keyIndex), UintArr(nodeOperatorId), UintArr(deltaWei));
+        cm.allocateDeposits(deltaWei, UintArr(keyIndex), UintArr(nodeOperatorId), UintArr(deltaWei));
     }
 }
 
@@ -869,23 +867,16 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 noId = super.createNodeOperator(nodeOperator, false);
         uploadMoreKeys(noId, 1);
         module.obtainDepositData(1, "");
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
 
         (uint256 allocated, uint256[] memory ids, uint256[] memory amounts) = cm.getDepositsAllocation(10 ether);
         assertEq(allocated, 0);
         assertEq(ids.length, 0);
         assertEq(amounts.length, 0);
-        uint256[] memory allocations = cm.allocateDeposits(
-            10 ether,
-            BytesArr(key),
-            UintArr(0),
-            UintArr(noId),
-            UintArr(10 ether)
-        );
+        (, uint256[] memory allocations) = cm.allocateDeposits(10 ether, UintArr(0), UintArr(noId), UintArr(10 ether));
         assertEq(allocations, UintArr(0));
 
         cm.enableTopUpAllocation(noId);
-        allocations = cm.allocateDeposits(10 ether, BytesArr(key), UintArr(0), UintArr(noId), UintArr(10 ether));
+        (, allocations) = cm.allocateDeposits(10 ether, UintArr(0), UintArr(noId), UintArr(10 ether));
         assertEq(allocations, UintArr(10 ether));
     }
 
@@ -894,20 +885,13 @@ contract CuratedAllocateDeposits is CuratedCommon {
         module.obtainDepositData(1, "");
         module.updateTargetValidatorsLimits(noId, 1, 2);
 
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
         uint256 limitWei = 8 ether;
         uint256 nonce = module.getNonce();
 
         vm.expectEmit(address(module));
         emit IStakingModule.NonceChanged(nonce + 1);
 
-        uint256[] memory allocations = cm.allocateDeposits(
-            6 ether,
-            BytesArr(key),
-            UintArr(0),
-            UintArr(noId),
-            UintArr(limitWei)
-        );
+        (, uint256[] memory allocations) = cm.allocateDeposits(6 ether, UintArr(0), UintArr(noId), UintArr(limitWei));
 
         assertEq(allocations.length, 1);
         assertEq(allocations[0], 6 ether);
@@ -921,14 +905,11 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 secondId = createNodeOperator(1);
         module.obtainDepositData(2, "");
 
-        bytes memory key0 = module.getSigningKeys(firstId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(secondId, 0, 1);
         uint256 firstBalanceBefore = cm.getNodeOperatorBalance(firstId);
         uint256 secondBalanceBefore = cm.getNodeOperatorBalance(secondId);
 
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             4 ether,
-            BytesArr(key0, key1),
             UintArr(0, 0),
             UintArr(firstId, secondId),
             UintArr(10 ether, 10 ether)
@@ -947,12 +928,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 noId = createNodeOperator(2);
         module.obtainDepositData(2, "");
 
-        bytes memory key0 = module.getSigningKeys(noId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(noId, 1, 1);
-
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             6 ether,
-            BytesArr(key0, key1),
             UintArr(0, 1),
             UintArr(noId, noId),
             UintArr(2 ether, 6 ether)
@@ -970,11 +947,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         createNodeOperator(1);
         module.obtainDepositData(2, "");
 
-        bytes memory key0 = module.getSigningKeys(firstId, 0, 1);
-
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             4 ether,
-            BytesArr(key0),
             UintArr(0),
             UintArr(firstId),
             UintArr(10 ether)
@@ -991,13 +965,7 @@ contract CuratedAllocateDeposits is CuratedCommon {
         vm.prank(nodeOperator);
         cm.disableTopUpAllocation(disabledId);
 
-        uint256[] memory allocations = cm.allocateDeposits(
-            8 ether,
-            BytesArr(module.getSigningKeys(firstId, 0, 1)),
-            UintArr(0),
-            UintArr(firstId),
-            UintArr(8 ether)
-        );
+        (, uint256[] memory allocations) = cm.allocateDeposits(8 ether, UintArr(0), UintArr(firstId), UintArr(8 ether));
         assertEq(allocations, UintArr(4 ether));
     }
 
@@ -1008,11 +976,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
 
         _topUpToOperatorBalance(firstId, 0, 2048 ether);
 
-        bytes memory key = module.getSigningKeys(secondId, 0, 1);
-
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             4 ether,
-            BytesArr(key),
             UintArr(0),
             UintArr(secondId),
             UintArr(10 ether)
@@ -1033,11 +998,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         _mockOperatorWeight(firstId, 1000);
         _mockOperatorWeight(secondId, 1);
 
-        bytes memory key = module.getSigningKeys(secondId, 0, 1);
-
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             2 ether,
-            BytesArr(key),
             UintArr(0),
             UintArr(secondId),
             UintArr(10 ether)
@@ -1052,15 +1014,7 @@ contract CuratedAllocateDeposits is CuratedCommon {
 
         _topUpToOperatorBalance(noId, 0, 2046 ether);
 
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
-
-        uint256[] memory allocations = cm.allocateDeposits(
-            10 ether,
-            BytesArr(key),
-            UintArr(0),
-            UintArr(noId),
-            UintArr(10 ether)
-        );
+        (, uint256[] memory allocations) = cm.allocateDeposits(10 ether, UintArr(0), UintArr(noId), UintArr(10 ether));
 
         assertEq(allocations[0], 2 ether);
     }
@@ -1071,15 +1025,7 @@ contract CuratedAllocateDeposits is CuratedCommon {
 
         _topUpToOperatorBalance(noId, 0, 2048 ether);
 
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
-
-        uint256[] memory allocations = cm.allocateDeposits(
-            1 ether,
-            BytesArr(key),
-            UintArr(0),
-            UintArr(noId),
-            UintArr(10 ether)
-        );
+        (, uint256[] memory allocations) = cm.allocateDeposits(1 ether, UintArr(0), UintArr(noId), UintArr(10 ether));
 
         assertEq(allocations[0], 0);
     }
@@ -1088,12 +1034,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 noId = createNodeOperator(2);
         module.obtainDepositData(2, "");
 
-        bytes memory key0 = module.getSigningKeys(noId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(noId, 1, 1);
-
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             4 ether,
-            BytesArr(key0, key1),
             UintArr(0, 1),
             UintArr(noId, noId),
             UintArr(0, 10 ether)
@@ -1107,13 +1049,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 noId = createNodeOperator(3);
         module.obtainDepositData(3, "");
 
-        bytes memory key0 = module.getSigningKeys(noId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(noId, 1, 1);
-        bytes memory key2 = module.getSigningKeys(noId, 2, 1);
-
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             2 ether,
-            BytesArr(key0, key1, key2),
             UintArr(0, 1, 2),
             UintArr(noId, noId, noId),
             UintArr(10 ether, 10 ether, 10 ether)
@@ -1124,14 +1061,24 @@ contract CuratedAllocateDeposits is CuratedCommon {
         assertEq(module.getTotalModuleStake(), 3 * ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 2 ether);
     }
 
-    function test_allocateDeposits_zeroDepositSkipsValidation() public assertInvariants {
+    function test_allocateDeposits_zeroBudgetReturnsKeysInInputOrder() public assertInvariants {
+        uint256 firstId = createNodeOperator(2);
+        uint256 secondId = createNodeOperator(1);
+        module.obtainDepositData(3, "");
         uint256 nonce = module.getNonce();
-        bytes[] memory invalidPubkeys = new bytes[](1);
-        invalidPubkeys[0] = new bytes(47);
 
-        uint256[] memory allocations = cm.allocateDeposits(0, invalidPubkeys, UintArr(), UintArr(1), UintArr(1, 2));
+        (bytes[] memory pubkeys, uint256[] memory allocations) = cm.allocateDeposits(
+            0,
+            UintArr(0, 1, 0),
+            UintArr(secondId, firstId, firstId),
+            UintArr(2 ether, 2 ether, 2 ether)
+        );
 
-        assertEq(allocations.length, 0);
+        assertEq(pubkeys.length, 3);
+        assertEq(pubkeys[0], module.getSigningKeys(secondId, 0, 1));
+        assertEq(pubkeys[1], module.getSigningKeys(firstId, 1, 1));
+        assertEq(pubkeys[2], module.getSigningKeys(firstId, 0, 1));
+        assertEq(allocations, UintArr(0, 0, 0));
         assertEq(module.getNonce(), nonce);
     }
 
@@ -1139,12 +1086,10 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 noId = createNodeOperator(1);
         module.obtainDepositData(1, "");
 
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
         uint256 depositAmount = 2 ether + 0.5 ether;
 
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             depositAmount,
-            BytesArr(key),
             UintArr(0),
             UintArr(noId),
             UintArr(10 ether)
@@ -1162,14 +1107,10 @@ contract CuratedAllocateDeposits is CuratedCommon {
         _topUpToOperatorBalance(cappedId, 0, 2000 ether);
         _mockOperatorWeight(wideId, DEFAULT_OPERATOR_WEIGHT);
 
-        bytes memory cappedKey = module.getSigningKeys(cappedId, 0, 1);
-        bytes memory wideKey = module.getSigningKeys(wideId, 0, 1);
-        bytes[] memory pubkeys = BytesArr(cappedKey, wideKey);
         uint256 depositAmount = 2200 ether;
 
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             depositAmount,
-            pubkeys,
             UintArr(0, 0),
             UintArr(cappedId, wideId),
             UintArr(type(uint256).max, type(uint256).max)
@@ -1184,10 +1125,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 noId = createNodeOperator(2);
         module.obtainDepositData(2, "");
 
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             5000 ether,
-            BytesArr(key),
             UintArr(0),
             UintArr(noId),
             UintArr(5000 ether)
@@ -1203,12 +1142,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 noId = createNodeOperator(2);
         module.obtainDepositData(2, "");
 
-        bytes memory key0 = module.getSigningKeys(noId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(noId, 1, 1);
-
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             10 ether,
-            BytesArr(key0, key1),
             UintArr(0, 1),
             UintArr(noId, noId),
             UintArr(4 ether, 4 ether)
@@ -1222,12 +1157,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 noId = createNodeOperator(2);
         module.obtainDepositData(2, "");
 
-        bytes memory key0 = module.getSigningKeys(noId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(noId, 1, 1);
-
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             10 ether,
-            BytesArr(key0, key1),
             UintArr(0, 1),
             UintArr(noId, noId),
             UintArr(4.5 ether, 5.1 ether)
@@ -1281,21 +1212,17 @@ contract CuratedAllocateDeposits is CuratedCommon {
 
         vm.revertToState(snapshot);
 
-        bytes[] memory pubkeys = new bytes[](operatorsCount);
         uint256[] memory keyIndices = new uint256[](operatorsCount);
         uint256[] memory topUpLimits = new uint256[](operatorsCount);
         uint256 depositAmount = weightSum * ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE;
 
         for (uint256 i; i < operatorsCount; ++i) {
-            bytes memory key = module.getSigningKeys(operatorIds[i], 0, 1);
-            pubkeys[i] = key;
             keyIndices[i] = 0;
             topUpLimits[i] = depositAmount;
         }
 
-        uint256[] memory topUpAllocations = cm.allocateDeposits(
+        (, uint256[] memory topUpAllocations) = cm.allocateDeposits(
             depositAmount,
-            pubkeys,
             keyIndices,
             operatorIds,
             topUpLimits
@@ -1341,13 +1268,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 stakeBefore = module.getTotalModuleStake();
         assertEq(cm.getNodeOperatorBalance(fullId), 2048 ether);
         // Submit every key with sufficient limits: only module capacity and the enable flags constrain allocation.
-        uint256[] memory actual = cm.allocateDeposits(
+        (, uint256[] memory actual) = cm.allocateDeposits(
             budget,
-            BytesArr(
-                module.getSigningKeys(firstId, 0, 1),
-                module.getSigningKeys(secondId, 0, 1),
-                module.getSigningKeys(fullId, 0, 1)
-            ),
             UintArr(0, 0, 0),
             UintArr(firstId, secondId, fullId),
             UintArr(2016 ether, 1048 ether, 0)
@@ -1367,17 +1289,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         vm.prank(address(accounting));
         module.requestFullDepositInfoUpdate();
 
-        bytes memory key0 = module.getSigningKeys(noId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(noId, 1, 1);
-
         vm.expectRevert(IBaseModule.DepositInfoIsNotUpToDate.selector);
-        cm.allocateDeposits(
-            10 ether,
-            BytesArr(key0, key1),
-            UintArr(0, 1),
-            UintArr(noId, noId),
-            UintArr(3 ether, 3 ether)
-        );
+        cm.allocateDeposits(10 ether, UintArr(0, 1), UintArr(noId, noId), UintArr(3 ether, 3 ether));
     }
 
     function test_getDepositsAllocation_matchesAllocateDeposits() public assertInvariants {
@@ -1387,12 +1300,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
 
         (, uint256[] memory ids, uint256[] memory allocs) = cm.getDepositsAllocation(4 ether);
 
-        bytes memory key0 = module.getSigningKeys(firstId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(secondId, 0, 1);
-
-        uint256[] memory keyAllocations = cm.allocateDeposits(
+        (, uint256[] memory keyAllocations) = cm.allocateDeposits(
             4 ether,
-            BytesArr(key0, key1),
             UintArr(0, 0),
             UintArr(firstId, secondId),
             UintArr(10 ether, 10 ether)
@@ -1540,12 +1449,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 secondId = createNodeOperator(1);
         module.obtainDepositData(2, "");
 
-        bytes memory key0 = module.getSigningKeys(firstId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(secondId, 0, 1);
-
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             10 ether,
-            BytesArr(key0, key1),
             UintArr(0, 0),
             UintArr(firstId, secondId),
             UintArr(2 ether, 10 ether)
@@ -1560,7 +1465,7 @@ contract CuratedAllocateDeposits is CuratedCommon {
     function test_allocateDeposits_emptyKeysReturnsEmpty() public assertInvariants {
         uint256 nonce = module.getNonce();
         vm.recordLogs();
-        uint256[] memory allocations = cm.allocateDeposits(1 ether, new bytes[](0), UintArr(), UintArr(), UintArr());
+        (, uint256[] memory allocations) = cm.allocateDeposits(1 ether, UintArr(), UintArr(), UintArr());
 
         assertEq(allocations.length, 0);
         assertEq(module.getNonce(), nonce);
@@ -1572,14 +1477,11 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 secondId = createNodeOperator(1);
         module.obtainDepositData(2, "");
 
-        bytes memory key0 = module.getSigningKeys(firstId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(secondId, 0, 1);
         uint256 limitWei = 2 ether;
 
         _mockAllOperatorWeights(0);
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             2 ether,
-            BytesArr(key0, key1),
             UintArr(0, 0),
             UintArr(firstId, secondId),
             UintArr(limitWei, limitWei)
@@ -1598,9 +1500,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         vm.prank(nodeOperator);
         cm.disableTopUpAllocation(secondId);
 
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             100 ether,
-            BytesArr(module.getSigningKeys(firstId, 0, 1), module.getSigningKeys(secondId, 0, 1)),
             UintArr(0, 0),
             UintArr(firstId, secondId),
             UintArr(100 ether, 100 ether)
@@ -1612,18 +1513,11 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 noId = createNodeOperator(1);
         module.obtainDepositData(1, "");
 
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
         uint256 nonce = module.getNonce();
 
         vm.recordLogs();
         for (uint256 i; i < 2; ++i) {
-            uint256[] memory allocations = cm.allocateDeposits(
-                2 ether,
-                BytesArr(key),
-                UintArr(0),
-                UintArr(noId),
-                UintArr(0)
-            );
+            (, uint256[] memory allocations) = cm.allocateDeposits(2 ether, UintArr(0), UintArr(noId), UintArr(0));
 
             assertEq(allocations, UintArr(0));
             assertEq(module.getNonce(), nonce);
@@ -1639,16 +1533,13 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 secondId = createNodeOperator(1);
         module.obtainDepositData(2, "");
 
-        bytes memory key0 = module.getSigningKeys(firstId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(secondId, 0, 1);
         uint256 nonce = module.getNonce();
 
         vm.expectEmit(address(module));
         emit IStakingModule.NonceChanged(nonce + 1);
 
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             8 ether,
-            BytesArr(key0, key1),
             UintArr(0, 0),
             UintArr(firstId, secondId),
             UintArr(4 ether, 0)
@@ -1671,13 +1562,10 @@ contract CuratedAllocateDeposits is CuratedCommon {
         accounting.setBondCurve(zeroWeightId, curveId);
         _mockOperatorWeight(zeroWeightId, 0);
 
-        bytes memory key0 = module.getSigningKeys(zeroWeightId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(weightedId, 0, 1);
         uint256 limitWei = 2 ether;
 
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             2 ether,
-            BytesArr(key0, key1),
             UintArr(0, 0),
             UintArr(zeroWeightId, weightedId),
             UintArr(limitWei, limitWei)
@@ -1696,13 +1584,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
 
         assertEq(cm.getNodeOperatorBalance(disabledId), 32 ether);
 
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             10 ether,
-            BytesArr(
-                module.getSigningKeys(readyId, 0, 1),
-                module.getSigningKeys(disabledId, 0, 1),
-                module.getSigningKeys(readyId, 1, 1)
-            ),
             UintArr(0, 0, 1),
             UintArr(readyId, disabledId, readyId),
             UintArr(3 ether, 10 ether, 10 ether)
@@ -1722,16 +1605,13 @@ contract CuratedAllocateDeposits is CuratedCommon {
             UintArr(0, 1),
             UintArr(1968 ether, 1968 ether)
         );
-        bytes memory key0 = module.getSigningKeys(readyId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(readyId, 1, 1);
 
         // Model the bot omitting unactivated keys while their operator still consumes the entire 3200 ETH budget.
         (, uint256[] memory ids, uint256[] memory amounts) = cm.getDepositsAllocation(3200 ether);
         assertEq(ids, UintArr(pendingId));
         assertEq(amounts, UintArr(3200 ether));
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             3200 ether,
-            BytesArr(key0, key1),
             UintArr(0, 1),
             UintArr(readyId, readyId),
             UintArr(46 ether, 46 ether)
@@ -1744,9 +1624,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         (, ids, amounts) = cm.getDepositsAllocation(3200 ether);
         assertEq(ids, UintArr(readyId));
         assertEq(amounts, UintArr(96 ether));
-        allocations = cm.allocateDeposits(
+        (, allocations) = cm.allocateDeposits(
             3200 ether,
-            BytesArr(key0, key1),
             UintArr(0, 1),
             UintArr(readyId, readyId),
             UintArr(46 ether, 46 ether)
@@ -1763,12 +1642,9 @@ contract CuratedAllocateDeposits is CuratedCommon {
         vm.prank(nodeOperator);
         cm.disableTopUpAllocation(firstId);
         cm.enableTopUpAllocation(firstId);
-        bytes memory key0 = module.getSigningKeys(firstId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(secondId, 0, 1);
 
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             4 ether,
-            BytesArr(key0, key1),
             UintArr(0, 0),
             UintArr(firstId, secondId),
             UintArr(4 ether, 4 ether)
@@ -1782,14 +1658,12 @@ contract CuratedAllocateDeposits is CuratedCommon {
         module.obtainDepositData(2, "");
         module.reportValidatorSlashing(slashedId, 0, 1 days);
         uint256 deadline = module.getSlashingSettleDeadline(slashedId);
-        bytes memory key = module.getSigningKeys(slashedId, 1, 1);
 
         vm.warp(deadline - 1);
         (uint256 allocated, , ) = cm.getDepositsAllocation(8 ether);
         assertEq(allocated, 0);
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             8 ether,
-            BytesArr(key),
             UintArr(1),
             UintArr(slashedId),
             UintArr(8 ether)
@@ -1798,7 +1672,7 @@ contract CuratedAllocateDeposits is CuratedCommon {
         assertTrue(cm.isTopUpAllocationEnabled(slashedId));
 
         vm.warp(deadline);
-        allocations = cm.allocateDeposits(8 ether, BytesArr(key), UintArr(1), UintArr(slashedId), UintArr(8 ether));
+        (, allocations) = cm.allocateDeposits(8 ether, UintArr(1), UintArr(slashedId), UintArr(8 ether));
         assertEq(allocations, UintArr(8 ether));
     }
 
@@ -1812,9 +1686,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         (, uint256[] memory ids, uint256[] memory amounts) = cm.getDepositsAllocation(12 ether);
         assertEq(ids, UintArr(firstId, thirdId));
         assertEq(amounts, UintArr(6 ether, 6 ether));
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             12 ether,
-            BytesArr(module.getSigningKeys(firstId, 0, 1)),
             UintArr(0),
             UintArr(firstId),
             UintArr(12 ether)
@@ -1849,9 +1722,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         (allocated, , ) = cm.getDepositsAllocation(budget);
         assertEq(allocated, expected);
         if (budget == 0) return;
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             budget,
-            BytesArr(module.getSigningKeys(readyId, 0, 1)),
             UintArr(0),
             UintArr(readyId),
             UintArr(2016 ether)
@@ -1866,13 +1738,10 @@ contract CuratedAllocateDeposits is CuratedCommon {
 
         _topUpToOperatorBalance(firstId, 0, 1032 ether);
 
-        bytes memory key0 = module.getSigningKeys(firstId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(secondId, 0, 1);
         uint256 limitWei = 4 ether;
 
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             2 ether,
-            BytesArr(key0, key1),
             UintArr(0, 0),
             UintArr(firstId, secondId),
             UintArr(limitWei, limitWei)
@@ -1886,12 +1755,10 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256 noId = createNodeOperator(1);
         module.obtainDepositData(1, "");
 
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
         uint256 limitWei = 10 ether;
 
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             2 ether - 1,
-            BytesArr(key),
             UintArr(0),
             UintArr(noId),
             UintArr(limitWei)
@@ -1905,50 +1772,52 @@ contract CuratedAllocateDeposits is CuratedCommon {
 
         vm.prank(stranger);
         expectRoleRevert(stranger, role);
-        cm.allocateDeposits(0, new bytes[](0), UintArr(), UintArr(), UintArr());
+        cm.allocateDeposits(0, UintArr(), UintArr(), UintArr());
     }
 
     function test_allocateDeposits_zeroDepositReturnsEmpty() public assertInvariants {
         uint256 nonce = module.getNonce();
-        uint256[] memory allocations = cm.allocateDeposits(0, new bytes[](0), UintArr(), UintArr(), UintArr());
+        (bytes[] memory pubkeys, uint256[] memory allocations) = cm.allocateDeposits(
+            0,
+            UintArr(),
+            UintArr(),
+            UintArr()
+        );
 
+        assertEq(pubkeys.length, 0);
         assertEq(allocations.length, 0);
         assertEq(module.getNonce(), nonce);
     }
 
     function test_allocateDeposits_revertWhen_LengthMismatch() public assertInvariants {
-        createNodeOperator(1);
+        vm.expectRevert(IBaseModule.InvalidInput.selector);
+        cm.allocateDeposits(0, UintArr(0), UintArr(), UintArr(0));
 
         vm.expectRevert(IBaseModule.InvalidInput.selector);
-        cm.allocateDeposits(1 ether, new bytes[](0), UintArr(), UintArr(0), UintArr());
+        cm.allocateDeposits(0, UintArr(0), UintArr(0), UintArr());
     }
 
     function test_allocateDeposits_revertWhen_OperatorIdOutOfRange() public assertInvariants {
         createNodeOperator(1);
 
         vm.expectRevert(IBaseModule.SigningKeysInvalidOffset.selector);
-        cm.allocateDeposits(1 ether, BytesArr(new bytes(48)), UintArr(0), UintArr(1), UintArr(1 ether));
+        cm.allocateDeposits(1 ether, UintArr(0), UintArr(1), UintArr(1 ether));
     }
 
     function test_allocateDeposits_revertWhen_KeyIndexOutOfRange() public assertInvariants {
         uint256 noId = createNodeOperator(1);
         module.obtainDepositData(1, "");
 
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
-
         vm.expectRevert(IBaseModule.SigningKeysInvalidOffset.selector);
-        cm.allocateDeposits(1 ether, BytesArr(key), UintArr(1), UintArr(noId), UintArr(1 ether));
+        cm.allocateDeposits(1 ether, UintArr(1), UintArr(noId), UintArr(1 ether));
     }
 
-    function test_allocateDeposits_revertWhen_PubkeyMismatch() public assertInvariants {
-        uint256 noId = createNodeOperator(1);
+    function test_allocateDeposits_revertWhen_KeyNotDepositedEvenWithZeroBudget() public assertInvariants {
+        uint256 noId = createNodeOperator(2);
         module.obtainDepositData(1, "");
 
-        bytes memory wrongKey = module.getSigningKeys(noId, 0, 1);
-        wrongKey[0] = bytes1(uint8(wrongKey[0]) ^ 0x01);
-
-        vm.expectRevert(SigningKeys.InvalidSigningKey.selector);
-        cm.allocateDeposits(1 ether, BytesArr(wrongKey), UintArr(0), UintArr(noId), UintArr(1 ether));
+        vm.expectRevert(IBaseModule.SigningKeysInvalidOffset.selector);
+        cm.allocateDeposits(0, UintArr(1), UintArr(noId), UintArr(0));
     }
 
     function test_getDepositsAllocation_externalStakeReducesAllocation() public assertInvariants {
@@ -1984,18 +1853,14 @@ contract CuratedAllocateDeposits is CuratedCommon {
         // Operator 0 has large external stake; operator 1 has none.
         _mockOperatorWeightAndExternalStake(firstId, 1, 10 ether);
 
-        bytes memory key0 = module.getSigningKeys(firstId, 0, 1);
-        bytes memory key1 = module.getSigningKeys(secondId, 0, 1);
-
         // currents = [5 + 10, 5] = [15, 5]
         // inflow = 2
         // targetTotal = 20 + 2 = 22
         // targets = [ceil(22/2), ceil(22/2)] = [11, 11]
         // imbalances = [0, 6]
         // deposits greedy => [0, 2]
-        uint256[] memory allocations = cm.allocateDeposits(
+        (, uint256[] memory allocations) = cm.allocateDeposits(
             2 ether,
-            BytesArr(key0, key1),
             UintArr(0, 0),
             UintArr(firstId, secondId),
             UintArr(32 ether, 32 ether)
@@ -2011,10 +1876,6 @@ contract CuratedAllocateDeposits is CuratedCommon {
         module.obtainDepositData(6, "");
         withdrawKey(blockedId, 0);
 
-        bytes[] memory pubkeys = new bytes[](3);
-        pubkeys[0] = module.getSigningKeys(blockedId, 1, 1);
-        pubkeys[1] = module.getSigningKeys(blockedId, 2, 1);
-        pubkeys[2] = module.getSigningKeys(firstId, 0, 1);
         uint256[] memory keyIndices = UintArr(1, 2, 0);
         uint256[] memory operatorIds = UintArr(blockedId, blockedId, firstId);
         uint256[] memory limits = UintArr(10 ether, 10 ether, 10 ether);
@@ -2025,7 +1886,7 @@ contract CuratedAllocateDeposits is CuratedCommon {
         (, uint256[] memory ids, uint256[] memory amounts) = cm.getDepositsAllocation(8 ether);
         assertEq(ids, UintArr(firstId));
         assertEq(amounts, UintArr(8 ether));
-        uint256[] memory allocations = cm.allocateDeposits(8 ether, pubkeys, keyIndices, operatorIds, limits);
+        (, uint256[] memory allocations) = cm.allocateDeposits(8 ether, keyIndices, operatorIds, limits);
         assertEq(allocations, UintArr(0, 0, 8 ether));
 
         vm.revertToState(snapshot);
@@ -2035,7 +1896,7 @@ contract CuratedAllocateDeposits is CuratedCommon {
         (, ids, amounts) = cm.getDepositsAllocation(8 ether);
         assertEq(ids, UintArr(firstId));
         assertEq(amounts, UintArr(8 ether));
-        allocations = cm.allocateDeposits(8 ether, pubkeys, keyIndices, operatorIds, limits);
+        (, allocations) = cm.allocateDeposits(8 ether, keyIndices, operatorIds, limits);
         assertEq(allocations, UintArr(0, 0, 8 ether));
     }
 
@@ -2761,9 +2622,8 @@ contract CuratedReportWithdrawnValidator is ModuleReportValidatorSlashing, Curat
     function test_reportRegularWithdrawnValidator_scalesStrikesByAllocatedBalance() public assertInvariants {
         uint256 noId = createNodeOperator(3);
         module.obtainDepositData(3, "");
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
         // A top-up is already part of the penalty basis before any consensus-layer balance proof arrives.
-        cm.allocateDeposits(32.9 ether, BytesArr(key), UintArr(0), UintArr(noId), UintArr(32.9 ether));
+        cm.allocateDeposits(32.9 ether, UintArr(0), UintArr(noId), UintArr(32.9 ether));
         cm.syncValidatorBalance(noId, 1, 2048 ether, 10, false);
         cm.syncValidatorBalance(noId, 2, 3000 ether, 10, false);
 
@@ -2828,8 +2688,7 @@ contract CuratedReportWithdrawnValidator is ModuleReportValidatorSlashing, Curat
     function test_reportRegularWithdrawnValidator_removesFullTrackedContribution() public assertInvariants {
         uint256 noId = createNodeOperator(2);
         module.obtainDepositData(2, "");
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
-        cm.allocateDeposits(10 ether, BytesArr(key), UintArr(0), UintArr(noId), UintArr(10 ether));
+        cm.allocateDeposits(10 ether, UintArr(0), UintArr(noId), UintArr(10 ether));
 
         WithdrawnValidatorInfo memory infos = WithdrawnValidatorInfo({
             nodeOperatorId: noId,
@@ -3039,10 +2898,8 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
         cm.enableTopUpAllocation(noId);
         cm.obtainDepositData(1, "");
 
-        bytes memory key = cm.getSigningKeys(noId, 0, 1);
         cm.allocateDeposits({
             maxDepositAmount: 20 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(20 ether)
@@ -3063,10 +2920,8 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
         cm.obtainDepositData(1, "");
         cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
 
-        bytes memory key = cm.getSigningKeys(noId, 0, 1);
         cm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(5 ether)
@@ -3160,15 +3015,11 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
         cm.enableTopUpAllocation(0);
         cm.obtainDepositData(1, "");
 
-        bytes memory key = cm.getSigningKeys(0, 0, 1);
-        bytes[] memory pubkeys = BytesArr(key);
-
         vm.expectEmit(address(cm));
         emit IBaseModule.KeyAllocatedBalanceChanged(0, 0, 4 ether);
 
         cm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(5 ether)
@@ -3182,13 +3033,9 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
 
         cm.syncValidatorBalance(0, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE, 1, false);
 
-        bytes memory key = cm.getSigningKeys(0, 0, 1);
-        bytes[] memory pubkeys = BytesArr(key);
-
         vm.recordLogs();
         cm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(5 ether)
@@ -3212,10 +3059,8 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
         });
         cm.reportRegularWithdrawnValidator(validatorInfos);
 
-        bytes memory key = cm.getSigningKeys(noId, 0, 1);
-        uint256[] memory allocations = cm.allocateDeposits({
+        (, uint256[] memory allocations) = cm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(5 ether)
@@ -3239,9 +3084,8 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
         assertFalse(cm.isValidatorWithdrawn(noId, 0));
 
         bytes memory key = cm.getSigningKeys(noId, 0, 1);
-        uint256[] memory allocations = cm.allocateDeposits({
+        (, uint256[] memory allocations) = cm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(5 ether)
@@ -3266,12 +3110,8 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
         cm.reportValidatorSlashing(noId, 0, 0);
         vm.warp(cm.getSlashingSettleDeadline(noId));
 
-        bytes memory packed = cm.getSigningKeys(noId, 0, 2);
-        bytes[] memory pubkeys = BytesArr(slice(packed, 0, 48), slice(packed, 48, 48));
-
-        uint256[] memory allocations = cm.allocateDeposits({
+        (, uint256[] memory allocations) = cm.allocateDeposits({
             maxDepositAmount: 10 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(noId, noId),
             topUpLimits: UintArr(5 ether, 5 ether)
@@ -3286,26 +3126,34 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
     }
 
     function test_topUp_duplicateKeySharesRemainingHeadroom() public {
-        createNodeOperator(1);
+        createNodeOperator(2);
         cm.enableTopUpAllocation(0);
-        cm.obtainDepositData(1, "");
+        cm.obtainDepositData(2, "");
 
         uint256 cap = ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE;
         cm.syncValidatorBalance(0, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + cap - 10 ether, 1, false);
 
         bytes memory key = cm.getSigningKeys(0, 0, 1);
-        uint256[] memory allocations = cm.allocateDeposits({
+        (bytes[] memory pubkeys, uint256[] memory allocations) = cm.allocateDeposits({
             maxDepositAmount: 20 ether,
-            pubkeys: BytesArr(key, key),
             keyIndices: UintArr(0, 0),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(20 ether, 20 ether)
         });
 
+        assertEq(pubkeys.length, 2);
+        assertEq(pubkeys[0], key);
+        assertEq(pubkeys[1], key);
         assertEq(allocations, UintArr(10 ether, 0));
         assertEq(cm.getKeyAllocatedBalances(0, 0, 1), UintArr(cap));
-        assertEq(module.getTotalModuleStake(), ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE);
-        assertEq(cm.getNodeOperatorBalance(0), ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE);
+        assertEq(
+            module.getTotalModuleStake(),
+            ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE + ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE
+        );
+        assertEq(
+            cm.getNodeOperatorBalance(0),
+            ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE + ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE
+        );
     }
 
     function test_topUp_capsOperatorBalanceIncrementToAppliedHeadroom() public {
@@ -3364,10 +3212,8 @@ contract CuratedTotalModuleStake is CuratedCommon {
 
         cm.obtainDepositData(1, "");
 
-        bytes memory key = cm.getSigningKeys(noId, 0, 1);
-        uint256[] memory allocations = cm.allocateDeposits({
+        (, uint256[] memory allocations) = cm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(5 ether)
@@ -3399,10 +3245,8 @@ contract CuratedTotalModuleStake is CuratedCommon {
 
         cm.obtainDepositData(1, "");
 
-        bytes memory key = cm.getSigningKeys(noId, 0, 1);
-        uint256[] memory allocations = cm.allocateDeposits({
+        (, uint256[] memory allocations) = cm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(5 ether)
@@ -3421,10 +3265,8 @@ contract CuratedTotalModuleStake is CuratedCommon {
 
         cm.obtainDepositData(1, "");
 
-        bytes memory key = cm.getSigningKeys(noId, 0, 1);
         cm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(5 ether)

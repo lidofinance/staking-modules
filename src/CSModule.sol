@@ -110,16 +110,17 @@ contract CSModule is ICSModule, BaseModule {
     ///      Keys of an operator at its explicit target limit get a zero allocation and are dequeued when processed.
     function allocateDeposits(
         uint256 maxDepositAmount,
-        bytes[] calldata pubkeys,
         uint256[] calldata keyIndices,
         uint256[] calldata operatorIds,
         uint256[] calldata topUpLimits
-    ) external returns (uint256[] memory allocations) {
+    ) external returns (bytes[] memory pubkeys, uint256[] memory allocations) {
         _onlyEnabledTopUpQueue();
         _checkStakingRouterRole();
 
         // We do not call `_requireDepositInfoUpToDate()` here since top-ups in CSM strictly follow the order of the deposit queue
         // and the depositable keys count update is not required for the correct top-up queue processing.
+
+        if (keyIndices.length != operatorIds.length || keyIndices.length != topUpLimits.length) revert InvalidInput();
 
         // Cap top-ups so we don't over-allocate to keys that lost balance due to CL penalties.
         uint256[] memory cappedTopUpLimits = NodeOperatorOps.capTopUpLimitsByKeyBalance(
@@ -129,19 +130,16 @@ contract CSModule is ICSModule, BaseModule {
             topUpLimits
         );
 
-        allocations = TopUpQueueOps.allocateDeposits({
+        (pubkeys, allocations) = TopUpQueueOps.allocateDeposits({
             $: _baseStorage(),
             topUpQueue: _topUpQueue(),
             maxDepositAmount: maxDepositAmount,
-            pubkeys: pubkeys,
             keyIndices: keyIndices,
             operatorIds: operatorIds,
             topUpLimits: cappedTopUpLimits
         });
 
-        if (allocations.length == 0) return allocations;
-
-        _incrementModuleNonce();
+        if (allocations.length > 0) _incrementModuleNonce();
     }
 
     /// @inheritdoc ICSModule
