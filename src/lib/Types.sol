@@ -60,6 +60,9 @@ function amountWei(Withdrawal memory withdrawal) pure returns (uint256) {
 
 using { amountWei } for Withdrawal global;
 
+/// @dev Consensus layer sentinel for a validator without a scheduled exit.
+uint64 constant FAR_FUTURE_EPOCH = type(uint64).max;
+
 // As defined in phase0/beacon-chain.md:356
 struct Validator {
     bytes pubkey;

@@ -29,7 +29,7 @@ interface IVerifier {
     struct ValidatorWitness {
         uint64 index; // Index of a validator in a Beacon state.
         uint32 nodeOperatorId;
-        uint32 keyIndex; // Index of the withdrawn key in the Node Operator's keys storage.
+        uint32 keyIndex; // Index of the key in the Node Operator's keys storage.
         Validator object;
         bytes32[] proof;
     }
@@ -40,6 +40,11 @@ interface IVerifier {
     }
 
     struct ProcessSlashedInput {
+        ValidatorWitness validator;
+        RecentHeaderWitness recentBlock;
+    }
+
+    struct ProcessExitInput {
         ValidatorWitness validator;
         RecentHeaderWitness recentBlock;
     }
@@ -76,6 +81,7 @@ interface IVerifier {
     error PartialWithdrawal();
     error ValidatorIsSlashed();
     error ValidatorIsNotSlashed();
+    error ValidatorIsNotExiting();
     error ValidatorIsNotWithdrawable();
     error ValidatorIsWithdrawable();
     error InvalidWithdrawalCredentials();
@@ -142,6 +148,11 @@ interface IVerifier {
     ///      until the slashing settlement period has passed.
     /// @param data @see ProcessSlashedInput
     function processSlashedProof(ProcessSlashedInput calldata data) external;
+
+    /// @notice Verify a validator's scheduled exit and report it to the module.
+    /// @dev The proven `exitEpoch` must differ from `FAR_FUTURE_EPOCH` and may still be in the future.
+    /// @param data Validator proof and its recent beacon block header.
+    function processExitProof(ProcessExitInput calldata data) external;
 
     /// @notice Verify a withdrawal block through recent state `block_roots` and report the withdrawal to the module.
     /// @dev Slashed validators are settled by `processSlashedProof`.
