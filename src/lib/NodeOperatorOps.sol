@@ -312,9 +312,7 @@ library NodeOperatorOps {
     ) internal view returns (uint256 targetLimitMode, uint256 targetValidatorsCount) {
         uint256 unbondedKeys = accounting.getUnbondedKeysCountToEject(nodeOperatorId);
         uint256 totalNonDepositedKeys = no.totalAddedKeys - no.totalDepositedKeys;
-        // Accounting includes exited keys until withdrawal. Their pending withdrawals already cover part of the deficit.
-        uint256 pendingWithdrawals = no.totalExitedKeys - no.totalWithdrawnKeys;
-        if (unbondedKeys > totalNonDepositedKeys + pendingWithdrawals) {
+        if (unbondedKeys > totalNonDepositedKeys) {
             targetLimitMode = FORCED_TARGET_LIMIT_MODE_ID;
             unchecked {
                 targetValidatorsCount = no.totalAddedKeys - no.totalWithdrawnKeys - unbondedKeys;
