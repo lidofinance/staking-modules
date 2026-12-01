@@ -102,6 +102,7 @@ contract OneShotCurveSetupTest is Test, Utilities, Fixtures {
         params.allowedExitDelay.isSet = false;
         params.exitDelayFee.isSet = false;
         params.maxElWithdrawalRequestFee.isSet = false;
+        params.doubleStrikeThreshold.isSet = false;
 
         OneShotCurveSetup deployer = new OneShotCurveSetup(address(accounting), address(registry), params);
         _grantExecuteRoles(deployer);
@@ -140,6 +141,7 @@ contract OneShotCurveSetupTest is Test, Utilities, Fixtures {
             address(registry),
             abi.encodeWithSelector(ParametersRegistry.setMaxElWithdrawalRequestFee.selector)
         );
+        expectNoCall(address(registry), abi.encodeWithSelector(ParametersRegistry.setDoubleStrikeThreshold.selector));
 
         deployer.execute();
     }
@@ -368,6 +370,26 @@ contract OneShotCurveSetupTest is Test, Utilities, Fixtures {
         deployer.execute();
     }
 
+    function test_execute_setsDoubleStrikeThreshold() external {
+        IOneShotCurveSetup.ConstructorParams memory params = _baseParams();
+        params.doubleStrikeThreshold = _scalarOverride(3000);
+
+        OneShotCurveSetup deployer = new OneShotCurveSetup(address(accounting), address(registry), params);
+        _grantExecuteRoles(deployer);
+
+        _expectBondCurveAddition(params.bondCurve);
+        vm.expectCall(
+            address(registry),
+            abi.encodeWithSelector(
+                ParametersRegistry.setDoubleStrikeThreshold.selector,
+                1,
+                params.doubleStrikeThreshold.value
+            )
+        );
+
+        deployer.execute();
+    }
+
     function test_execute_revertWhen_InvalidQueueConfig() external {
         IOneShotCurveSetup.ConstructorParams memory params = _baseParams();
         params.queueConfig = _queueOverride(6, 13);
@@ -560,6 +582,14 @@ contract OneShotCurveSetupTest is Test, Utilities, Fixtures {
                 params.maxElWithdrawalRequestFee.value
             )
         );
+        vm.expectCall(
+            address(registry),
+            abi.encodeWithSelector(
+                ParametersRegistry.setDoubleStrikeThreshold.selector,
+                expectedCurveId,
+                params.doubleStrikeThreshold.value
+            )
+        );
     }
 
     function _grantExecuteRoles(OneShotCurveSetup deployer) internal {
@@ -588,6 +618,7 @@ contract OneShotCurveSetupTest is Test, Utilities, Fixtures {
         data.defaultExitDelayFee = 0.05 ether;
         data.defaultMaxElWithdrawalRequestFee = 0.1 ether;
         data.defaultSlashingPenalty = 1 ether;
+        data.defaultDoubleStrikeThreshold = 2500;
     }
 
     function _paramsWithAllOverrides() internal pure returns (IOneShotCurveSetup.ConstructorParams memory params) {
@@ -610,6 +641,7 @@ contract OneShotCurveSetupTest is Test, Utilities, Fixtures {
         params.allowedExitDelay = IOneShotCurveSetup.ScalarOverride({ isSet: true, value: 6 });
         params.exitDelayFee = IOneShotCurveSetup.ScalarOverride({ isSet: true, value: 7 });
         params.maxElWithdrawalRequestFee = IOneShotCurveSetup.ScalarOverride({ isSet: true, value: 8 });
+        params.doubleStrikeThreshold = IOneShotCurveSetup.ScalarOverride({ isSet: true, value: 9 });
     }
 
     function _baseParams() internal pure returns (IOneShotCurveSetup.ConstructorParams memory params) {

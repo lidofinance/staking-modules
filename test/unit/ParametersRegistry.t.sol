@@ -46,7 +46,8 @@ contract ParametersRegistryBaseTest is Test, Utilities, Fixtures {
             defaultAllowedExitDelay: 1 days,
             defaultExitDelayFee: 0.05 ether,
             defaultMaxElWithdrawalRequestFee: 0.1 ether,
-            defaultSlashingPenalty: 1 ether
+            defaultSlashingPenalty: 1 ether,
+            defaultDoubleStrikeThreshold: 2500
         });
     }
 }
@@ -101,6 +102,8 @@ contract ParametersRegistryInitTest is ParametersRegistryBaseTest {
         emit IParametersRegistry.DefaultExitDelayFeeSet(defaultInitData.defaultExitDelayFee);
         vm.expectEmit(address(parametersRegistry));
         emit IParametersRegistry.DefaultMaxElWithdrawalRequestFeeSet(defaultInitData.defaultMaxElWithdrawalRequestFee);
+        vm.expectEmit(address(parametersRegistry));
+        emit IParametersRegistry.DefaultDoubleStrikeThresholdSet(defaultInitData.defaultDoubleStrikeThreshold);
 
         parametersRegistry.initialize(admin, defaultInitData);
 
@@ -140,24 +143,35 @@ contract ParametersRegistryInitTest is ParametersRegistryBaseTest {
             parametersRegistry.defaultMaxElWithdrawalRequestFee(),
             defaultInitData.defaultMaxElWithdrawalRequestFee
         );
+        assertEq(parametersRegistry.defaultDoubleStrikeThreshold(), defaultInitData.defaultDoubleStrikeThreshold);
         assertEq(parametersRegistry.getInitializedVersion(), 4);
     }
 
     function test_finalizeUpgradeV4() public {
         _enableInitializers(address(parametersRegistry));
 
-        parametersRegistry.finalizeUpgradeV4(1 ether);
+        vm.expectEmit(address(parametersRegistry));
+        emit IParametersRegistry.DefaultDoubleStrikeThresholdSet(2500);
+        parametersRegistry.finalizeUpgradeV4(1 ether, 2500);
 
         assertEq(parametersRegistry.defaultSlashingPenalty(), 1 ether);
+        assertEq(parametersRegistry.defaultDoubleStrikeThreshold(), 2500);
         assertEq(parametersRegistry.getInitializedVersion(), 4);
     }
 
     function test_finalizeUpgradeV4_RevertWhen_calledTwice() public {
         _enableInitializers(address(parametersRegistry));
-        parametersRegistry.finalizeUpgradeV4(1 ether);
+        parametersRegistry.finalizeUpgradeV4(1 ether, 2500);
 
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        parametersRegistry.finalizeUpgradeV4(1 ether);
+        parametersRegistry.finalizeUpgradeV4(1 ether, 2500);
+    }
+
+    function test_finalizeUpgradeV4_RevertWhen_InvalidDoubleStrikeThreshold() public {
+        _enableInitializers(address(parametersRegistry));
+
+        vm.expectRevert(IParametersRegistry.InvalidDoubleStrikeThreshold.selector);
+        parametersRegistry.finalizeUpgradeV4(1 ether, 10001);
     }
 
     function test_initialize_RevertWhen_ZeroAdminAddress() public {
@@ -254,6 +268,17 @@ contract ParametersRegistryInitTest is ParametersRegistryBaseTest {
         customInitData.defaultSyncWeight = 0;
 
         vm.expectRevert(IParametersRegistry.InvalidPerformanceCoefficients.selector);
+        parametersRegistry.initialize(admin, customInitData);
+    }
+
+    function test_initialize_RevertWhen_InvalidDefaultDoubleStrikeThreshold() public {
+        _enableInitializers(address(parametersRegistry));
+
+        IParametersRegistry.InitializationData memory customInitData = defaultInitData;
+
+        customInitData.defaultDoubleStrikeThreshold = 10001;
+
+        vm.expectRevert(IParametersRegistry.InvalidDoubleStrikeThreshold.selector);
         parametersRegistry.initialize(admin, customInitData);
     }
 }
@@ -1653,6 +1678,159 @@ contract ParametersRegistrySlashingPenaltyTest is ParametersRegistryBaseTestInit
     }
 }
 
+contract ParametersRegistryDoubleStrikeThresholdTest is ParametersRegistryBaseTestInitialized, ParametersTest {
+    function setUp() public virtual override {
+        super.setUp();
+        vm.startPrank(admin);
+        parametersRegistry.grantRole(parametersRegistry.MANAGE_PERFORMANCE_PARAMETERS_ROLE(), roleMember);
+        vm.stopPrank();
+    }
+
+    function test_setDefault() public override {
+        _test_set_default(roleMember);
+    }
+
+    function test_setDefault_FromRoleAdmin() public override {
+        _test_set_default(admin);
+    }
+
+    function test_setDefault_RevertWhen_noRole() public override {
+        uint256 threshold = 3000;
+
+        bytes32 role = parametersRegistry.MANAGE_PERFORMANCE_PARAMETERS_ROLE();
+        expectRoleRevert(stranger, role);
+        vm.prank(stranger);
+        parametersRegistry.setDefaultDoubleStrikeThreshold(threshold);
+    }
+
+    function test_set() public override {
+        _test_set(roleMember);
+    }
+
+    function test_set_FromRoleAdmin() public override {
+        _test_set(admin);
+    }
+
+    function test_set_FromCurveRoleMember() public {
+        _test_set(curveRoleMember);
+    }
+
+    function test_set_RevertWhen_noRole() public override {
+        uint256 curveId = 1;
+        uint256 threshold = 3000;
+
+        bytes32 role = parametersRegistry.MANAGE_PERFORMANCE_PARAMETERS_ROLE();
+        expectRoleRevert(stranger, role);
+        vm.prank(stranger);
+        parametersRegistry.setDoubleStrikeThreshold(curveId, threshold);
+    }
+
+    function test_unset() public override {
+        _test_unset(roleMember);
+    }
+
+    function test_unset_FromRoleAdmin() public override {
+        _test_unset(admin);
+    }
+
+    function test_unset_FromCurveRoleMember() public {
+        _test_unset(curveRoleMember);
+    }
+
+    function test_unset_RevertWhen_noRole() public override {
+        uint256 curveId = 1;
+
+        bytes32 role = parametersRegistry.MANAGE_PERFORMANCE_PARAMETERS_ROLE();
+        expectRoleRevert(stranger, role);
+        vm.prank(stranger);
+        parametersRegistry.unsetDoubleStrikeThreshold(curveId);
+    }
+
+    function test_get_usualData() public override {
+        uint256 curveId = 1;
+        uint256 expectedThreshold = 3000;
+
+        vm.prank(admin);
+        parametersRegistry.setDoubleStrikeThreshold(curveId, expectedThreshold);
+
+        uint256 threshold = parametersRegistry.getDoubleStrikeThreshold(curveId);
+
+        assertEq(threshold, expectedThreshold);
+    }
+
+    function test_get_defaultData() public view override {
+        uint256 curveId = 10;
+        uint256 threshold = parametersRegistry.getDoubleStrikeThreshold(curveId);
+
+        assertEq(threshold, defaultInitData.defaultDoubleStrikeThreshold);
+    }
+
+    function test_set_zeroOverridesDefault() public {
+        uint256 curveId = 1;
+
+        vm.prank(admin);
+        parametersRegistry.setDoubleStrikeThreshold(curveId, 0);
+
+        assertEq(parametersRegistry.getDoubleStrikeThreshold(curveId), 0);
+    }
+
+    function test_setDefault_RevertWhen_InvalidThreshold() public {
+        vm.expectRevert(IParametersRegistry.InvalidDoubleStrikeThreshold.selector);
+        vm.prank(admin);
+        parametersRegistry.setDefaultDoubleStrikeThreshold(10001);
+    }
+
+    function test_set_RevertWhen_InvalidThreshold() public {
+        vm.expectRevert(IParametersRegistry.InvalidDoubleStrikeThreshold.selector);
+        vm.prank(admin);
+        parametersRegistry.setDoubleStrikeThreshold(1, 10001);
+    }
+
+    function _test_set_default(address from) internal {
+        uint256 threshold = 3000;
+
+        vm.expectEmit(address(parametersRegistry));
+        emit IParametersRegistry.DefaultDoubleStrikeThresholdSet(threshold);
+        vm.prank(from);
+        parametersRegistry.setDefaultDoubleStrikeThreshold(threshold);
+
+        assertEq(parametersRegistry.defaultDoubleStrikeThreshold(), threshold);
+    }
+
+    function _test_set(address from) internal {
+        uint256 curveId = 1;
+        uint256 threshold = 3000;
+
+        vm.expectEmit(address(parametersRegistry));
+        emit IParametersRegistry.DoubleStrikeThresholdSet(curveId, threshold);
+        vm.prank(from);
+        parametersRegistry.setDoubleStrikeThreshold(curveId, threshold);
+
+        assertEq(parametersRegistry.getDoubleStrikeThreshold(curveId), threshold);
+    }
+
+    function _test_unset(address from) internal {
+        uint256 curveId = 1;
+        uint256 expectedThreshold = 3000;
+
+        vm.prank(from);
+        parametersRegistry.setDoubleStrikeThreshold(curveId, expectedThreshold);
+
+        uint256 threshold = parametersRegistry.getDoubleStrikeThreshold(curveId);
+
+        assertEq(threshold, expectedThreshold);
+
+        vm.expectEmit(address(parametersRegistry));
+        emit IParametersRegistry.DoubleStrikeThresholdUnset(curveId);
+        vm.prank(from);
+        parametersRegistry.unsetDoubleStrikeThreshold(curveId);
+
+        threshold = parametersRegistry.getDoubleStrikeThreshold(curveId);
+
+        assertEq(threshold, defaultInitData.defaultDoubleStrikeThreshold);
+    }
+}
+
 contract ParametersRegistryPerformanceCoefficientsTest is ParametersRegistryBaseTestInitialized, ParametersTest {
     function setUp() public virtual override {
         super.setUp();
@@ -2446,6 +2624,7 @@ contract ParametersRegistryCurveParametersTest is ParametersRegistryBaseTestInit
         assertEq(p.exitDelayFee, defaultInitData.defaultExitDelayFee);
         assertEq(p.maxElWithdrawalRequestFee, defaultInitData.defaultMaxElWithdrawalRequestFee);
         assertEq(p.slashingPenalty, defaultInitData.defaultSlashingPenalty);
+        assertEq(p.doubleStrikeThreshold, defaultInitData.defaultDoubleStrikeThreshold);
 
         _assertConsistency(CURVE_ID);
     }
@@ -2483,6 +2662,7 @@ contract ParametersRegistryCurveParametersTest is ParametersRegistryBaseTestInit
         assertEq(p.exitDelayFee, 0.2 ether);
         assertEq(p.maxElWithdrawalRequestFee, 0.3 ether);
         assertEq(p.slashingPenalty, 4 ether);
+        assertEq(p.doubleStrikeThreshold, 3000);
 
         _assertConsistency(CURVE_ID);
     }
@@ -2514,6 +2694,7 @@ contract ParametersRegistryCurveParametersTest is ParametersRegistryBaseTestInit
         parametersRegistry.setExitDelayFee(CURVE_ID, 0.2 ether);
         parametersRegistry.setMaxElWithdrawalRequestFee(CURVE_ID, 0.3 ether);
         parametersRegistry.setSlashingPenalty(CURVE_ID, 4 ether);
+        parametersRegistry.setDoubleStrikeThreshold(CURVE_ID, 3000);
         vm.stopPrank();
     }
 
@@ -2562,5 +2743,6 @@ contract ParametersRegistryCurveParametersTest is ParametersRegistryBaseTestInit
         assertEq(p.exitDelayFee, parametersRegistry.getExitDelayFee(curveId));
         assertEq(p.maxElWithdrawalRequestFee, parametersRegistry.getMaxElWithdrawalRequestFee(curveId));
         assertEq(p.slashingPenalty, parametersRegistry.getSlashingPenalty(curveId));
+        assertEq(p.doubleStrikeThreshold, parametersRegistry.getDoubleStrikeThreshold(curveId));
     }
 }

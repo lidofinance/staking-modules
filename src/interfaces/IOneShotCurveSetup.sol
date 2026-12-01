@@ -57,6 +57,7 @@ interface IOneShotCurveSetup {
         ScalarOverride allowedExitDelay;
         ScalarOverride exitDelayFee;
         ScalarOverride maxElWithdrawalRequestFee;
+        ScalarOverride doubleStrikeThreshold;
     }
 
     /// @dev Emitted once the curve setup completes successfully.

@@ -57,6 +57,7 @@ struct GateCurveParams {
     IParametersRegistry.MarkedUint248 allowedExitDelay;
     IParametersRegistry.MarkedUint248 exitDelayFee;
     IParametersRegistry.MarkedUint248 maxElWithdrawalRequestFee;
+    IParametersRegistry.MarkedUint248 doubleStrikeThreshold;
 }
 
 struct CuratedGateConfig {
@@ -149,6 +150,7 @@ struct CuratedDeployParams {
     uint256 defaultExitDelayFee;
     uint256 defaultMaxElWithdrawalRequestFee;
     uint256 defaultSlashingPenalty;
+    uint256 defaultDoubleStrikeThresholdBP;
     address penaltiesManager;
     // Curated gates
     CuratedGateConfig[] curatedGates;
@@ -273,7 +275,8 @@ abstract contract DeployBase is Script {
                     defaultAllowedExitDelay: config.defaultAllowedExitDelay,
                     defaultExitDelayFee: config.defaultExitDelayFee,
                     defaultMaxElWithdrawalRequestFee: config.defaultMaxElWithdrawalRequestFee,
-                    defaultSlashingPenalty: config.defaultSlashingPenalty
+                    defaultSlashingPenalty: config.defaultSlashingPenalty,
+                    defaultDoubleStrikeThreshold: config.defaultDoubleStrikeThresholdBP
                 });
             parametersRegistry = ParametersRegistry(
                 _deployProxy(
@@ -516,6 +519,9 @@ abstract contract DeployBase is Script {
                 }
                 if (params.maxElWithdrawalRequestFee.isValue) {
                     parametersRegistry.setMaxElWithdrawalRequestFee(curveId, params.maxElWithdrawalRequestFee.value);
+                }
+                if (params.doubleStrikeThreshold.isValue) {
+                    parametersRegistry.setDoubleStrikeThreshold(curveId, params.doubleStrikeThreshold.value);
                 }
             }
 

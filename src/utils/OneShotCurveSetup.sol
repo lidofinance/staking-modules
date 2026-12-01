@@ -15,6 +15,7 @@ import { IAccessControl } from "@openzeppelin/contracts/access/IAccessControl.so
 ///      Permission model: grant only two temporary roles to this contract:
 ///      `ACCOUNTING.MANAGE_BOND_CURVES_ROLE()` and `REGISTRY.MANAGE_CURVE_PARAMETERS_ROLE()`.
 ///      After successful execution, the contract renounces both roles.
+// solhint-disable-next-line max-states-count
 contract OneShotCurveSetup is IOneShotCurveSetup {
     IAccounting public immutable ACCOUNTING;
     IParametersRegistry public immutable REGISTRY;
@@ -36,6 +37,7 @@ contract OneShotCurveSetup is IOneShotCurveSetup {
     ScalarOverride public allowedExitDelayOverride;
     ScalarOverride public exitDelayFeeOverride;
     ScalarOverride public maxElWithdrawalRequestFeeOverride;
+    ScalarOverride public doubleStrikeThresholdOverride;
 
     constructor(address accounting_, address registry_, ConstructorParams memory params) {
         if (accounting_ == address(0)) revert ZeroAccountingAddress();
@@ -60,6 +62,7 @@ contract OneShotCurveSetup is IOneShotCurveSetup {
         allowedExitDelayOverride = params.allowedExitDelay;
         exitDelayFeeOverride = params.exitDelayFee;
         maxElWithdrawalRequestFeeOverride = params.maxElWithdrawalRequestFee;
+        doubleStrikeThresholdOverride = params.doubleStrikeThreshold;
     }
 
     function execute() external override returns (uint256 curveId) {
@@ -132,6 +135,9 @@ contract OneShotCurveSetup is IOneShotCurveSetup {
         if (exitDelayFeeOverride.isSet) REGISTRY.setExitDelayFee(curveId, exitDelayFeeOverride.value);
         if (maxElWithdrawalRequestFeeOverride.isSet) {
             REGISTRY.setMaxElWithdrawalRequestFee(curveId, maxElWithdrawalRequestFeeOverride.value);
+        }
+        if (doubleStrikeThresholdOverride.isSet) {
+            REGISTRY.setDoubleStrikeThreshold(curveId, doubleStrikeThresholdOverride.value);
         }
     }
 
