@@ -252,6 +252,28 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "slashed");
     }
 
+    function test_routerTopUp_slashedOperatorIsNotAllocatedUntilSettleDeadline()
+        public
+        whenUpgradedToV2
+        whenGloasVerifier
+        assertInvariants
+    {
+        uint256 noId = integrationHelpers.addDepositedNodeOperator(nextAddress(), 2);
+        _enableTopUpAllocation(noId);
+
+        CuratedVerifier curatedVerifier = CuratedVerifier(address(verifier));
+        curatedVerifier.processSlashedProof(CuratedVerifierProofs.slashedProof(curatedVerifier, noId, 1));
+
+        assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "settlement period");
+
+        vm.warp(module.getSlashingSettleDeadline(noId));
+        assertEq(
+            _topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP),
+            CuratedDepositAllocator.TOP_UP_STEP,
+            "settled"
+        );
+    }
+
     function test_routerTopUp_withdrawnKeyIsNotAllocated() public whenUpgradedToV2 whenGloasVerifier assertInvariants {
         (uint256 noId, ) = _addDepositedNodeOperator();
         _enableTopUpAllocation(noId);

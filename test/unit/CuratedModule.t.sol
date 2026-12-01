@@ -614,6 +614,17 @@ contract CuratedObtainDepositData is ModuleObtainDepositData, CuratedCommon {
         assertEq(module.getNodeOperator(secondId).totalDepositedKeys, 2);
     }
 
+    function test_obtainDepositData_slashedOperatorReceivesInitialDeposits() public assertInvariants {
+        uint256 noId = createNodeOperator(2);
+        cm.enableTopUpAllocation(noId);
+        module.obtainDepositData(1, "");
+        module.reportValidatorSlashing(noId, 0, 0);
+        assertLt(block.timestamp, module.getSlashingSettleDeadline(noId));
+
+        (bytes memory pubkeys, ) = module.obtainDepositData(1, "");
+        assertEq(pubkeys, module.getSigningKeys(noId, 1, 1));
+    }
+
     function test_obtainDepositData_DistributesByWeight() public assertInvariants {
         uint256 first = createNodeOperator(4);
         uint256 second = createNodeOperator(4);
@@ -1750,6 +1761,56 @@ contract CuratedAllocateDeposits is CuratedCommon {
         assertEq(allocations, UintArr(2 ether, 2 ether));
     }
 
+    function test_allocateDeposits_slashedOperatorExcludedUntilSettleDeadline() public assertInvariants {
+        uint256 slashedId = createNodeOperator(2);
+        module.obtainDepositData(2, "");
+        module.reportValidatorSlashing(slashedId, 0, 1 days);
+        uint256 deadline = module.getSlashingSettleDeadline(slashedId);
+        bytes memory key = module.getSigningKeys(slashedId, 1, 1);
+
+        vm.warp(deadline - 1);
+        (uint256 allocated, , ) = cm.getDepositsAllocation(8 ether);
+        assertEq(allocated, 0);
+        uint256[] memory allocations = cm.allocateDeposits(
+            8 ether,
+            BytesArr(key),
+            UintArr(1),
+            UintArr(slashedId),
+            UintArr(8 ether)
+        );
+        assertEq(allocations, UintArr(0));
+        assertTrue(cm.isTopUpAllocationEnabled(slashedId));
+
+        vm.warp(deadline);
+        allocations = cm.allocateDeposits(8 ether, BytesArr(key), UintArr(1), UintArr(slashedId), UintArr(8 ether));
+        assertEq(allocations, UintArr(8 ether));
+    }
+
+    function test_allocateDeposits_slashedOperatorExcludedFromBaseline() public assertInvariants {
+        uint256 firstId = createNodeOperator(1);
+        uint256 slashedId = createNodeOperator(2);
+        uint256 thirdId = createNodeOperator(1);
+        module.obtainDepositData(4, "");
+        module.reportValidatorSlashing(slashedId, 0, 0);
+
+        (, uint256[] memory ids, uint256[] memory amounts) = cm.getDepositsAllocation(12 ether);
+        assertEq(ids, UintArr(firstId, thirdId));
+        assertEq(amounts, UintArr(6 ether, 6 ether));
+        uint256[] memory allocations = cm.allocateDeposits(
+            12 ether,
+            BytesArr(module.getSigningKeys(firstId, 0, 1)),
+            UintArr(0),
+            UintArr(firstId),
+            UintArr(12 ether)
+        );
+        assertEq(allocations, UintArr(6 ether));
+
+        vm.warp(module.getSlashingSettleDeadline(slashedId));
+        (, ids, amounts) = cm.getDepositsAllocation(12 ether);
+        assertEq(ids, UintArr(slashedId, thirdId));
+        assertEq(amounts, UintArr(6 ether, 6 ether));
+    }
+
     function testFuzz_allocateDeposits_disabledWeightAndStakeDoNotAffectAllocation(
         uint256 weight,
         uint256 externalStake,
@@ -2064,6 +2125,103 @@ contract CuratedGetNodeOperatorWeightAndExternalStake is CuratedCommon {
 
         vm.expectRevert(IBaseModule.DepositInfoIsNotUpToDate.selector);
         cm.getNodeOperatorWeightAndExternalStake(nodeOperatorId);
+    }
+}
+
+contract CuratedGetNodeOperatorTopUpCapacity is CuratedCommon {
+    function test_getNodeOperatorTopUpCapacity() public assertInvariants {
+        uint256 noId = _createDepositedOperator(2);
+
+        _assertCapacity(noId, 2 * ValidatorBalanceLimits.MAX_EXTRA_BALANCE);
+    }
+
+    function test_getNodeOperatorTopUpCapacity_roundedDownToStep() public assertInvariants {
+        uint256 noId = _createDepositedOperator(1);
+        curatedHarness.exposedSetKeyAllocatedBalance(noId, 0, 3 ether);
+
+        _assertCapacity(noId, ValidatorBalanceLimits.MAX_EXTRA_BALANCE - 4 ether);
+    }
+
+    function test_getNodeOperatorTopUpCapacity_belowStep() public assertInvariants {
+        uint256 noId = _createDepositedOperator(1);
+        curatedHarness.exposedSetKeyAllocatedBalance(noId, 0, ValidatorBalanceLimits.MAX_EXTRA_BALANCE - 1 ether);
+
+        _assertCapacity(noId, 0);
+    }
+
+    function test_getNodeOperatorTopUpCapacity_balanceAtCap() public assertInvariants {
+        uint256 noId = _createDepositedOperator(1);
+        curatedHarness.exposedSetKeyAllocatedBalance(noId, 0, ValidatorBalanceLimits.MAX_EXTRA_BALANCE);
+
+        _assertCapacity(noId, 0);
+    }
+
+    function test_getNodeOperatorTopUpCapacity_allKeysWithdrawn() public assertInvariants {
+        uint256 noId = _createDepositedOperator(1);
+        withdrawKey(noId, 0);
+
+        _assertCapacity(noId, 0);
+    }
+
+    function test_getNodeOperatorTopUpCapacity_topUpAllocationDisabled() public assertInvariants {
+        uint256 noId = _createDepositedOperator(1);
+        vm.prank(nodeOperator);
+        cm.disableTopUpAllocation(noId);
+
+        _assertCapacity(noId, 0);
+    }
+
+    function test_getNodeOperatorTopUpCapacity_slashingSettlementPeriod() public assertInvariants {
+        uint256 noId = _createDepositedOperator(2);
+        module.reportValidatorSlashing(noId, 0, 1 days);
+        uint256 deadline = module.getSlashingSettleDeadline(noId);
+
+        vm.warp(deadline - 1);
+        _assertCapacity(noId, 0);
+
+        vm.warp(deadline);
+        _assertCapacity(noId, ValidatorBalanceLimits.MAX_EXTRA_BALANCE);
+    }
+
+    function test_getNodeOperatorTopUpCapacity_zeroWeight() public assertInvariants {
+        uint256 noId = _createDepositedOperator(1);
+        _mockOperatorWeight(noId, 0);
+
+        _assertCapacity(noId, 0);
+    }
+
+    function test_getNodeOperatorTopUpCapacity_targetLimitReached() public assertInvariants {
+        uint256 noId = _createDepositedOperator(1);
+        module.updateTargetValidatorsLimits(noId, 1, 1);
+
+        _assertCapacity(noId, 0);
+    }
+
+    function test_getNodeOperatorTopUpCapacity_nonExistentOperator() public assertInvariants {
+        _assertCapacity(0, 0);
+    }
+
+    function test_getNodeOperatorTopUpCapacity_revertWhen_DepositInfoIsNotUpToDate() public assertInvariants {
+        uint256 noId = _createDepositedOperator(1);
+
+        vm.prank(address(accounting));
+        module.requestFullDepositInfoUpdate();
+
+        vm.expectRevert(IBaseModule.DepositInfoIsNotUpToDate.selector);
+        cm.getNodeOperatorTopUpCapacity(noId);
+    }
+
+    function _createDepositedOperator(uint256 keysCount) internal returns (uint256 noId) {
+        noId = createNodeOperator(keysCount);
+        cm.enableTopUpAllocation(noId);
+        module.obtainDepositData(keysCount, "");
+    }
+
+    /// @dev The allocator gives the only operator of the module its whole capacity when the amount is not a limit.
+    function _assertCapacity(uint256 noId, uint256 expected) internal view {
+        assertEq(cm.getNodeOperatorTopUpCapacity(noId), expected, "capacity");
+        (uint256 allocated, , ) = cm.getDepositsAllocation(type(uint128).max);
+        assertEq(allocated, expected, "allocated");
     }
 }
 
@@ -3062,6 +3220,7 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
 
         // Slash key 0, leave key 1 intact.
         cm.reportValidatorSlashing(noId, 0, 0);
+        vm.warp(cm.getSlashingSettleDeadline(noId));
 
         bytes memory packed = cm.getSigningKeys(noId, 0, 2);
         bytes[] memory pubkeys = BytesArr(slice(packed, 0, 48), slice(packed, 48, 48));

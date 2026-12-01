@@ -381,6 +381,7 @@ interface IBaseModule is IStakingModule, IAccessControlEnumerable, IAssetRecover
 
     /// @notice Get the timestamp until which the slashing settlement period of the Node Operator lasts
     /// @dev Set on a slashing report. Restricts the bond claims, see `IAccounting.getClaimableBondShares`.
+    ///      In CuratedModule, also excludes the Node Operator from top-up allocation.
     /// @param nodeOperatorId ID of the Node Operator
     /// @return Timestamp of the slashing settlement period end, bond claims are restricted before it (0 if never set)
     function getSlashingSettleDeadline(uint256 nodeOperatorId) external view returns (uint256);

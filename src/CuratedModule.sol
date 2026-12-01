@@ -247,6 +247,12 @@ contract CuratedModule is ICuratedModule, BaseModule {
     }
 
     /// @inheritdoc ICuratedModule
+    function getNodeOperatorTopUpCapacity(uint256 nodeOperatorId) external view returns (uint256) {
+        _requireDepositInfoUpToDate();
+        return CuratedDepositAllocator.getOperatorTopUpCapacity(_baseStorage(), nodeOperatorId);
+    }
+
+    /// @inheritdoc ICuratedModule
     function getDepositAllocationTargets()
         external
         view
