@@ -1500,7 +1500,7 @@ contract ParametersRegistryBadPerformancePenaltyTest is ParametersRegistryBaseTe
     }
 }
 
-contract ParametersRegistrySlashingPenaltyTest is ParametersRegistryBaseTestInitialized, ParametersTest {
+contract ParametersRegistrySlashingPenaltyTest is ParametersRegistryBaseTestInitialized {
     uint256 internal constant PENALTY = 2 ether;
 
     function setUp() public virtual override {
@@ -1510,60 +1510,82 @@ contract ParametersRegistrySlashingPenaltyTest is ParametersRegistryBaseTestInit
         vm.stopPrank();
     }
 
-    function test_setDefault() public override {
-        _test_set_default(roleMember);
-    }
-
-    function test_setDefault_FromRoleAdmin() public override {
+    function test_setDefault() public {
         _test_set_default(admin);
     }
 
-    function test_setDefault_RevertWhen_noRole() public override {
-        bytes32 role = parametersRegistry.MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE();
+    function test_setDefault_RevertWhen_noRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
         expectRoleRevert(stranger, role);
         vm.prank(stranger);
         parametersRegistry.setDefaultSlashingPenalty(PENALTY);
     }
 
-    function test_set() public override {
-        _test_set(roleMember);
+    function test_setDefault_RevertWhen_generalPenaltiesRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
+        expectRoleRevert(roleMember, role);
+        vm.prank(roleMember);
+        parametersRegistry.setDefaultSlashingPenalty(PENALTY);
     }
 
-    function test_set_FromRoleAdmin() public override {
+    function test_setDefault_RevertWhen_curveParametersRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
+        expectRoleRevert(curveRoleMember, role);
+        vm.prank(curveRoleMember);
+        parametersRegistry.setDefaultSlashingPenalty(PENALTY);
+    }
+
+    function test_set() public {
         _test_set(admin);
     }
 
-    function test_set_FromCurveRoleMember() public {
-        _test_set(curveRoleMember);
-    }
-
-    function test_set_RevertWhen_noRole() public override {
-        bytes32 role = parametersRegistry.MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE();
+    function test_set_RevertWhen_noRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
         expectRoleRevert(stranger, role);
         vm.prank(stranger);
         parametersRegistry.setSlashingPenalty(1, PENALTY);
     }
 
-    function test_unset() public override {
-        _test_unset(roleMember);
+    function test_set_RevertWhen_generalPenaltiesRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
+        expectRoleRevert(roleMember, role);
+        vm.prank(roleMember);
+        parametersRegistry.setSlashingPenalty(1, PENALTY);
     }
 
-    function test_unset_FromRoleAdmin() public override {
+    function test_set_RevertWhen_curveParametersRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
+        expectRoleRevert(curveRoleMember, role);
+        vm.prank(curveRoleMember);
+        parametersRegistry.setSlashingPenalty(1, PENALTY);
+    }
+
+    function test_unset() public {
         _test_unset(admin);
     }
 
-    function test_unset_FromCurveRoleMember() public {
-        _test_unset(curveRoleMember);
-    }
-
-    function test_unset_RevertWhen_noRole() public override {
-        bytes32 role = parametersRegistry.MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE();
+    function test_unset_RevertWhen_noRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
         expectRoleRevert(stranger, role);
         vm.prank(stranger);
         parametersRegistry.unsetSlashingPenalty(1);
     }
 
-    function test_get_usualData() public override {
+    function test_unset_RevertWhen_generalPenaltiesRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
+        expectRoleRevert(roleMember, role);
+        vm.prank(roleMember);
+        parametersRegistry.unsetSlashingPenalty(1);
+    }
+
+    function test_unset_RevertWhen_curveParametersRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
+        expectRoleRevert(curveRoleMember, role);
+        vm.prank(curveRoleMember);
+        parametersRegistry.unsetSlashingPenalty(1);
+    }
+
+    function test_get_usualData() public {
         uint256 curveId = 1;
 
         vm.prank(admin);
@@ -1572,7 +1594,7 @@ contract ParametersRegistrySlashingPenaltyTest is ParametersRegistryBaseTestInit
         assertEq(parametersRegistry.getSlashingPenalty(curveId), PENALTY);
     }
 
-    function test_get_defaultData() public view override {
+    function test_get_defaultData() public view {
         assertEq(parametersRegistry.getSlashingPenalty(10), defaultInitData.defaultSlashingPenalty);
     }
 

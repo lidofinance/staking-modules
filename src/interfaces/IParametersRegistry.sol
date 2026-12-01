@@ -133,7 +133,7 @@ interface IParametersRegistry {
     error InvalidAllowedExitDelay();
     error InvalidSlashingPenalty();
 
-    /// @notice Role to manage general penalties and charges parameters: key removal charge, general delayed penalty additional fine and slashing penalty
+    /// @notice Role to manage general penalties and charges parameters: key removal charge and general delayed penalty additional fine
     function MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE() external view returns (bytes32);
 
     /// @notice Role to manage keys limit parameter
@@ -151,7 +151,7 @@ interface IParametersRegistry {
     /// @notice Role to manage validator exit related parameters: allowed exit delay, exit delay fee, EL max withdrawal request fee
     function MANAGE_VALIDATOR_EXIT_PARAMETERS_ROLE() external view returns (bytes32);
 
-    /// @notice Role to manage per-curve parameters (setters and unsetters only)
+    /// @notice Role to manage per-curve parameters except the slashing penalty (setters and unsetters only)
     function MANAGE_CURVE_PARAMETERS_ROLE() external view returns (bytes32);
 
     /// @notice The lowest priority a deposit queue can be assigned with. This constant is not used in Curated Module
