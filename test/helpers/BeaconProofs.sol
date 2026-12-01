@@ -26,7 +26,8 @@ library BeaconProofs {
         Active,
         Slashed,
         // Reached the withdrawable epoch, the balance is swept by a full withdrawal in the block.
-        Withdrawn
+        Withdrawn,
+        Exiting
     }
 
     struct ValidatorProof {
@@ -67,6 +68,7 @@ library BeaconProofs {
         statuses[uint256(ValidatorStatus.Active)] = "active";
         statuses[uint256(ValidatorStatus.Slashed)] = "slashed";
         statuses[uint256(ValidatorStatus.Withdrawn)] = "withdrawn";
+        statuses[uint256(ValidatorStatus.Exiting)] = "exiting";
 
         string[] memory args = new string[](6);
         args[0] = vm.toString(pubkey);

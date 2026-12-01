@@ -32,6 +32,25 @@ library VerifierProofs {
         input.recentBlock = _recentBlock(proof.header);
     }
 
+    /// @dev Returns a proof of a scheduled exit. `CuratedVerifier` uses the same exit proof ABI.
+    function exitProof(
+        Verifier verifier,
+        uint256 noId,
+        uint256 keyIndex
+    ) internal returns (IVerifier.ProcessExitInput memory input) {
+        BeaconProofs.ValidatorProof memory proof = _validatorProof({
+            verifier: verifier,
+            noId: noId,
+            keyIndex: keyIndex,
+            balance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
+            status: BeaconProofs.ValidatorStatus.Exiting
+        });
+        BeaconProofs.mockBeaconRoot(proof.blockRoot);
+
+        input.validator = _validatorWitness(proof, noId, keyIndex);
+        input.recentBlock = _recentBlock(proof.header);
+    }
+
     /// @dev Returns a proof of `balance` for the key at `keyIndex` of `noId`.
     function balanceProof(
         Verifier verifier,

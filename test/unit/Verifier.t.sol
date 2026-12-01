@@ -9,8 +9,9 @@ import { Strings } from "@openzeppelin/contracts/utils/Strings.sol";
 
 import { PausableUntil } from "src/lib/utils/PausableUntil.sol";
 import { Verifier } from "src/Verifier.sol";
+import { CuratedVerifier } from "src/CuratedVerifier.sol";
 import { toGIndex } from "src/lib/GIndex.sol";
-import { BeaconBlockHeader, Slot } from "src/lib/Types.sol";
+import { BeaconBlockHeader, FAR_FUTURE_EPOCH, Slot } from "src/lib/Types.sol";
 import { GIndex } from "src/lib/GIndex.sol";
 import { SSZ } from "src/lib/SSZ.sol";
 import { WCType, toWC } from "script/utils/WithdrawalCredentials.sol";
@@ -19,6 +20,7 @@ import { IVerifier } from "src/interfaces/IVerifier.sol";
 import { IBaseModule, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
 import { ICSModule } from "src/interfaces/ICSModule.sol";
 
+import { BeaconProofs } from "test/helpers/BeaconProofs.sol";
 import { Utilities } from "test/helpers/Utilities.sol";
 import { Stub } from "test/helpers/mocks/Stub.sol";
 
@@ -796,6 +798,153 @@ contract VerifierSlashingTest is VerifierTestBase {
     }
 
     function ffi_interface(Fixture memory) external {}
+}
+
+/// @dev Both verifiers share the `processExitProof` ABI, including the witness layout and errors.
+abstract contract VerifierExitProofTestBase is Test {
+    Slot internal constant FIRST_SLOT = Slot.wrap(16_384);
+    Slot internal constant GLOAS_SLOT = Slot.wrap(32_768);
+    bytes32 internal constant WITHDRAWAL_CREDENTIALS = bytes32(uint256(1));
+    uint32 internal constant OPERATOR_ID = 3;
+    uint32 internal constant KEY_INDEX = 7;
+
+    Stub internal module;
+    Verifier internal verifier;
+
+    function setUp() public {
+        module = new Stub();
+        vm.mockCall(address(module), abi.encodeCall(IBaseModule.reportValidatorExited, (OPERATOR_ID, KEY_INDEX)), "");
+        verifier = _deployVerifier();
+        verifier.grantRole(verifier.PAUSE_ROLE(), address(this));
+    }
+
+    function test_processExitProof_ScheduledBeforeExitEpoch_PreGloas() public {
+        IVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting, false);
+        assertGt(proof.validator.object.exitEpoch, proof.recentBlock.header.slot.unwrap() / 32);
+        vm.expectCall(address(module), abi.encodeCall(IBaseModule.reportValidatorExited, (OPERATOR_ID, KEY_INDEX)));
+
+        verifier.processExitProof(proof);
+    }
+
+    function test_processExitProof_ScheduledAtGloasFork() public {
+        IVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting, true);
+        assertEq(proof.recentBlock.header.slot.unwrap(), GLOAS_SLOT.unwrap());
+        vm.expectCall(address(module), abi.encodeCall(IBaseModule.reportValidatorExited, (OPERATOR_ID, KEY_INDEX)));
+
+        verifier.processExitProof(proof);
+    }
+
+    function test_processExitProof_RevertWhen_NoExitScheduled() public {
+        IVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Active, true);
+        assertEq(proof.validator.object.exitEpoch, FAR_FUTURE_EPOCH);
+        vm.expectRevert(IVerifier.ValidatorIsNotExiting.selector);
+
+        verifier.processExitProof(proof);
+    }
+
+    function test_processExitProof_RevertWhen_ExitEpochIsForged() public {
+        IVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Active, true);
+        proof.validator.object.exitEpoch = proof.recentBlock.header.slot.unwrap() / 32 + 5;
+        vm.expectRevert(SSZ.InvalidProof.selector);
+
+        verifier.processExitProof(proof);
+    }
+
+    function test_processExitProof_RevertWhen_InvalidPublicKey() public {
+        IVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting, true);
+        proof.validator.object.pubkey[0] = 0xff;
+        vm.expectRevert(IVerifier.InvalidPublicKey.selector);
+
+        verifier.processExitProof(proof);
+    }
+
+    function test_processExitProof_RevertWhen_InvalidBlockHeader() public {
+        IVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting, true);
+        proof.recentBlock.header.bodyRoot = bytes32(0);
+        vm.expectRevert(IVerifier.InvalidBlockHeader.selector);
+
+        verifier.processExitProof(proof);
+    }
+
+    function test_processExitProof_RevertWhen_Paused() public {
+        IVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting, true);
+        verifier.pauseFor(1 days);
+        vm.expectRevert(PausableUntil.ResumedExpected.selector);
+
+        verifier.processExitProof(proof);
+    }
+
+    function _deployVerifier() internal virtual returns (Verifier);
+
+    function _proof(
+        BeaconProofs.ValidatorStatus status,
+        bool gloas
+    ) private returns (IVerifier.ProcessExitInput memory) {
+        bytes memory pubkey = new bytes(48);
+        BeaconProofs.ValidatorProof memory proof = BeaconProofs.getValidatorProof({
+            pubkey: pubkey,
+            withdrawalCredentials: WITHDRAWAL_CREDENTIALS,
+            firstSupportedSlot: FIRST_SLOT,
+            gloasSlot: gloas ? GLOAS_SLOT : Slot.wrap(BeaconProofs.GLOAS_NOT_SCHEDULED),
+            balance: 32 ether,
+            status: status
+        });
+        uint64 rootsTimestamp = uint64(block.timestamp);
+        vm.mockCall(verifier.BEACON_ROOTS(), abi.encode(rootsTimestamp), abi.encode(proof.blockRoot));
+        vm.mockCall(
+            address(module),
+            abi.encodeCall(IBaseModule.getSigningKeys, (OPERATOR_ID, KEY_INDEX, 1)),
+            abi.encode(pubkey)
+        );
+        return
+            IVerifier.ProcessExitInput({
+                validator: IVerifier.ValidatorWitness({
+                    index: proof.validatorIndex,
+                    nodeOperatorId: OPERATOR_ID,
+                    keyIndex: KEY_INDEX,
+                    object: proof.validator,
+                    proof: proof.validatorProof
+                }),
+                recentBlock: IVerifier.RecentHeaderWitness({ header: proof.header, rootsTimestamp: rootsTimestamp })
+            });
+    }
+}
+
+contract VerifierExitProofTest is VerifierExitProofTestBase {
+    function _deployVerifier() internal override returns (Verifier) {
+        return
+            new Verifier(
+                WITHDRAWAL_CREDENTIALS,
+                address(module),
+                32,
+                12,
+                FIRST_SLOT,
+                GLOAS_SLOT,
+                Slot.wrap(0),
+                9000,
+                address(this)
+            );
+    }
+}
+
+contract CuratedVerifierExitProofTest is VerifierExitProofTestBase {
+    function _deployVerifier() internal override returns (Verifier) {
+        return
+            Verifier(
+                address(
+                    new CuratedVerifier(
+                        WITHDRAWAL_CREDENTIALS,
+                        address(module),
+                        32,
+                        12,
+                        FIRST_SLOT,
+                        GLOAS_SLOT,
+                        Slot.wrap(0),
+                        address(this)
+                    )
+                )
+            );
+    }
 }
 
 contract VerifierPauseTest is VerifierTestBase {
