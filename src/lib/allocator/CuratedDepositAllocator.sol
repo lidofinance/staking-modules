@@ -18,7 +18,7 @@ import { TopUpAllocationLib } from "../TopUpAllocationLib.sol";
 /// @notice Curated deposit allocation helpers.
 /// @dev External deployment-linked library used by CuratedModule for bytecode savings.
 ///      Invariants assumed by this library:
-///      - totalWithdrawnKeys <= totalDepositedKeys per operator.
+///      - totalExitedKeys <= totalDepositedKeys per operator.
 ///      - each operatorId < operatorsCount.
 library CuratedDepositAllocator {
     struct DepositableOperatorsData {
@@ -197,7 +197,7 @@ library CuratedDepositAllocator {
             // allocation for, we divide the external stake by the maximum stake a validator might have in this
             // module. Since the CuratedModule supports 0x02 validators, the maximum value is MAX_EFFECTIVE_BALANCE.
             unchecked {
-                uint256 current = no.totalDepositedKeys - no.totalWithdrawnKeys;
+                uint256 current = StakeTracker.getNonExitedKeysCount(no);
                 if (externalStake > 0) current += externalStake / ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
 
                 data.alloc.sharesX96[eligibleCount] = weight;
@@ -345,7 +345,7 @@ library CuratedDepositAllocator {
             if (weight == 0) continue;
 
             unchecked {
-                uint256 current = no.totalDepositedKeys - no.totalWithdrawnKeys;
+                uint256 current = StakeTracker.getNonExitedKeysCount(no);
                 if (externalStake > 0) current += externalStake / ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
 
                 currentValidators[i] = current;

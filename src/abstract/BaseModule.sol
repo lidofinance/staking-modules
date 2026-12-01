@@ -380,6 +380,7 @@ abstract contract BaseModule is
     function reportValidatorExited(uint256 nodeOperatorId, uint256 keyIndex) external {
         _checkVerifierRole();
         NodeOperatorOps.reportValidatorExited(_baseStorage(), nodeOperatorId, keyIndex);
+        _updateDepositableValidatorsCount({ nodeOperatorId: nodeOperatorId, incrementNonceIfUpdated: false });
         _incrementModuleNonce();
     }
 

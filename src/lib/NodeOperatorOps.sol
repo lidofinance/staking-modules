@@ -264,12 +264,12 @@ library NodeOperatorOps {
 
         if (no.targetLimitMode > 0 && newCount > 0) {
             unchecked {
-                uint256 nonWithdrawnValidators = totalDepositedKeys - no.totalWithdrawnKeys;
+                uint256 nonExitedValidators = totalDepositedKeys - no.totalExitedKeys;
 
                 uint256 targetLimit = no.targetLimit;
                 uint256 leftToLimit = 0;
 
-                if (targetLimit > nonWithdrawnValidators) leftToLimit = targetLimit - nonWithdrawnValidators;
+                if (targetLimit > nonExitedValidators) leftToLimit = targetLimit - nonExitedValidators;
                 if (newCount > leftToLimit) newCount = leftToLimit;
             }
         }
@@ -312,7 +312,9 @@ library NodeOperatorOps {
     ) internal view returns (uint256 targetLimitMode, uint256 targetValidatorsCount) {
         uint256 unbondedKeys = accounting.getUnbondedKeysCountToEject(nodeOperatorId);
         uint256 totalNonDepositedKeys = no.totalAddedKeys - no.totalDepositedKeys;
-        if (unbondedKeys > totalNonDepositedKeys) {
+        // Accounting includes exited keys until withdrawal. Their pending withdrawals already cover part of the deficit.
+        uint256 pendingWithdrawals = no.totalExitedKeys - no.totalWithdrawnKeys;
+        if (unbondedKeys > totalNonDepositedKeys + pendingWithdrawals) {
             targetLimitMode = FORCED_TARGET_LIMIT_MODE_ID;
             unchecked {
                 targetValidatorsCount = no.totalAddedKeys - no.totalWithdrawnKeys - unbondedKeys;
@@ -330,10 +332,7 @@ library NodeOperatorOps {
     }
 
     function isTargetLimitReached(NodeOperator storage no) internal view returns (bool) {
-        // TODO: Revisit with other active counts on LIP-42 exit proofs.
-        unchecked {
-            return no.targetLimitMode != 0 && no.targetLimit <= no.totalDepositedKeys - no.totalWithdrawnKeys;
-        }
+        return no.targetLimitMode != 0 && no.targetLimit <= StakeTracker.getNonExitedKeysCount(no);
     }
 
     function capTopUpLimitsByKeyBalance(

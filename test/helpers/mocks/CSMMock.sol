@@ -3,7 +3,7 @@
 
 pragma solidity 0.8.33;
 
-import { NodeOperatorManagementProperties, NodeOperator } from "src/interfaces/IBaseModule.sol";
+import { KeyStatus, NodeOperatorManagementProperties, NodeOperator } from "src/interfaces/IBaseModule.sol";
 import { IAccounting } from "src/interfaces/IAccounting.sol";
 import { IParametersRegistry } from "src/interfaces/IParametersRegistry.sol";
 import { IExitPenalties } from "src/interfaces/IExitPenalties.sol";
@@ -22,7 +22,7 @@ contract CSMMock is Utilities, Fixtures {
     NodeOperator internal mockNodeOperator;
     uint256 internal nodeOperatorsCount;
     uint256 internal slashingSettleDeadline;
-    mapping(uint256 => mapping(uint256 => bool)) internal isValidatorWithdrawnByKey;
+    mapping(uint256 => mapping(uint256 => KeyStatus)) internal keyStatus;
     IAccounting public immutable ACCOUNTING;
     IParametersRegistry public immutable PARAMETERS_REGISTRY;
     IExitPenalties public immutable EXIT_PENALTIES;
@@ -84,12 +84,12 @@ contract CSMMock is Utilities, Fixtures {
                 : managementProperties.rewardAddress;
     }
 
-    function mock_setIsValidatorWithdrawn(uint256 nodeOperatorId, uint256 keyIndex, bool value) external {
-        isValidatorWithdrawnByKey[nodeOperatorId][keyIndex] = value;
+    function mock_setKeyStatus(uint256 nodeOperatorId, uint256 keyIndex, KeyStatus status) external {
+        keyStatus[nodeOperatorId][keyIndex] = status;
     }
 
-    function isValidatorWithdrawn(uint256 nodeOperatorId, uint256 keyIndex) external view returns (bool) {
-        return isValidatorWithdrawnByKey[nodeOperatorId][keyIndex];
+    function getKeyStatus(uint256 nodeOperatorId, uint256 keyIndex) external view returns (KeyStatus) {
+        return keyStatus[nodeOperatorId][keyIndex];
     }
 
     function mock_setNodeOperatorsCount(uint256 count) external {

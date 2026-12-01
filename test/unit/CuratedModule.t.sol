@@ -840,6 +840,39 @@ contract CuratedObtainDepositData is ModuleObtainDepositData, CuratedCommon {
         assertEq(pubkeys, expectedKeys);
     }
 
+    function test_obtainDepositData_ExitedKeysAffectAllocationAndTargets() public assertInvariants {
+        uint256 firstId = createNodeOperator(6);
+        uint256 secondId = createNodeOperator(6);
+        module.obtainDepositData(8, "");
+
+        module.reportValidatorExited(firstId, 0);
+        module.reportValidatorExited(firstId, 1);
+
+        (uint256[] memory currents, uint256[] memory targets) = cm.getDepositAllocationTargets();
+        assertEq(currents, UintArr(2, 4));
+        assertEq(targets, UintArr(3, 3));
+
+        (bytes memory pubkeys, ) = module.obtainDepositData(2, "");
+
+        assertEq(pubkeys, module.getSigningKeys(firstId, 4, 2));
+        assertEq(module.getNodeOperator(firstId).totalWithdrawnKeys, 0);
+        assertEq(module.getNodeOperator(secondId).totalDepositedKeys, 4);
+    }
+
+    function test_obtainDepositData_ExitedKeysStillNeedBondUntilWithdrawal() public assertInvariants {
+        uint256 firstId = createNodeOperator(3);
+        uint256 secondId = createNodeOperator(3);
+        module.obtainDepositData(4, "");
+        penalize(firstId, BOND_SIZE / 2);
+
+        module.reportValidatorExited(firstId, 0);
+
+        assertEq(module.getNodeOperator(firstId).depositableValidatorsCount, 0);
+
+        (bytes memory pubkeys, ) = module.obtainDepositData(1, "");
+        assertEq(pubkeys, module.getSigningKeys(secondId, 2, 1));
+    }
+
     function test_obtainDepositData_revertWhen_DepositInfoIsNotUpToDate() public assertInvariants {
         createNodeOperator(1);
 
