@@ -170,6 +170,8 @@ contract CuratedModule is ICuratedModule, BaseModule {
         if (maxDepositAmount == 0) return (pubkeys, new uint256[](keyIndices.length));
 
         // Cap top-ups so we don't over-allocate to keys that lost balance due to CL penalties.
+        // Repeated (operatorId, keyIndex) pairs share the key's remaining headroom and the operator's allocation.
+        // The depositor can request the same total for the key in a single entry.
         uint256[] memory cappedTopUpLimits = NodeOperatorOps.capTopUpLimitsByKeyBalance(
             _baseStorage(),
             operatorIds,

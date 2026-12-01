@@ -1010,6 +1010,23 @@ contract CSMTopUpQueue is CSMCommon {
         assertEq(_getTopUpQueueLength(), 0);
     }
 
+    function test_topUp_exitFreesCapacityAtTargetLimit() public {
+        uint256 noId = createNodeOperator(2);
+        csm.updateTargetValidatorsLimits(noId, 1, 2);
+        csm.obtainDepositData(2, "");
+        csm.reportValidatorExited(noId, 0);
+
+        (, uint256[] memory allocations) = csm.allocateDeposits(
+            4 ether,
+            UintArr(0, 1),
+            UintArr(noId, noId),
+            UintArr(4 ether, 4 ether)
+        );
+
+        assertEq(allocations, UintArr(0, 4 ether));
+        assertEq(_getTopUpQueueLength(), 0);
+    }
+
     function test_topUp_bondForcedTargetLimitStillToppedUp() public {
         createNodeOperator(2);
         csm.obtainDepositData(2, "");
