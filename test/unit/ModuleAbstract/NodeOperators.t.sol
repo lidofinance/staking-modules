@@ -400,24 +400,25 @@ abstract contract ModuleGetNodeOperatorSummary is ModuleFixtures {
         assertEq(summary.targetValidatorsCount, 2, "targetValidatorsCount mismatch");
     }
 
-    function test_getNodeOperatorSummary_pendingWithdrawalsCoverUnbondedKeys() public assertInvariants {
+    function test_getNodeOperatorSummary_forcedTargetLimitPersistsUntilWithdrawal() public assertInvariants {
         uint256 noId = createNodeOperator(3);
         module.obtainDepositData(3, "");
         penalize(noId, BOND_SIZE + 100 wei);
+
+        module.reportValidatorExited(noId, 0);
+        module.reportValidatorExited(noId, 1);
 
         NodeOperatorSummary memory summary = getNodeOperatorSummary(noId);
         assertEq(summary.targetLimitMode, 2);
         assertEq(summary.targetValidatorsCount, 1);
 
-        module.reportValidatorExited(noId, 0);
+        module.reportRegularWithdrawnValidator(
+            WithdrawnValidatorInfo(noId, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE)
+        );
+        module.reportRegularWithdrawnValidator(
+            WithdrawnValidatorInfo(noId, 1, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE)
+        );
 
-        summary = getNodeOperatorSummary(noId);
-        assertEq(summary.targetLimitMode, 2);
-        assertEq(summary.targetValidatorsCount, 1);
-
-        module.reportValidatorExited(noId, 1);
-
-        assertEq(module.getNodeOperator(noId).totalWithdrawnKeys, 0);
         summary = getNodeOperatorSummary(noId);
         assertEq(summary.targetLimitMode, 0);
         assertEq(summary.targetValidatorsCount, 0);
