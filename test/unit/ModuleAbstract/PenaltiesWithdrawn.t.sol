@@ -244,7 +244,6 @@ abstract contract ModuleReportValidatorSlashing is ModuleFixtures {
         bytes memory pubkey = module.getSigningKeys(noId, 0, 1);
         module.allocateDeposits({
             maxDepositAmount: topUp,
-            pubkeys: BytesArr(pubkey),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(topUp)
@@ -565,10 +564,8 @@ abstract contract ModuleReportWithdrawnValidator is ModuleReportValidatorSlashin
         uint256 noId = createNodeOperator();
         module.obtainDepositData(1, "");
 
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
         module.allocateDeposits({
             maxDepositAmount: 10 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(10 ether)
@@ -594,10 +591,8 @@ abstract contract ModuleReportWithdrawnValidator is ModuleReportValidatorSlashin
         uint256 noId = createNodeOperator(2);
         module.obtainDepositData(2, "");
 
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
         module.allocateDeposits({
             maxDepositAmount: 10 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(10 ether)

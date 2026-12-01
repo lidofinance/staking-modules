@@ -39,20 +39,11 @@ library TopUpQueueOps {
         ModuleLinearStorage.BaseModuleStorage storage $,
         TopUpQueueLib.Queue storage topUpQueue,
         uint256 maxDepositAmount,
-        bytes[] calldata pubkeys,
         uint256[] calldata keyIndices,
         uint256[] calldata operatorIds,
         uint256[] calldata topUpLimits
-    ) external returns (uint256[] memory) {
-        if (
-            pubkeys.length != keyIndices.length ||
-            pubkeys.length != operatorIds.length ||
-            pubkeys.length != topUpLimits.length
-        ) {
-            revert IBaseModule.InvalidInput();
-        }
-
-        if (pubkeys.length > topUpQueue.length()) {
+    ) external returns (bytes[] memory, uint256[] memory) {
+        if (keyIndices.length > topUpQueue.length()) {
             revert IBaseModule.InvalidInput();
         }
         // NOTE: Wrapping the function inputs with a struct to save space on the stack.
@@ -62,27 +53,20 @@ library TopUpQueueOps {
             topUpLimits: topUpLimits
         });
 
-        return
-            _allocateDeposits({
-                $: $,
-                topUpQueue: topUpQueue,
-                maxDepositAmount: maxDepositAmount,
-                pubkeys: pubkeys,
-                data: data
-            });
+        return _allocateDeposits({ $: $, topUpQueue: topUpQueue, maxDepositAmount: maxDepositAmount, data: data });
     }
 
     function _allocateDeposits(
         ModuleLinearStorage.BaseModuleStorage storage $,
         TopUpQueueLib.Queue storage topUpQueue,
         uint256 maxDepositAmount,
-        bytes[] calldata pubkeys,
         TopUpKeyParams memory data
-    ) private returns (uint256[] memory allocations) {
+    ) private returns (bytes[] memory pubkeys, uint256[] memory allocations) {
         // Keep batch allocations on the same top-up step as per-key limits.
         maxDepositAmount = _quantizeAmount(maxDepositAmount);
 
-        uint256 keyCount = pubkeys.length;
+        uint256 keyCount = data.keyIndices.length;
+        pubkeys = new bytes[](keyCount);
         allocations = new uint256[](keyCount);
         AppliedTopUps memory applied = AppliedTopUps({
             operatorIds: new uint256[](keyCount),
@@ -97,7 +81,7 @@ library TopUpQueueOps {
                 revert ICSModule.InvalidTopUpOrder();
             }
 
-            SigningKeys.verifySigningKey(item.noId(), item.keyIndex(), pubkeys[i]);
+            pubkeys[i] = SigningKeys.loadKeys(item.noId(), item.keyIndex(), 1);
 
             uint256 limit = _quantizeAmount(data.topUpLimits[i]);
 

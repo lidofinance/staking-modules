@@ -179,22 +179,19 @@ interface IStakingModuleV2 {
     /// @return keysCount Deposited keys minus keys with a recorded exit.
     function getTopUpCapacity() external view returns (uint256 keysCount);
 
-    /// @notice Validates that provided keys belong to the corresponding operators in the module and calculates deposit allocations for top-up
-    /// @dev Reverts if any key doesn't belong to the module or data is invalid
-    /// @param maxDepositAmount Total ether amount available for top-up (must be multiple of 1 gwei)
-    /// @param pubkeys List of validator public keys to top up
-    /// @param keyIndices Indices of keys within their respective operators
-    /// @param operatorIds Node operator IDs that own the keys
-    /// @param topUpLimits Maximum amount that can be deposited per key based on CL data and SR internal logic.
-    /// @return allocations Amount to deposit to each key
-    /// @dev Values depositAmount, topUpLimits, allocations are denominated in wei
-    /// @dev allocations list can contain zero values
-    /// @dev sum of allocations can be less or equal to maxDepositAmount
+    /// @notice Returns validator public keys and calculates their top-up allocations.
+    /// @dev Reverts if a key is not deposited by the specified operator or the input is invalid.
+    ///      Both output arrays follow the input order and length, including when the available amount is zero.
+    /// @param maxDepositAmount Total amount available for top-up in wei (a multiple of 1 gwei).
+    /// @param keyIndices Indices of keys within their respective operators.
+    /// @param operatorIds Node operator IDs that own the keys.
+    /// @param topUpLimits Maximum top-up per key in wei based on CL data and router logic.
+    /// @return pubkeys Validator public keys loaded from the module.
+    /// @return allocations Amount to deposit per key in wei. Entries can be zero and the sum can be less than the budget.
     function allocateDeposits(
         uint256 maxDepositAmount,
-        bytes[] calldata pubkeys,
         uint256[] calldata keyIndices,
         uint256[] calldata operatorIds,
         uint256[] calldata topUpLimits
-    ) external returns (uint256[] memory allocations);
+    ) external returns (bytes[] memory pubkeys, uint256[] memory allocations);
 }
