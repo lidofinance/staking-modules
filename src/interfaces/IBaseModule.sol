@@ -31,7 +31,7 @@ struct NodeOperator {
     /* 1 */ uint32 depositableValidatorsCount; // @dev any value
     /* 1 */ uint32 targetLimit;
     /* 1 */ uint8 targetLimitMode;
-    /* 2 */ uint32 totalExitedKeys; // @dev only increased after migration
+    /* 2 */ uint32 totalExitedKeys; // @dev only increased
     /* 2 */ uint32 enqueuedCount; // Tracks how many places are occupied by the node operator's keys in the queue.
     /* 2 */ address managerAddress;
     /* 3 */ address proposedManagerAddress;
@@ -78,7 +78,7 @@ interface IBaseModule is IStakingModule, IAccessControlEnumerable, IAssetRecover
         uint256 targetValidatorsCount
     );
     event ValidatorWithdrawn(uint256 indexed nodeOperatorId, uint256 keyIndex, bytes pubkey);
-    event ValidatorExited(uint256 indexed nodeOperatorId, uint256 indexed keyIndex);
+    event ValidatorExited(uint256 indexed nodeOperatorId, uint256 indexed keyIndex, bytes pubkey);
     event NodeOperatorBalanceUpdated(uint256 indexed operatorId, uint256 balanceWei);
     event ValidatorSlashingReported(uint256 indexed nodeOperatorId, uint256 keyIndex, bytes pubkey);
     event SlashingSettleDeadlineChanged(uint256 indexed nodeOperatorId, uint256 deadline);
