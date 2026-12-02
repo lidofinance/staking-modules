@@ -101,24 +101,26 @@ library StakeTracker {
         uint256 operatorId
     ) internal view returns (uint256) {
         return
-            getNonExitedKeysCount($.nodeOperators[operatorId]) *
+            getOperatorNonExitedKeysCount($.nodeOperators[operatorId]) *
             ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE +
             $.operatorBalances[operatorId];
     }
 
     function getTotalModuleStake(ModuleLinearStorage.BaseModuleStorage storage $) internal view returns (uint256) {
         unchecked {
-            return getNonExitedKeysCount($) * ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + $.totalExtraStake;
+            return getModuleNonExitedKeysCount($) * ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + $.totalExtraStake;
         }
     }
 
-    function getNonExitedKeysCount(NodeOperator storage no) internal view returns (uint256) {
+    function getOperatorNonExitedKeysCount(NodeOperator storage no) internal view returns (uint256) {
         unchecked {
             return no.totalDepositedKeys - no.totalExitedKeys;
         }
     }
 
-    function getNonExitedKeysCount(ModuleLinearStorage.BaseModuleStorage storage $) internal view returns (uint256) {
+    function getModuleNonExitedKeysCount(
+        ModuleLinearStorage.BaseModuleStorage storage $
+    ) internal view returns (uint256) {
         unchecked {
             return uint256($.totalDepositedValidators) - $.totalExitedValidators;
         }

@@ -197,7 +197,7 @@ library CuratedDepositAllocator {
             // allocation for, we divide the external stake by the maximum stake a validator might have in this
             // module. Since the CuratedModule supports 0x02 validators, the maximum value is MAX_EFFECTIVE_BALANCE.
             unchecked {
-                uint256 current = StakeTracker.getNonExitedKeysCount(no);
+                uint256 current = StakeTracker.getOperatorNonExitedKeysCount(no);
                 if (externalStake > 0) current += externalStake / ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
 
                 data.alloc.sharesX96[eligibleCount] = weight;
@@ -311,7 +311,8 @@ library CuratedDepositAllocator {
         uint256 balanceWei
     ) internal view returns (uint256 headroomWei) {
         unchecked {
-            uint256 maxTotal = StakeTracker.getNonExitedKeysCount(no) * ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
+            uint256 maxTotal = StakeTracker.getOperatorNonExitedKeysCount(no) *
+                ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
             if (maxTotal > balanceWei) headroomWei = maxTotal - balanceWei;
         }
     }
@@ -345,7 +346,7 @@ library CuratedDepositAllocator {
             if (weight == 0) continue;
 
             unchecked {
-                uint256 current = StakeTracker.getNonExitedKeysCount(no);
+                uint256 current = StakeTracker.getOperatorNonExitedKeysCount(no);
                 if (externalStake > 0) current += externalStake / ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
 
                 currentValidators[i] = current;
