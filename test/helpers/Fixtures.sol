@@ -488,7 +488,7 @@ contract DeploymentHelpers is Asserts {
         dst.defaultExitDelayFee = src.defaultExitDelayFee;
         dst.defaultMaxElWithdrawalRequestFee = src.defaultMaxElWithdrawalRequestFee;
         dst.defaultSlashingPenalty = src.defaultSlashingPenalty;
-        dst.defaultDoubleStrikeThresholdBP = src.defaultDoubleStrikeThresholdBP;
+        dst.defaultLivenessThresholdBP = src.defaultLivenessThresholdBP;
         dst.penaltiesManager = src.penaltiesManager;
 
         // Curated gates

@@ -632,13 +632,10 @@ contract CuratedGatesDeploymentTest is DeploymentBaseTest {
                 );
             }
 
-            if (params.doubleStrikeThreshold.isValue) {
-                assertEq(parametersRegistry.getDoubleStrikeThreshold(curveId), params.doubleStrikeThreshold.value);
+            if (params.livenessThreshold.isValue) {
+                assertEq(parametersRegistry.getLivenessThreshold(curveId), params.livenessThreshold.value);
             } else {
-                assertEq(
-                    parametersRegistry.getDoubleStrikeThreshold(curveId),
-                    deployParams.defaultDoubleStrikeThresholdBP
-                );
+                assertEq(parametersRegistry.getLivenessThreshold(curveId), deployParams.defaultLivenessThresholdBP);
             }
 
             if (params.metaRegistryBondCurveWeight.isValue) {

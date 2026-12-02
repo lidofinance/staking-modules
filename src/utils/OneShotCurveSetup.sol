@@ -37,7 +37,7 @@ contract OneShotCurveSetup is IOneShotCurveSetup {
     ScalarOverride public allowedExitDelayOverride;
     ScalarOverride public exitDelayFeeOverride;
     ScalarOverride public maxElWithdrawalRequestFeeOverride;
-    ScalarOverride public doubleStrikeThresholdOverride;
+    ScalarOverride public livenessThresholdOverride;
 
     constructor(address accounting_, address registry_, ConstructorParams memory params) {
         if (accounting_ == address(0)) revert ZeroAccountingAddress();
@@ -62,7 +62,7 @@ contract OneShotCurveSetup is IOneShotCurveSetup {
         allowedExitDelayOverride = params.allowedExitDelay;
         exitDelayFeeOverride = params.exitDelayFee;
         maxElWithdrawalRequestFeeOverride = params.maxElWithdrawalRequestFee;
-        doubleStrikeThresholdOverride = params.doubleStrikeThreshold;
+        livenessThresholdOverride = params.livenessThreshold;
     }
 
     function execute() external override returns (uint256 curveId) {
@@ -136,8 +136,8 @@ contract OneShotCurveSetup is IOneShotCurveSetup {
         if (maxElWithdrawalRequestFeeOverride.isSet) {
             REGISTRY.setMaxElWithdrawalRequestFee(curveId, maxElWithdrawalRequestFeeOverride.value);
         }
-        if (doubleStrikeThresholdOverride.isSet) {
-            REGISTRY.setDoubleStrikeThreshold(curveId, doubleStrikeThresholdOverride.value);
+        if (livenessThresholdOverride.isSet) {
+            REGISTRY.setLivenessThreshold(curveId, livenessThresholdOverride.value);
         }
     }
 

@@ -23,7 +23,7 @@ import { Versioned } from "../../../src/lib/utils/Versioned.sol";
 contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
     CommonDeployParams internal deployParams;
     uint256 internal defaultSlashingPenalty;
-    uint256 internal defaultDoubleStrikeThreshold;
+    uint256 internal defaultLivenessThreshold;
     uint256 expectedModuleScratchNonce;
     uint256 expectedModuleScratchNonceFromGates;
     uint256 expectedModuleScratchNonceFromWeightBoostProviders;
@@ -40,9 +40,9 @@ contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
         if (vm.keyExistsJson(config, penaltyKey)) {
             defaultSlashingPenalty = vm.parseJsonUint(config, penaltyKey);
         }
-        string memory thresholdKey = string.concat(paramsKey, ".defaultDoubleStrikeThresholdBP");
+        string memory thresholdKey = string.concat(paramsKey, ".defaultLivenessThresholdBP");
         if (vm.keyExistsJson(config, thresholdKey)) {
-            defaultDoubleStrikeThreshold = vm.parseJsonUint(config, thresholdKey);
+            defaultLivenessThreshold = vm.parseJsonUint(config, thresholdKey);
         }
 
         if (moduleType == ModuleType.Curated) {
@@ -525,7 +525,7 @@ contract ParametersRegistryDeploymentTest is DeploymentBaseTest {
                 defaultExitDelayFee: deployParams.defaultExitDelayFee,
                 defaultMaxElWithdrawalRequestFee: deployParams.defaultMaxElWithdrawalRequestFee,
                 defaultSlashingPenalty: defaultSlashingPenalty,
-                defaultDoubleStrikeThreshold: defaultDoubleStrikeThreshold
+                defaultLivenessThreshold: defaultLivenessThreshold
             });
     }
 }

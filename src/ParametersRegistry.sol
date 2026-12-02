@@ -83,8 +83,8 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     uint256 public defaultSlashingPenalty;
     mapping(uint256 => MarkedUint248) internal _slashingPenalties;
 
-    uint256 public defaultDoubleStrikeThreshold;
-    mapping(uint256 curveId => MarkedUint248) internal _doubleStrikeThresholds;
+    uint256 public defaultLivenessThreshold;
+    mapping(uint256 curveId => MarkedUint248) internal _livenessThresholds;
 
     modifier onlyRoleMemberOrAdmin(bytes32 role) {
         _onlyRoleMemberOrAdmin(role);
@@ -126,7 +126,7 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
         _setDefaultExitDelayFee(data.defaultExitDelayFee);
         _setDefaultMaxElWithdrawalRequestFee(data.defaultMaxElWithdrawalRequestFee);
         _setDefaultSlashingPenalty(data.defaultSlashingPenalty);
-        _setDefaultDoubleStrikeThreshold(data.defaultDoubleStrikeThreshold);
+        _setDefaultLivenessThreshold(data.defaultLivenessThreshold);
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
     }
@@ -135,13 +135,13 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     ///      deployment. If the version 4 contract is deployed from scratch, the `initialize` method should be used instead.
     ///      To prevent possible frontrun this method should strictly be called in the same TX as the upgrade transaction and should not be called separately.
     /// @param slashingPenalty Value to be set as default for the slashing penalty
-    /// @param doubleStrikeThreshold Value to be set as default for the double strike threshold
+    /// @param livenessThreshold Value to be set as default for the liveness threshold
     function finalizeUpgradeV4(
         uint256 slashingPenalty,
-        uint256 doubleStrikeThreshold
+        uint256 livenessThreshold
     ) external reinitializer(INITIALIZED_VERSION) {
         _setDefaultSlashingPenalty(slashingPenalty);
-        _setDefaultDoubleStrikeThreshold(doubleStrikeThreshold);
+        _setDefaultLivenessThreshold(livenessThreshold);
     }
 
     ////////////////////////////////////////////////////////////////////////////////
@@ -238,10 +238,10 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     }
 
     /// @inheritdoc IParametersRegistry
-    function setDefaultDoubleStrikeThreshold(
+    function setDefaultLivenessThreshold(
         uint256 threshold
     ) external onlyRoleMemberOrAdmin(MANAGE_PERFORMANCE_PARAMETERS_ROLE) {
-        _setDefaultDoubleStrikeThreshold(threshold);
+        _setDefaultLivenessThreshold(threshold);
     }
 
     ////////////////////////////////////////////////////////////////////////////////
@@ -389,13 +389,13 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     }
 
     /// @inheritdoc IParametersRegistry
-    function setDoubleStrikeThreshold(
+    function setLivenessThreshold(
         uint256 curveId,
         uint256 threshold
     ) external onlyRoleMemberOrCurveParametersRoleOrAdmin(MANAGE_PERFORMANCE_PARAMETERS_ROLE) {
-        _validateDoubleStrikeThreshold(threshold);
-        _doubleStrikeThresholds[curveId] = MarkedUint248(threshold.toUint248(), true);
-        emit DoubleStrikeThresholdSet(curveId, threshold);
+        _validateLivenessThreshold(threshold);
+        _livenessThresholds[curveId] = MarkedUint248(threshold.toUint248(), true);
+        emit LivenessThresholdSet(curveId, threshold);
     }
 
     ////////////////////////////////////////////////////////////////////////////////
@@ -507,11 +507,11 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     }
 
     /// @inheritdoc IParametersRegistry
-    function unsetDoubleStrikeThreshold(
+    function unsetLivenessThreshold(
         uint256 curveId
     ) external onlyRoleMemberOrCurveParametersRoleOrAdmin(MANAGE_PERFORMANCE_PARAMETERS_ROLE) {
-        delete _doubleStrikeThresholds[curveId];
-        emit DoubleStrikeThresholdUnset(curveId);
+        delete _livenessThresholds[curveId];
+        emit LivenessThresholdUnset(curveId);
     }
 
     ////////////////////////////////////////////////////////////////////////////////
@@ -586,8 +586,8 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     }
 
     /// @inheritdoc IParametersRegistry
-    function getDoubleStrikeThreshold(uint256 curveId) external view returns (uint256 threshold) {
-        return _getDoubleStrikeThreshold(curveId);
+    function getLivenessThreshold(uint256 curveId) external view returns (uint256 threshold) {
+        return _getLivenessThreshold(curveId);
     }
 
     /// @inheritdoc IParametersRegistry
@@ -605,7 +605,7 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
         params.exitDelayFee = _getExitDelayFee(curveId);
         params.maxElWithdrawalRequestFee = _getMaxElWithdrawalRequestFee(curveId);
         params.slashingPenalty = _getSlashingPenalty(curveId);
-        params.doubleStrikeThreshold = _getDoubleStrikeThreshold(curveId);
+        params.livenessThreshold = _getLivenessThreshold(curveId);
     }
 
     /// @inheritdoc IParametersRegistry
@@ -699,10 +699,10 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
         emit DefaultSlashingPenaltySet(penalty);
     }
 
-    function _setDefaultDoubleStrikeThreshold(uint256 threshold) internal {
-        _validateDoubleStrikeThreshold(threshold);
-        defaultDoubleStrikeThreshold = threshold;
-        emit DefaultDoubleStrikeThresholdSet(threshold);
+    function _setDefaultLivenessThreshold(uint256 threshold) internal {
+        _validateLivenessThreshold(threshold);
+        defaultLivenessThreshold = threshold;
+        emit DefaultLivenessThresholdSet(threshold);
     }
 
     function _getKeyRemovalCharge(uint256 curveId) internal view returns (uint256) {
@@ -785,9 +785,9 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
         return data.isValue ? data.value : defaultSlashingPenalty;
     }
 
-    function _getDoubleStrikeThreshold(uint256 curveId) internal view returns (uint256) {
-        MarkedUint248 storage data = _doubleStrikeThresholds[curveId];
-        return data.isValue ? data.value : defaultDoubleStrikeThreshold;
+    function _getLivenessThreshold(uint256 curveId) internal view returns (uint256) {
+        MarkedUint248 storage data = _livenessThresholds[curveId];
+        return data.isValue ? data.value : defaultLivenessThreshold;
     }
 
     function _onlyRoleMemberOrAdmin(bytes32 role) internal view {
@@ -824,8 +824,8 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
         if (penalty == 0 || penalty > type(uint128).max) revert InvalidSlashingPenalty();
     }
 
-    function _validateDoubleStrikeThreshold(uint256 threshold) internal pure {
-        if (threshold > MAX_BP) revert InvalidDoubleStrikeThreshold();
+    function _validateLivenessThreshold(uint256 threshold) internal pure {
+        if (threshold > MAX_BP) revert InvalidLivenessThreshold();
     }
 
     function _validatePerformanceCoefficients(

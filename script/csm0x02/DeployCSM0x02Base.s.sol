@@ -88,7 +88,7 @@ struct DeployCSM0x02Params {
     uint256 defaultExitDelayFee;
     uint256 defaultMaxElWithdrawalRequestFee;
     uint256 defaultSlashingPenalty;
-    uint256 defaultDoubleStrikeThresholdBP;
+    uint256 defaultLivenessThresholdBP;
     address penaltiesManager;
     // CircuitBreaker
     address circuitBreaker;
@@ -183,7 +183,7 @@ abstract contract DeployCSM0x02Base is Script {
                     defaultExitDelayFee: config.defaultExitDelayFee,
                     defaultMaxElWithdrawalRequestFee: config.defaultMaxElWithdrawalRequestFee,
                     defaultSlashingPenalty: config.defaultSlashingPenalty,
-                    defaultDoubleStrikeThreshold: config.defaultDoubleStrikeThresholdBP
+                    defaultLivenessThreshold: config.defaultLivenessThresholdBP
                 });
             parametersRegistry = ParametersRegistry(
                 _deployProxy(

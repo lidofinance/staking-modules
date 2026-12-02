@@ -53,7 +53,7 @@ interface IParametersRegistry {
         uint256 defaultExitDelayFee;
         uint256 defaultMaxElWithdrawalRequestFee;
         uint256 defaultSlashingPenalty;
-        uint256 defaultDoubleStrikeThreshold;
+        uint256 defaultLivenessThreshold;
     }
 
     struct CurveParameters {
@@ -74,7 +74,7 @@ interface IParametersRegistry {
         uint256 exitDelayFee;
         uint256 maxElWithdrawalRequestFee;
         uint256 slashingPenalty;
-        uint256 doubleStrikeThreshold;
+        uint256 livenessThreshold;
     }
 
     event DefaultKeyRemovalChargeSet(uint256 value);
@@ -90,7 +90,7 @@ interface IParametersRegistry {
     event DefaultExitDelayFeeSet(uint256 penalty);
     event DefaultMaxElWithdrawalRequestFeeSet(uint256 fee);
     event DefaultSlashingPenaltySet(uint256 penalty);
-    event DefaultDoubleStrikeThresholdSet(uint256 threshold);
+    event DefaultLivenessThresholdSet(uint256 threshold);
 
     event KeyRemovalChargeSet(uint256 indexed curveId, uint256 keyRemovalCharge);
     event GeneralDelayedPenaltyAdditionalFineSet(uint256 indexed curveId, uint256 fine);
@@ -110,7 +110,7 @@ interface IParametersRegistry {
     event ExitDelayFeeSet(uint256 indexed curveId, uint256 penalty);
     event MaxElWithdrawalRequestFeeSet(uint256 indexed curveId, uint256 fee);
     event SlashingPenaltySet(uint256 indexed curveId, uint256 penalty);
-    event DoubleStrikeThresholdSet(uint256 indexed curveId, uint256 threshold);
+    event LivenessThresholdSet(uint256 indexed curveId, uint256 threshold);
 
     event KeyRemovalChargeUnset(uint256 indexed curveId);
     event GeneralDelayedPenaltyAdditionalFineUnset(uint256 indexed curveId);
@@ -125,7 +125,7 @@ interface IParametersRegistry {
     event ExitDelayFeeUnset(uint256 indexed curveId);
     event MaxElWithdrawalRequestFeeUnset(uint256 indexed curveId);
     event SlashingPenaltyUnset(uint256 indexed curveId);
-    event DoubleStrikeThresholdUnset(uint256 indexed curveId);
+    event LivenessThresholdUnset(uint256 indexed curveId);
 
     error InvalidRewardShareData();
     error InvalidPerformanceLeewayData();
@@ -137,7 +137,7 @@ interface IParametersRegistry {
     error QueueCannotBeUsed();
     error InvalidAllowedExitDelay();
     error InvalidSlashingPenalty();
-    error InvalidDoubleStrikeThreshold();
+    error InvalidLivenessThreshold();
 
     /// @notice Role to manage general penalties and charges parameters: key removal charge, general delayed penalty additional fine and slashing penalty
     function MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE() external view returns (bytes32);
@@ -148,7 +148,7 @@ interface IParametersRegistry {
     /// @notice Role to manage queue config
     function MANAGE_QUEUE_CONFIG_ROLE() external view returns (bytes32);
 
-    /// @notice Role to manage performance parameters: performance leeway, strikes params, bad performance penalty, performance coefficients, double strike threshold
+    /// @notice Role to manage performance parameters: performance leeway, strikes params, bad performance penalty, performance coefficients, liveness threshold
     function MANAGE_PERFORMANCE_PARAMETERS_ROLE() external view returns (bytes32);
 
     /// @notice Role to manage reward share parameters
@@ -211,8 +211,8 @@ interface IParametersRegistry {
     /// @notice Get default value for the slashing penalty
     function defaultSlashingPenalty() external returns (uint256);
 
-    /// @notice Get default value for the double strike threshold
-    function defaultDoubleStrikeThreshold() external returns (uint256);
+    /// @notice Get default value for the liveness threshold
+    function defaultLivenessThreshold() external returns (uint256);
 
     /// @notice Set default value for the key removal charge. Default value is used if a specific value is not set for the curveId. This parameter is not used in Curated Module
     /// @param keyRemovalCharge Value to be set as default for the key removal charge
@@ -279,9 +279,9 @@ interface IParametersRegistry {
     /// @param penalty Value to be set as default for the slashing penalty
     function setDefaultSlashingPenalty(uint256 penalty) external;
 
-    /// @notice Set default value for the double strike threshold. Default value is used if a specific value is not set for the curveId
-    /// @param threshold Value to be set as default for the double strike threshold in BP
-    function setDefaultDoubleStrikeThreshold(uint256 threshold) external;
+    /// @notice Set default value for the liveness threshold. Default value is used if a specific value is not set for the curveId
+    /// @param threshold Value to be set as default for the liveness threshold in BP
+    function setDefaultLivenessThreshold(uint256 threshold) external;
 
     /// @notice Set key removal charge for the curveId. This parameter is not used in Curated Module
     /// @param curveId Curve Id to associate key removal charge with
@@ -500,21 +500,21 @@ interface IParametersRegistry {
     /// @param curveId Curve Id to get the slashing penalty for
     function getSlashingPenalty(uint256 curveId) external view returns (uint256 penalty);
 
-    /// @notice Set the double strike threshold for the curveId
-    /// @param curveId Curve Id to associate double strike threshold with
-    /// @param threshold Double strike threshold in BP
-    function setDoubleStrikeThreshold(uint256 curveId, uint256 threshold) external;
+    /// @notice Set the liveness threshold for the curveId
+    /// @param curveId Curve Id to associate liveness threshold with
+    /// @param threshold Liveness threshold in BP
+    function setLivenessThreshold(uint256 curveId, uint256 threshold) external;
 
-    /// @notice Unset double strike threshold for the curveId
-    /// @param curveId Curve Id to unset custom double strike threshold for
-    function unsetDoubleStrikeThreshold(uint256 curveId) external;
+    /// @notice Unset liveness threshold for the curveId
+    /// @param curveId Curve Id to unset custom liveness threshold for
+    function unsetLivenessThreshold(uint256 curveId) external;
 
-    /// @notice Get the double strike threshold by the curveId. A validator active for the whole Performance Oracle frame
-    ///         gets two strikes instead of one if its attestation performance is below the threshold. Zero disables double strikes
-    /// @dev `defaultDoubleStrikeThreshold` is returned if the value is not set for the given curveId.
-    /// @param curveId Curve Id to get double strike threshold for
-    /// @return threshold Double strike threshold in BP
-    function getDoubleStrikeThreshold(uint256 curveId) external view returns (uint256 threshold);
+    /// @notice Get the liveness threshold by the curveId. A validator active for the whole Performance Oracle frame
+    ///         with attestation performance below the threshold is treated as offline for the frame. Zero disables the check
+    /// @dev `defaultLivenessThreshold` is returned if the value is not set for the given curveId.
+    /// @param curveId Curve Id to get liveness threshold for
+    /// @return threshold Liveness threshold in BP
+    function getLivenessThreshold(uint256 curveId) external view returns (uint256 threshold);
 
     /// @notice Get all parameters resolved for the given curveId in one call
     /// @dev Per-curve values are returned where set, otherwise defaults are used

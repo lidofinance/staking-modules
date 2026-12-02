@@ -91,7 +91,7 @@ struct DeployParams {
     uint256 defaultExitDelayFee;
     uint256 defaultMaxElWithdrawalRequestFee;
     uint256 defaultSlashingPenalty;
-    uint256 defaultDoubleStrikeThresholdBP;
+    uint256 defaultLivenessThresholdBP;
     address penaltiesManager;
     // ICS VettedGate
     // TODO: Legacy-only field. Kept only for SimulateVote.upgrade() END_REFERRAL_SEASON_ROLE revoke.
@@ -226,7 +226,7 @@ abstract contract DeployBase is Script {
                     defaultExitDelayFee: config.defaultExitDelayFee,
                     defaultMaxElWithdrawalRequestFee: config.defaultMaxElWithdrawalRequestFee,
                     defaultSlashingPenalty: config.defaultSlashingPenalty,
-                    defaultDoubleStrikeThreshold: config.defaultDoubleStrikeThresholdBP
+                    defaultLivenessThreshold: config.defaultLivenessThresholdBP
                 });
             parametersRegistry = ParametersRegistry(
                 _deployProxy(
