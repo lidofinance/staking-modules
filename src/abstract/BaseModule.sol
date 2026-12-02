@@ -623,7 +623,7 @@ abstract contract BaseModule is
 
     /// @inheritdoc IStakingModuleV2
     function getTopUpCapacity() external view returns (uint256) {
-        return StakeTracker.getNonExitedKeysCount(_baseStorage());
+        return StakeTracker.getModuleNonExitedKeysCount(_baseStorage());
     }
 
     /// @inheritdoc IBaseModule

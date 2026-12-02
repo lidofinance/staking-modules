@@ -330,7 +330,7 @@ library NodeOperatorOps {
     }
 
     function isTargetLimitReached(NodeOperator storage no) internal view returns (bool) {
-        return no.targetLimitMode != 0 && no.targetLimit <= StakeTracker.getNonExitedKeysCount(no);
+        return no.targetLimitMode != 0 && no.targetLimit <= StakeTracker.getOperatorNonExitedKeysCount(no);
     }
 
     function capTopUpLimitsByKeyBalance(
