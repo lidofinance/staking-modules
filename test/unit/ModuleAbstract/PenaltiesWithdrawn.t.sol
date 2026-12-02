@@ -53,8 +53,9 @@ abstract contract ModuleProofBasedExitAccounting is ModuleFixtures {
         bytes32 withdrawnCountSlot = bytes32(uint256(1));
         uint256 nonce = module.getNonce();
 
+        bytes memory pubkey = module.getSigningKeys(noId, 0, 1);
         vm.expectEmit(address(module));
-        emit IBaseModule.ValidatorExited(noId, 0);
+        emit IBaseModule.ValidatorExited(noId, 0, pubkey);
         module.reportValidatorExited(noId, 0);
 
         assertEq(module.getNonce(), nonce + 1);

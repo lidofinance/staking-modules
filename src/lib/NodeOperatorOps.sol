@@ -4,6 +4,7 @@
 pragma solidity 0.8.33;
 
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
+import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
 import { IBaseModule, KeyStatus, NodeOperator, NodeOperatorManagementProperties } from "../interfaces/IBaseModule.sol";
 import { FORCED_TARGET_LIMIT_MODE_ID } from "../interfaces/IStakingModule.sol";
@@ -81,21 +82,20 @@ library NodeOperatorOps {
         emit IBaseModule.TargetValidatorsCountChanged(nodeOperatorId, targetLimitMode, targetLimit);
     }
 
-    /// @dev Seeds the exited counters from per-key withdrawals when switching away from oracle counts.
+    /// @dev Replaces legacy oracle counts with withdrawal counts. This can lower the exited counters once.
+    ///      The module-wide withdrawal count is assumed to match the sum of operator withdrawal counts.
     function migrateExitedValidatorsCount(ModuleLinearStorage.BaseModuleStorage storage $) external {
-        uint64 totalWithdrawn;
         uint256 nodeOperatorsCount = $.nodeOperatorsCount;
         for (uint256 nodeOperatorId; nodeOperatorId < nodeOperatorsCount; ++nodeOperatorId) {
             NodeOperator storage no = $.nodeOperators[nodeOperatorId];
             uint32 withdrawn = no.totalWithdrawnKeys;
-            totalWithdrawn += withdrawn;
             if (no.totalExitedKeys == withdrawn) continue;
 
             no.totalExitedKeys = withdrawn;
             emit IBaseModule.ExitedSigningKeysCountChanged(nodeOperatorId, withdrawn);
         }
 
-        $.totalExitedValidators = totalWithdrawn;
+        $.totalExitedValidators = SafeCast.toUint64($.totalWithdrawnValidators);
     }
 
     function reportValidatorExited(
@@ -112,7 +112,7 @@ library NodeOperatorOps {
 
         $.keyStatus[pointer] = KeyStatus.EXITED;
         StakeTracker.recordValidatorExit($, nodeOperatorId, pointer);
-        emit IBaseModule.ValidatorExited(nodeOperatorId, keyIndex);
+        emit IBaseModule.ValidatorExited(nodeOperatorId, keyIndex, SigningKeys.loadKeys(nodeOperatorId, keyIndex, 1));
     }
 
     function decreaseVettedSigningKeysCount(
