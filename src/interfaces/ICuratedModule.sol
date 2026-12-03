@@ -30,18 +30,19 @@ interface ICuratedModule is IBaseModule, IStakingModuleV2 {
     function initialize(address admin) external;
 
     /// @notice Synchronizes a key's allocated balance to a verified consensus-layer balance.
-    /// @dev Requires a newer balance slot and a changed normalized balance.
+    /// @dev Requires a newer balance slot and a changed normalized balance. A decrease also requires a withdrawal
+    ///      slot newer than the last balance checkpoint.
     /// @param nodeOperatorId ID of the Node Operator.
     /// @param keyIndex Index of the key in the Node Operator's keys storage.
     /// @param currentBalanceWei Verified consensus-layer validator balance in wei.
     /// @param balanceSlot Slot of the beacon state containing the verified balance.
-    /// @param allowDecrease Whether the proof permits decreasing the allocated balance.
+    /// @param withdrawalSlot Slot of a proven partial withdrawal, zero if there is none.
     function syncValidatorBalance(
         uint256 nodeOperatorId,
         uint256 keyIndex,
         uint256 currentBalanceWei,
         uint64 balanceSlot,
-        bool allowDecrease
+        uint64 withdrawalSlot
     ) external;
 
     /// @notice Finalizes the upgrade from version 1 to version 2.

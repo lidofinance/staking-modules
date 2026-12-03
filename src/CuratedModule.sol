@@ -193,7 +193,7 @@ contract CuratedModule is ICuratedModule, BaseModule {
         uint256 keyIndex,
         uint256 currentBalanceWei,
         uint64 balanceSlot,
-        bool allowDecrease
+        uint64 withdrawalSlot
     ) external {
         _checkVerifierRole();
         CheckpointBalanceTracker.updateValidatorBalance({
@@ -203,7 +203,7 @@ contract CuratedModule is ICuratedModule, BaseModule {
             keyIndex: keyIndex,
             currentBalanceWei: currentBalanceWei,
             balanceSlot: balanceSlot,
-            allowDecrease: allowDecrease
+            withdrawalSlot: withdrawalSlot
         });
     }
 
