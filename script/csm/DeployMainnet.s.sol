@@ -80,6 +80,7 @@ contract DeployMainnet is DeployBase {
         config.defaultExitDelayFee = 0.1 ether;
         config.defaultMaxElWithdrawalRequestFee = 0.1 ether;
         config.defaultSlashingPenalty = 1 ether;
+        config.defaultLivenessThresholdBP = 2500;
         config.penaltiesManager = 0xC52fC3081123073078698F1EAc2f1Dc7Bd71880f; // CSM Committee MS
 
         // VettedGate
