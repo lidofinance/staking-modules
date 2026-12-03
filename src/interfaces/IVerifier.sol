@@ -96,6 +96,8 @@ interface IVerifier {
 
     function SLOTS_PER_EPOCH() external view returns (uint64);
 
+    function SECONDS_PER_SLOT() external view returns (uint64);
+
     function SLOTS_PER_HISTORICAL_ROOT() external view returns (uint64);
 
     function GI_WITHDRAWALS_PRE_GLOAS() external view returns (GIndex);
@@ -136,20 +138,18 @@ interface IVerifier {
     function MODULE() external view returns (IBaseModule);
 
     /// @notice Verify proof of a slashed validator and report it to the module
+    /// @dev The time left until the proven `withdrawableEpoch` is passed to the module to lock the bond claims
+    ///      until the slashing settlement period has passed.
     /// @param data @see ProcessSlashedInput
     function processSlashedProof(ProcessSlashedInput calldata data) external;
 
     /// @notice Verify a withdrawal block through recent state `block_roots` and report the withdrawal to the module.
-    /// @notice The method doesn't accept proofs for slashed validators. A dedicated committee is responsible for
-    /// determining the exact penalty amounts and calling the `IBaseModule.reportSlashedWithdrawnValidators` method via
-    /// an EasyTrack motion.
+    /// @dev Slashed validators are settled by `processSlashedProof`.
     /// @param data @see ProcessWithdrawalInput
     function processWithdrawalProof(ProcessWithdrawalInput calldata data) external;
 
     /// @notice Verify a withdrawal block through recent state `historical_summaries` and report the withdrawal to the module.
-    /// @notice The method doesn't accept proofs for slashed validators. A dedicated committee is responsible for
-    /// determining the exact penalty amounts and calling the `IBaseModule.reportSlashedWithdrawnValidators` method via
-    /// an EasyTrack motion.
+    /// @dev Slashed validators are settled by `processSlashedProof`.
     /// @param data @see ProcessWithdrawalInput
     function processHistoricalWithdrawalProof(ProcessWithdrawalInput calldata data) external;
 

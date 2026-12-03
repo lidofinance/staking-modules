@@ -6,6 +6,7 @@ import { Test } from "forge-std/Test.sol";
 
 import { IVerifier } from "src/interfaces/IVerifier.sol";
 import { IBaseModule, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
+import { ICSModule } from "src/interfaces/ICSModule.sol";
 import { GIndex } from "src/lib/GIndex.sol";
 
 import { Verifier } from "src/Verifier.sol";
@@ -58,7 +59,7 @@ contract VerifierHistoricalBase is Test, Utilities {
         vm.mockCall(
             address(module),
             abi.encodeWithSelector(
-                IBaseModule.getKeyConfirmedBalances.selector,
+                ICSModule.getKeyConfirmedBalances.selector,
                 fixture.data.validator.nodeOperatorId,
                 fixture.data.validator.keyIndex,
                 1
@@ -66,7 +67,7 @@ contract VerifierHistoricalBase is Test, Utilities {
             abi.encode(UintArr(0))
         );
 
-        vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidators.selector), "");
+        vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector), "");
     }
 
     function _loadFixture(string memory fork) internal {
@@ -91,6 +92,7 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
             withdrawalCredentials: fixture.data.validator.object.withdrawalCredentials,
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: fixture.data.withdrawalBlock.header.slot,
             gloasSlot: fixture.data.withdrawalBlock.header.slot,
             capellaSlot: Slot.wrap(0),
@@ -102,18 +104,15 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
     }
 
     function test_processHistoricalWithdrawalProof_HappyPath() public {
-        WithdrawnValidatorInfo[] memory withdrawals = new WithdrawnValidatorInfo[](1);
-        withdrawals[0] = WithdrawnValidatorInfo({
+        WithdrawnValidatorInfo memory withdrawals = WithdrawnValidatorInfo({
             nodeOperatorId: 0,
             keyIndex: 0,
-            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9,
-            slashingPenalty: 0,
-            isSlashed: false
+            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9
         });
 
         vm.expectCall(
             address(module),
-            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidators.selector, withdrawals)
+            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector, withdrawals)
         );
 
         verifier.processHistoricalWithdrawalProof(fixture.data);
@@ -229,6 +228,7 @@ contract VerifierWithdrawalCrossForkHistoricalTest is VerifierHistoricalBase {
             withdrawalCredentials: fixture.data.validator.object.withdrawalCredentials,
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: fixture.data.withdrawalBlock.header.slot,
             gloasSlot: fixture.data.recentBlock.header.slot.dec(),
             capellaSlot: Slot.wrap(0),
@@ -238,18 +238,15 @@ contract VerifierWithdrawalCrossForkHistoricalTest is VerifierHistoricalBase {
 
         _setMocks();
 
-        WithdrawnValidatorInfo[] memory withdrawals = new WithdrawnValidatorInfo[](1);
-        withdrawals[0] = WithdrawnValidatorInfo({
+        WithdrawnValidatorInfo memory withdrawals = WithdrawnValidatorInfo({
             nodeOperatorId: 0,
             keyIndex: 0,
-            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9,
-            slashingPenalty: 0,
-            isSlashed: false
+            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9
         });
 
         vm.expectCall(
             address(module),
-            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidators.selector, withdrawals)
+            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector, withdrawals)
         );
 
         verifier.processHistoricalWithdrawalProof(fixture.data);
@@ -262,6 +259,7 @@ contract VerifierWithdrawalCrossForkHistoricalTest is VerifierHistoricalBase {
             withdrawalCredentials: fixture.data.validator.object.withdrawalCredentials,
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: fixture.data.withdrawalBlock.header.slot,
             gloasSlot: fixture.data.recentBlock.header.slot,
             capellaSlot: Slot.wrap(0),
@@ -271,18 +269,15 @@ contract VerifierWithdrawalCrossForkHistoricalTest is VerifierHistoricalBase {
 
         _setMocks();
 
-        WithdrawnValidatorInfo[] memory withdrawals = new WithdrawnValidatorInfo[](1);
-        withdrawals[0] = WithdrawnValidatorInfo({
+        WithdrawnValidatorInfo memory withdrawals = WithdrawnValidatorInfo({
             nodeOperatorId: 0,
             keyIndex: 0,
-            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9,
-            slashingPenalty: 0,
-            isSlashed: false
+            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9
         });
 
         vm.expectCall(
             address(module),
-            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidators.selector, withdrawals)
+            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector, withdrawals)
         );
 
         verifier.processHistoricalWithdrawalProof(fixture.data);
@@ -311,6 +306,7 @@ contract VerifierCrossForkHistoricalBalanceTest is Test, Utilities {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: fixture.data.historicalBlock.header.slot,
             gloasSlot: fixture.data.recentBlock.header.slot.dec(),
             capellaSlot: Slot.wrap(0),
@@ -327,7 +323,7 @@ contract VerifierCrossForkHistoricalBalanceTest is Test, Utilities {
     }
 
     function test_processHistoricalBalanceProof_HappyPath() public {
-        vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.reportValidatorBalance.selector));
+        vm.expectCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector));
 
         verifier.processHistoricalBalanceProof(fixture.data);
     }
@@ -345,7 +341,7 @@ contract VerifierCrossForkHistoricalBalanceTest is Test, Utilities {
             abi.encode(fixture.data.validator.object.pubkey)
         );
 
-        vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportValidatorBalance.selector), "");
+        vm.mockCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector), "");
     }
 
     function _loadFixture(string memory fork) internal {
@@ -383,6 +379,7 @@ contract VerifierCrossForkHistoricalBalanceAtGloasSlotTest is Test, Utilities {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: fixture.data.historicalBlock.header.slot,
             gloasSlot: fixture.data.recentBlock.header.slot,
             capellaSlot: Slot.wrap(0),
@@ -399,7 +396,7 @@ contract VerifierCrossForkHistoricalBalanceAtGloasSlotTest is Test, Utilities {
     }
 
     function test_processHistoricalBalanceProof_HappyPath() public {
-        vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.reportValidatorBalance.selector));
+        vm.expectCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector));
 
         verifier.processHistoricalBalanceProof(fixture.data);
     }
@@ -417,7 +414,7 @@ contract VerifierCrossForkHistoricalBalanceAtGloasSlotTest is Test, Utilities {
             abi.encode(fixture.data.validator.object.pubkey)
         );
 
-        vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportValidatorBalance.selector), "");
+        vm.mockCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector), "");
     }
 
     function _loadFixture(string memory fork) internal {
@@ -455,6 +452,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: Slot.wrap(8192),
             gloasSlot: Slot.wrap(8192),
             capellaSlot: Slot.wrap(0),
@@ -471,7 +469,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
     }
 
     function test_processHistoricalBalanceProof_HappyPath() public {
-        vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.reportValidatorBalance.selector));
+        vm.expectCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector));
 
         verifier.processHistoricalBalanceProof(fixture.data);
     }
@@ -558,7 +556,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
             abi.encode(fixture.data.validator.object.pubkey)
         );
 
-        vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportValidatorBalance.selector), "");
+        vm.mockCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector), "");
     }
 
     function _loadFixture(string memory fork) internal {

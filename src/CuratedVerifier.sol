@@ -5,7 +5,7 @@ pragma solidity 0.8.33;
 
 import { AccessControlEnumerable } from "@openzeppelin/contracts/access/extensions/AccessControlEnumerable.sol";
 
-import { BeaconBlockHeader, Slot, Validator, gweiToWei } from "./lib/Types.sol";
+import { BeaconBlockHeader, Slot, Validator, gweiToWei, timeToWithdrawable } from "./lib/Types.sol";
 import { PausableWithRoles } from "./abstract/PausableWithRoles.sol";
 import { GIndex, staticListNodeGIndex, vectorNodeGIndex, progressiveListNodeGIndex } from "./lib/GIndex.sol";
 import { GIndices } from "./lib/GIndices.sol";
@@ -13,7 +13,7 @@ import { SSZ } from "./lib/SSZ.sol";
 
 import { ICuratedVerifier } from "./interfaces/ICuratedVerifier.sol";
 import { IBaseModule, WithdrawnValidatorInfo } from "./interfaces/IBaseModule.sol";
-import { ValidatorBalanceLimits } from "./lib/ValidatorBalanceLimits.sol";
+import { ICuratedModule } from "./interfaces/ICuratedModule.sol";
 
 /// @notice A copy of `Verifier` for the Curated Module. Validators are reported as withdrawn once they reach their
 ///         withdrawable epoch, which supports both regular exits and outgoing consolidations. Withdrawal proofs are
@@ -26,6 +26,8 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
     address public constant BEACON_ROOTS = 0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02;
 
     uint64 public immutable SLOTS_PER_EPOCH;
+
+    uint64 public immutable SECONDS_PER_SLOT;
 
     /// @dev Count of historical roots per accumulator.
     /// @dev See https://github.com/ethereum/consensus-specs/blob/dev/specs/phase0/beacon-chain.md#time-parameters
@@ -83,6 +85,7 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
         bytes32 withdrawalCredentials,
         address module,
         uint64 slotsPerEpoch,
+        uint64 secondsPerSlot,
         Slot firstSupportedSlot,
         Slot gloasSlot,
         Slot capellaSlot,
@@ -91,7 +94,7 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
         if (withdrawalCredentials == bytes32(0)) revert ZeroWithdrawalCredentials();
         if (module == address(0)) revert ZeroModuleAddress();
         if (admin == address(0)) revert ZeroAdminAddress();
-        if (slotsPerEpoch == 0) revert InvalidChainConfig();
+        if (slotsPerEpoch == 0 || secondsPerSlot == 0) revert InvalidChainConfig();
         if (firstSupportedSlot > gloasSlot) revert InvalidGloasSlot();
         if (capellaSlot > firstSupportedSlot) revert InvalidCapellaSlot();
         if (capellaSlot.unwrap() % SLOTS_PER_HISTORICAL_ROOT != 0) revert InvalidCapellaSlot();
@@ -101,6 +104,7 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
         MODULE = IBaseModule(module);
 
         SLOTS_PER_EPOCH = slotsPerEpoch;
+        SECONDS_PER_SLOT = secondsPerSlot;
 
         FIRST_SUPPORTED_SLOT = firstSupportedSlot;
         GLOAS_SLOT = gloasSlot;
@@ -133,7 +137,16 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
             gI: _getValidatorGI(data.validator.index, data.recentBlock.header.slot)
         });
 
-        MODULE.reportValidatorSlashing(data.validator.nodeOperatorId, data.validator.keyIndex);
+        MODULE.reportValidatorSlashing(
+            data.validator.nodeOperatorId,
+            data.validator.keyIndex,
+            timeToWithdrawable(
+                data.validator.object.withdrawableEpoch,
+                data.recentBlock.header.slot,
+                SLOTS_PER_EPOCH,
+                SECONDS_PER_SLOT
+            )
+        );
     }
 
     /// @inheritdoc ICuratedVerifier
@@ -167,23 +180,14 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
             gI: _getValidatorGI(data.validator.index, data.recentBlock.header.slot)
         });
 
-        uint256[] memory confirmedBalances = MODULE.getKeyConfirmedBalances(
-            data.validator.nodeOperatorId,
-            data.validator.keyIndex,
-            1
+        MODULE.reportRegularWithdrawnValidator(
+            WithdrawnValidatorInfo({
+                nodeOperatorId: data.validator.nodeOperatorId,
+                keyIndex: data.validator.keyIndex,
+                // The proof establishes withdrawability, and Curated settles balance shortages separately.
+                exitBalance: 0
+            })
         );
-
-        WithdrawnValidatorInfo[] memory validatorInfos = new WithdrawnValidatorInfo[](1);
-        validatorInfos[0] = WithdrawnValidatorInfo({
-            nodeOperatorId: data.validator.nodeOperatorId,
-            keyIndex: data.validator.keyIndex,
-            // The module charges the exit balance shortage below the confirmed balance. Reporting the confirmed balance
-            // as the exit balance leaves the shortage, if any, to the committee.
-            exitBalance: confirmedBalances[0] + ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
-            slashingPenalty: 0,
-            isSlashed: false
-        });
-        MODULE.reportRegularWithdrawnValidators(validatorInfos);
     }
 
     /// @inheritdoc ICuratedVerifier
@@ -211,7 +215,13 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
             data.balanceBlock.header.slot
         );
 
-        MODULE.reportValidatorBalance(data.validator.nodeOperatorId, data.validator.keyIndex, gweiToWei(balanceGwei));
+        ICuratedModule(address(MODULE)).syncValidatorBalance({
+            nodeOperatorId: data.validator.nodeOperatorId,
+            keyIndex: data.validator.keyIndex,
+            currentBalanceWei: gweiToWei(balanceGwei),
+            balanceSlot: data.balanceBlock.header.slot.unwrap(),
+            allowDecrease: false
+        });
     }
 
     /// @inheritdoc ICuratedVerifier
@@ -240,7 +250,13 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
             data.historicalBlock.header.slot
         );
 
-        MODULE.reportValidatorBalance(data.validator.nodeOperatorId, data.validator.keyIndex, gweiToWei(balanceGwei));
+        ICuratedModule(address(MODULE)).syncValidatorBalance({
+            nodeOperatorId: data.validator.nodeOperatorId,
+            keyIndex: data.validator.keyIndex,
+            currentBalanceWei: gweiToWei(balanceGwei),
+            balanceSlot: data.historicalBlock.header.slot.unwrap(),
+            allowDecrease: false
+        });
     }
 
     function _getParentBlockRoot(uint64 blockTimestamp) internal view returns (bytes32) {

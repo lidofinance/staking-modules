@@ -107,7 +107,7 @@ contract InvariantAsserts is Test {
 
             if (assertZeroConfirmedBalances) {
                 for (uint256 i; i < no.totalDepositedKeys; ++i) {
-                    uint256[] memory balances = csm.getKeyConfirmedBalances(noId, i, 1);
+                    uint256[] memory balances = ICSModule(address(csm)).getKeyConfirmedBalances(noId, i, 1);
                     assertEq(balances[0], 0, "assert key confirmed balance == 0");
                 }
             }
@@ -154,6 +154,24 @@ contract InvariantAsserts is Test {
             totalTrackedStake,
             "assert total tracked stake"
         );
+    }
+
+    /// @dev Only holds for the state built from scratch, since the slashings reported before the settlement on the
+    ///      slashing report was introduced might be left pending a withdrawal.
+    function assertModuleSlashings(IBaseModule module) public {
+        if (skipInvariants()) return;
+        if (skipLongForkTest()) return;
+
+        uint256 noCount = module.getNodeOperatorsCount();
+
+        for (uint256 noId = 0; noId < noCount; ++noId) {
+            uint256 totalDepositedKeys = module.getNodeOperator(noId).totalDepositedKeys;
+
+            for (uint256 keyIndex = 0; keyIndex < totalDepositedKeys; ++keyIndex) {
+                if (!module.isValidatorSlashed(noId, keyIndex)) continue;
+                assertTrue(module.isValidatorWithdrawn(noId, keyIndex), "assert slashed validator is withdrawn");
+            }
+        }
     }
 
     mapping(uint256 => uint256) batchKeys;

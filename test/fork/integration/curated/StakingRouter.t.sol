@@ -161,6 +161,31 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         assertEq(curatedModule.getNodeOperatorBalance(noId), operatorBalanceBefore);
     }
 
+    function test_routerTopUp_repeatedZeroLimitsDoNotChangeNonce() public whenUpgradedToV2 assertInvariants {
+        (uint256 noId, uint256 keyIndex, bytes memory pubkey) = integrationHelpers.getDepositableTopUpNodeOperator(
+            nextAddress()
+        );
+
+        (
+            uint256[] memory keyIndices,
+            uint256[] memory operatorIds,
+            bytes[] memory pubkeys,
+            uint256[] memory topUpLimits
+        ) = _singleTopUpArrays(noId, keyIndex, pubkey, 0);
+
+        assertGe(_getExpectedRouterTopUpAmount(), 2 ether);
+        uint256 nonce = stakingRouter.getStakingModuleNonce(moduleId);
+        uint256 stake = module.getTotalModuleStake();
+
+        for (uint256 i; i < 2; ++i) {
+            vm.prank(topUpGateway);
+            stakingRouter.topUp(moduleId, keyIndices, operatorIds, pubkeys, topUpLimits);
+
+            assertEq(stakingRouter.getStakingModuleNonce(moduleId), nonce);
+            assertEq(module.getTotalModuleStake(), stake);
+        }
+    }
+
     function test_routerTopUp_followsTopUpAllocationFlag() public whenUpgradedToV2 assertInvariants {
         (uint256 noId, address owner) = _addDepositedNodeOperator();
 
@@ -204,7 +229,6 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         CuratedVerifier curatedVerifier = CuratedVerifier(address(verifier));
         curatedVerifier.processBalanceProof(CuratedVerifierProofs.balanceProof(curatedVerifier, noId, 0, balance));
 
-        assertEq(module.getKeyConfirmedBalances(noId, 0, 1)[0], confirmed, "key confirmed balance");
         assertEq(module.getKeyAllocatedBalances(noId, 0, 1)[0], confirmed, "key allocated balance");
         assertEq(
             curatedModule.getNodeOperatorBalance(noId) - operatorBalanceBefore,

@@ -5,6 +5,7 @@ pragma solidity 0.8.33;
 
 import { IAccounting } from "./IAccounting.sol";
 import { ICuratedModule } from "./ICuratedModule.sol";
+import { IWeightBoostProvider } from "./IWeightBoostProvider.sol";
 
 /// @notice Stored operator metadata.
 struct OperatorMetadata {
@@ -13,7 +14,7 @@ struct OperatorMetadata {
     bool ownerEditsRestricted;
 }
 
-/// @notice Meta registry for curated node operator groups.
+/// @notice Meta registry for curated Node Operator groups.
 interface IMetaRegistry {
     struct SubNodeOperator {
         uint64 nodeOperatorId;
@@ -30,10 +31,27 @@ interface IMetaRegistry {
         ExternalOperator[] externalOperators;
     }
 
+    /// @dev `PerNodeOperator` applies the provider multiplier directly to each Node Operator.
+    ///      `MaxPerGroup` applies the max provider multiplier among group sub-operators to the whole group.
+    enum WeightBoostProviderMode {
+        PerNodeOperator,
+        MaxPerGroup
+    }
+
+    struct WeightBoostProviderEntry {
+        IWeightBoostProvider provider;
+        WeightBoostProviderMode mode;
+    }
+
     event OperatorGroupCreated(uint256 indexed groupId, OperatorGroup groupInfo);
     event OperatorGroupUpdated(uint256 indexed groupId, OperatorGroup groupInfo);
     event OperatorGroupCleared(uint256 indexed groupId);
     event BondCurveWeightSet(uint256 indexed curveId, uint256 weight);
+    event WeightBoostProviderAdded(address indexed provider, WeightBoostProviderMode mode);
+    event WeightBoostProviderRemoved(address indexed provider);
+    event WeightBoostProviderConfigChanged(address indexed provider);
+    event ExternalModuleSet(uint256 indexed moduleId, address moduleAddress);
+    event GroupWeightsRefreshed(uint256 indexed groupId);
     event OperatorMetadataSet(uint256 indexed nodeOperatorId, OperatorMetadata metadata);
     event NodeOperatorEffectiveWeightChanged(uint256 indexed nodeOperatorId, uint256 oldWeight, uint256 newWeight);
 
@@ -50,7 +68,13 @@ interface IMetaRegistry {
     error OwnerEditsRestricted();
     error SameBondCurveWeight();
     error InvalidBondCurveWeight();
-    error ModuleAddressNotCached();
+    error InvalidWeightBoostProvider();
+    error WeightBoostProviderAlreadyAdded();
+    error TooManyWeightBoostProviders();
+    error WeightBoostProviderNotFound();
+    error InvalidExternalModule();
+    error ExternalModuleNotAllowed();
+    error ExternalModuleAlreadySet();
     error OperatorNameTooLong();
     error OperatorDescriptionTooLong();
 
@@ -60,17 +84,28 @@ interface IMetaRegistry {
     /// @notice Sentinel value representing no operator group.
     function NO_GROUP_ID() external view returns (uint256);
 
+    /// @notice Maximum number of weight boost providers that can be registered.
+    function MAX_WEIGHT_BOOST_PROVIDERS() external view returns (uint256);
+
+    /// @notice Maximum bond curve base weight, in BP.
+    function MAX_BOND_CURVE_WEIGHT() external view returns (uint256);
+
     /// @notice Role allowed to set operator metadata.
     function SET_OPERATOR_INFO_ROLE() external view returns (bytes32);
 
     /// @notice Role allowed to set bond curve weights.
     function SET_BOND_CURVE_WEIGHT_ROLE() external view returns (bytes32);
 
-    /// @notice Curated module allowed to call module-only hooks.
+    /// @notice Curated module the registry serves: weight changes and deposit info update requests are
+    ///         pushed to it, and it is the source of operator existence and ownership.
     function MODULE() external view returns (ICuratedModule);
 
     /// @notice Accounting contract used for bond curve lookups.
     function ACCOUNTING() external view returns (IAccounting);
+
+    /// @notice Returns configured weight boost provider entries (provider and mode).
+    /// @return providers Configured boost provider entries.
+    function getWeightBoostProviders() external view returns (WeightBoostProviderEntry[] memory providers);
 
     /// @notice Initialize the registry.
     /// @param admin Address to receive DEFAULT_ADMIN_ROLE.
@@ -79,24 +114,23 @@ interface IMetaRegistry {
     /// @notice Returns the initialized version of the contract.
     function getInitializedVersion() external view returns (uint64);
 
-    /// @notice Set or update metadata for a node operator (callable by SET_OPERATOR_INFO_ROLE).
-    /// @param nodeOperatorId Node operator ID.
+    /// @notice Set or update metadata for a Node Operator.
+    /// @param nodeOperatorId ID of the Node Operator.
     /// @param metadata Metadata payload to persist.
     function setOperatorMetadataAsAdmin(uint256 nodeOperatorId, OperatorMetadata calldata metadata) external;
 
-    /// @notice Set or update metadata by the node operator owner.
-    /// @param nodeOperatorId Node operator ID.
+    /// @notice Set or update metadata by the Node Operator owner.
+    /// @param nodeOperatorId ID of the Node Operator.
     /// @param name Display name.
     /// @param description Long description.
-    /// @dev Reverts if module does not support IBaseModule interface.
     function setOperatorMetadataAsOwner(
         uint256 nodeOperatorId,
         string calldata name,
         string calldata description
     ) external;
 
-    /// @notice Get metadata for a node operator.
-    /// @param nodeOperatorId Node operator ID.
+    /// @notice Returns metadata of a Node Operator.
+    /// @param nodeOperatorId ID of the Node Operator.
     /// @return metadata Stored metadata struct.
     function getOperatorMetadata(uint256 nodeOperatorId) external view returns (OperatorMetadata memory metadata);
 
@@ -115,12 +149,12 @@ interface IMetaRegistry {
     /// @notice Returns total operator groups count.
     function getOperatorGroupsCount() external view returns (uint256 count);
 
-    /// @notice Get Node Operator group ID (returns NO_GROUP_ID if the operator is not in any group).
-    /// @param nodeOperatorId Node operator ID to query.
+    /// @notice Returns the Node Operator group ID ( NO_GROUP_ID if the operator is not in any group).
+    /// @param nodeOperatorId ID of the Node Operator.
     /// @return operatorGroupId Group ID.
     function getNodeOperatorGroupId(uint256 nodeOperatorId) external view returns (uint256 operatorGroupId);
 
-    /// @notice Get External Operator group ID (returns NO_GROUP_ID if the operator is not in any group).
+    /// @notice Returns the External Operator group ID ( NO_GROUP_ID if the operator is not in any group).
     /// @param op External operator.
     /// @return operatorGroupId Group ID.
     function getExternalOperatorGroupId(ExternalOperator calldata op) external view returns (uint256 operatorGroupId);
@@ -130,22 +164,43 @@ interface IMetaRegistry {
     /// @return weight Base allocation weight.
     function getBondCurveWeight(uint256 curveId) external view returns (uint256 weight);
 
-    /// @notice Set base weight for the bond curve ID (callable by SET_BOND_CURVE_WEIGHT_ROLE).
-    /// @dev Effective weights for operators using the curve will not be updated automatically.
-    ///      refreshOperatorWeight() must be called for the affected operators to update their effective weights.
+    /// @notice Set base weight for the bond curve ID.
+    /// @dev Requests a full deposit info update that refreshes cached weights. Deposits are blocked until it completes.
     /// @param curveId Bond curve ID.
     /// @param weight Base allocation weight.
     function setBondCurveWeight(uint256 curveId, uint256 weight) external;
 
-    /// @notice Returns effective weight for the node operator.
-    /// @param nodeOperatorId Node operator ID to query.
+    /// @notice Add a weight boost provider.
+    /// @dev Requests a full deposit info update that refreshes cached weights. Deposits are blocked until it completes.
+    /// @param provider Boost provider consumed during weight calculation.
+    /// @param mode Provider aggregation mode.
+    function addWeightBoostProvider(address provider, WeightBoostProviderMode mode) external;
+
+    /// @notice Remove a weight boost provider.
+    /// @dev Requests a full deposit info update that refreshes cached weights. Deposits are blocked until it completes.
+    /// @param provider Boost provider to remove.
+    function removeWeightBoostProvider(address provider) external;
+
+    /// @notice Set whether the stake of a module's operators counts as external stake of operator groups.
+    /// @dev Only operators of allowed modules can be added to groups.
+    /// @param moduleId StakingRouter ID of the module.
+    /// @param allowed Whether the stake of the module's operators counts as external stake.
+    function setExternalModuleAllowed(uint8 moduleId, bool allowed) external;
+
+    /// @notice Returns the address of a module whose operators' stake counts as external stake.
+    /// @param moduleId StakingRouter ID of the module.
+    /// @return moduleAddress Module address, or zero if the module's stake is not counted.
+    function getExternalModuleAddress(uint8 moduleId) external view returns (address moduleAddress);
+
+    /// @notice Returns effective weight for the Node Operator.
+    /// @param nodeOperatorId ID of the Node Operator.
     /// @return weight Effective allocation weight.
     /// @dev Returns the cached effective weight.
     /// @dev Operators outside any group are expected to have zero cached weight.
     function getNodeOperatorWeight(uint256 nodeOperatorId) external view returns (uint256 weight);
 
-    /// @notice Returns effective weight and external stake for the node operator.
-    /// @param nodeOperatorId Node operator ID to query.
+    /// @notice Returns effective weight and external stake for the Node Operator.
+    /// @param nodeOperatorId ID of the Node Operator.
     /// @return weight Effective allocation weight.
     /// @return externalStake External stake amount in wei.
     /// @dev Returns (0, 0) if the operator is not in a group.
@@ -156,14 +211,30 @@ interface IMetaRegistry {
         uint256 nodeOperatorId
     ) external view returns (uint256 weight, uint256 externalStake);
 
-    /// @notice Returns allocation weights for the given node operators.
-    /// @param nodeOperatorIds Node operator IDs to query.
+    /// @notice Returns allocation weights for the given Node Operators.
+    /// @param nodeOperatorIds IDs of the Node Operators.
     /// @return operatorWeights Weights aligned with nodeOperatorIds.
     function getOperatorWeights(
         uint256[] calldata nodeOperatorIds
     ) external view returns (uint256[] memory operatorWeights);
 
     /// @notice Trigger the operator weight update routine in the registry.
-    /// @param nodeOperatorId Node operator ID to trigger the update for.
+    /// @dev No-op for operators outside any group.
+    /// @param nodeOperatorId ID of the Node Operator to trigger the update for.
     function refreshOperatorWeight(uint256 nodeOperatorId) external;
+
+    /// @notice Trigger the group weight update routine in the registry.
+    /// @param groupId Operator group ID to trigger the update for.
+    function refreshGroupWeights(uint256 groupId) external;
+
+    /// @notice Notify the registry that a configured provider changed a Node Operator boost.
+    /// @dev No-op for callers that are not registered providers and for
+    ///      operators outside any group. A `PerNodeOperator` provider refreshes only the operator's
+    ///      cached weight; a `MaxPerGroup` provider refreshes the whole group.
+    /// @param nodeOperatorId ID of the Node Operator whose provider boost changed.
+    function notifyWeightBoostChanged(uint256 nodeOperatorId) external;
+
+    /// @notice Notify the registry that a configured provider changed global boost parameters.
+    /// @dev Requests a full deposit info update when the sender is a registered provider; no-op otherwise.
+    function notifyWeightBoostProviderConfigChanged() external;
 }

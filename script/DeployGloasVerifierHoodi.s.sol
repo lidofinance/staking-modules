@@ -16,6 +16,7 @@ abstract contract DeployGloasVerifierHoodi is DeployGloasVerifierBase {
         config.aragonAgent = 0x0534aA41907c9631fae990960bCC72d75fA7cfeD;
 
         config.slotsPerEpoch = 32;
+        config.secondsPerSlot = 12;
 
         // Verifier
         config.verifierFirstSupportedSlot = 2048 * config.slotsPerEpoch; // @see https://github.com/eth-clients/hoodi/blob/main/metadata/config.yaml#L41

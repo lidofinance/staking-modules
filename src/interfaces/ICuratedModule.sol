@@ -8,11 +8,19 @@ import { IStakingModuleV2 } from "./IStakingModule.sol";
 import { IMetaRegistry } from "./IMetaRegistry.sol";
 
 interface ICuratedModule is IBaseModule, IStakingModuleV2 {
+    event ValidatorBalanceSynced(
+        uint256 indexed nodeOperatorId,
+        uint256 indexed keyIndex,
+        uint64 balanceSlot,
+        uint256 normalizedBalance
+    );
     event TopUpAllocationEnabled(uint256 indexed nodeOperatorId);
     event TopUpAllocationDisabled(uint256 indexed nodeOperatorId);
 
     error ZeroMetaRegistryAddress();
     error SenderIsNotMetaRegistry();
+    error BalanceDecreaseNotAllowed();
+    error StaleBalanceUpdate();
 
     /// @notice Role allowed to enable top-up allocation for node operators.
     function ENABLE_TOP_UP_ALLOCATION_ROLE() external view returns (bytes32);
@@ -20,6 +28,21 @@ interface ICuratedModule is IBaseModule, IStakingModuleV2 {
     /// @notice Initializes the contract.
     /// @param admin An address to grant the DEFAULT_ADMIN_ROLE to.
     function initialize(address admin) external;
+
+    /// @notice Synchronizes a key's allocated balance to a verified consensus-layer balance.
+    /// @dev Requires a newer balance slot and a changed normalized balance.
+    /// @param nodeOperatorId ID of the Node Operator.
+    /// @param keyIndex Index of the key in the Node Operator's keys storage.
+    /// @param currentBalanceWei Verified consensus-layer validator balance in wei.
+    /// @param balanceSlot Slot of the beacon state containing the verified balance.
+    /// @param allowDecrease Whether the proof permits decreasing the allocated balance.
+    function syncValidatorBalance(
+        uint256 nodeOperatorId,
+        uint256 keyIndex,
+        uint256 currentBalanceWei,
+        uint64 balanceSlot,
+        bool allowDecrease
+    ) external;
 
     /// @notice Finalizes the upgrade from version 1 to version 2.
     /// @dev Must be called atomically with the proxy upgrade. Fresh deployments use initialize instead.
@@ -78,8 +101,9 @@ interface ICuratedModule is IBaseModule, IStakingModuleV2 {
 
     /// @notice Returns current top-up allocation targets for all operators.
     /// @dev `target = totalCurrent * operatorWeight / totalWeight` (in wei).
-    ///      Includes operators regardless of top-up capacity or whether allocation is enabled for informational purposes.
-    ///      Actual allocation recalculates shares only across operators with allocation enabled and usable capacity,
+    ///      Includes operators regardless of whether allocation is enabled or they have usable capacity.
+    ///      Actual allocation recalculates shares only across enabled operators with usable capacity
+    ///      whose explicit target limit has not been reached,
     ///      so real per-operator amounts may differ from the targets shown here.
     ///      Arrays are indexed by operator id; zero-weight operators have zero values.
     /// @return currentAllocations Current operator stake in wei.

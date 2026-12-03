@@ -3,6 +3,7 @@
 
 pragma solidity 0.8.33;
 
+import { ICSModule } from "../../../../src/interfaces/ICSModule.sol";
 import { CuratedVerifier } from "../../../../src/CuratedVerifier.sol";
 import { ValidatorBalanceLimits } from "../../../../src/lib/ValidatorBalanceLimits.sol";
 
@@ -54,13 +55,17 @@ abstract contract VerifierBalanceIntegrationTestBase is VerifierIntegrationTestB
 
         _processBalanceProof(noId, 0, balance);
 
-        assertEq(module.getKeyConfirmedBalances(noId, 0, 1)[0], confirmed, "key confirmed balance");
         assertEq(module.getKeyAllocatedBalances(noId, 0, 1)[0], confirmed, "key allocated balance");
         assertEq(module.getNodeOperatorBalance(noId) - operatorBalanceBefore, confirmed, "operator balance");
     }
 
     function _processBalanceProof(uint256 noId, uint256 keyIndex, uint256 balance) internal virtual {
         verifier.processBalanceProof(VerifierProofs.balanceProof(verifier, noId, keyIndex, balance));
+        assertEq(
+            ICSModule(address(module)).getKeyConfirmedBalances(noId, keyIndex, 1)[0],
+            balance - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
+            "key confirmed balance"
+        );
     }
 }
 
@@ -68,7 +73,7 @@ contract VerifierIntegrationTestCSM is VerifierIntegrationTestBase, CSMIntegrati
 
 contract VerifierIntegrationTestCSM0x02 is VerifierBalanceIntegrationTestBase, CSM0x02IntegrationBase {}
 
-/// @dev `CuratedVerifier` has its own interface until the verifiers are unified in phase 2.
+/// @dev Curated verifies withdrawability and updates slot-ordered balances.
 contract VerifierIntegrationTestCurated is VerifierBalanceIntegrationTestBase, CuratedIntegrationBase {
     function _processSlashedProof(uint256 noId, uint256 keyIndex) internal override {
         CuratedVerifier curatedVerifier = CuratedVerifier(address(verifier));

@@ -19,6 +19,7 @@ struct GloasVerifierParams {
     address lidoLocatorAddress;
     address aragonAgent;
     uint64 slotsPerEpoch;
+    uint64 secondsPerSlot;
     uint64 verifierFirstSupportedSlot;
     uint64 capellaSlot;
     /// @dev Unused by `CuratedVerifier`.
@@ -99,6 +100,7 @@ abstract contract DeployGloasVerifierBase is Script {
                     withdrawalCredentials: withdrawalCredentials,
                     module: module,
                     slotsPerEpoch: config.slotsPerEpoch,
+                    secondsPerSlot: config.secondsPerSlot,
                     firstSupportedSlot: Slot.wrap(config.verifierFirstSupportedSlot),
                     gloasSlot: Slot.wrap(verifierGloasSlot),
                     capellaSlot: Slot.wrap(config.capellaSlot),
@@ -111,6 +113,7 @@ abstract contract DeployGloasVerifierBase is Script {
                     withdrawalCredentials: withdrawalCredentials,
                     module: module,
                     slotsPerEpoch: config.slotsPerEpoch,
+                    secondsPerSlot: config.secondsPerSlot,
                     firstSupportedSlot: Slot.wrap(config.verifierFirstSupportedSlot),
                     gloasSlot: Slot.wrap(verifierGloasSlot),
                     capellaSlot: Slot.wrap(config.capellaSlot),

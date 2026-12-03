@@ -11,6 +11,7 @@ import { ModuleLinearStorage } from "../../abstract/ModuleLinearStorage.sol";
 import { AllocationState, DepositAllocatorGreedy } from "./DepositAllocatorGreedy.sol";
 import { TransientUintUintMap, TransientUintUintMapLib } from "../TransientUintUintMapLib.sol";
 import { ValidatorBalanceLimits } from "../ValidatorBalanceLimits.sol";
+import { NodeOperatorOps } from "../NodeOperatorOps.sol";
 import { StakeTracker } from "../StakeTracker.sol";
 import { TopUpAllocationLib } from "../TopUpAllocationLib.sol";
 
@@ -66,9 +67,8 @@ library CuratedDepositAllocator {
 
     /// @dev Returns operator-level top-up allocations for the provided operators.
     ///      - Duplicated operator ids are not expected (caller guarantees uniqueness).
-    ///      - Only operators with allocation enabled, non-zero allocation weight and usable top-up capacity are included.
-    ///      - Shares are computed across all eligible operators in the module
-    ///        (allocation enabled, non-zero weight, non-zero quantized top-up capacity),
+    ///      - Only enabled operators with non-zero weight and usable capacity below their target limit are included.
+    ///      - Shares are computed across all eligible operators in the module,
     ///        so a subset cannot bias its share by omitting other eligible operators.
     ///      - Per-operator capacity is computed as:
     ///        `(active_validators * 2048 ETH) - current_operator_balance`, floored at zero.
@@ -93,7 +93,7 @@ library CuratedDepositAllocator {
     ///      - Raw operator ids may contain duplicates; they are deduplicated before operator-level allocation
     ///        to avoid overweighting operators that appear on multiple requested keys.
     ///      - Shares are computed across all eligible operators in the module
-    ///        (allocation enabled, non-zero weight, non-zero quantized top-up capacity),
+    ///        (allocation enabled, non-zero weight and quantized capacity, explicit target limit not reached),
     ///        so a subset cannot bias its share by omitting other eligible operators.
     ///      - Per-operator capacity is computed as:
     ///        `(active_validators * 2048 ETH) - current_operator_balance`, floored at zero.
@@ -101,12 +101,15 @@ library CuratedDepositAllocator {
     ///        until withdrawal settlement, so active slashing/leakage is accounted when penalties are finalized.
     ///      - Per-key top-up limits are not used as caps for operator-level allocation; they are
     ///        applied during key-level distribution and may leave unallocated remainder.
+    /// @return allocations Per-key allocations aligned to the input keys.
+    /// @return changed Whether any tracked stake was increased.
     function allocateAndDistributeTopUps(
         ModuleLinearStorage.BaseModuleStorage storage $,
         uint256 allocationAmount,
         uint256[] calldata operatorIds,
+        uint256[] calldata keyIndices,
         uint256[] calldata topUpLimits
-    ) external returns (uint256[] memory allocations) {
+    ) external returns (uint256[] memory allocations, bool changed) {
         uint256[] memory allocatedOperatorIds;
         uint256[] memory uniqueOperatorIds = _uniqueOperatorIds(operatorIds);
         uint256[] memory remainingOperatorAllocations;
@@ -115,14 +118,20 @@ library CuratedDepositAllocator {
             allocationAmount,
             uniqueOperatorIds
         );
-        if (allocatedOperatorIds.length == 0) return new uint256[](operatorIds.length);
-        return
-            _distributeAllocationsWithinLimits({
-                operatorIds: operatorIds,
-                topUpLimits: topUpLimits,
-                allocatedOperatorIds: allocatedOperatorIds,
-                remainingOperatorAllocations: remainingOperatorAllocations
-            });
+        if (allocatedOperatorIds.length == 0) return (new uint256[](operatorIds.length), false);
+        allocations = _distributeAllocationsWithinLimits({
+            operatorIds: operatorIds,
+            topUpLimits: topUpLimits,
+            allocatedOperatorIds: allocatedOperatorIds,
+            remainingOperatorAllocations: remainingOperatorAllocations
+        });
+        changed = _applyTopUpAllocations({
+            $: $,
+            operatorIds: operatorIds,
+            keyIndices: keyIndices,
+            allocations: allocations,
+            allocatedOperatorIds: allocatedOperatorIds
+        });
     }
 
     function _uniqueOperatorIds(uint256[] calldata operatorIds) private returns (uint256[] memory uniqueOperatorIds) {
@@ -271,7 +280,7 @@ library CuratedDepositAllocator {
 
         IMetaRegistry metaRegistry = ICuratedModule(address(this)).META_REGISTRY();
 
-        // Build the global share baseline across operators with allocation enabled, non-zero weight and usable capacity.
+        // Build the global share baseline across eligible operators.
         for (uint256 i; i < operatorsCount; ++i) {
             if (!TopUpAllocationLib.isEnabled(i)) continue;
 
@@ -282,6 +291,7 @@ library CuratedDepositAllocator {
 
             (uint256 weight, uint256 externalStake) = metaRegistry.getNodeOperatorWeightAndExternalStake(i);
             if (weight == 0) continue;
+            if (NodeOperatorOps.isTargetLimitReached($.nodeOperators[i])) continue;
             weightsByOperatorId[i] = weight;
             weightSum += weight;
 
@@ -355,8 +365,9 @@ library CuratedDepositAllocator {
 
     /// @notice Returns current top-up allocation targets for all operators.
     /// @dev Target = totalCurrent * operatorWeight / totalWeight (in wei).
-    ///      Includes operators regardless of top-up capacity or whether allocation is enabled for informational purposes.
-    ///      Actual allocation recalculates shares only across operators with allocation enabled and usable capacity,
+    ///      Includes operators regardless of whether allocation is enabled or they have usable capacity.
+    ///      Actual allocation recalculates shares only across enabled operators with usable capacity
+    ///      whose explicit target limit has not been reached,
     ///      so real per-operator amounts may differ from the targets shown here.
     ///      Arrays are indexed by operator id; zero-weight operators have zero values.
     /// @param $ Base module storage pointer.
@@ -429,6 +440,38 @@ library CuratedDepositAllocator {
                 allocations[i] = amount;
                 remainingOperatorAllocations[allocationIndex] = remaining - amount;
             }
+        }
+    }
+
+    function _applyTopUpAllocations(
+        ModuleLinearStorage.BaseModuleStorage storage $,
+        uint256[] calldata operatorIds,
+        uint256[] calldata keyIndices,
+        uint256[] memory allocations,
+        uint256[] memory allocatedOperatorIds
+    ) private returns (bool changed) {
+        uint256[] memory appliedIncrements = new uint256[](allocatedOperatorIds.length);
+        TransientUintUintMap operatorIndexes = TransientUintUintMapLib.create();
+        for (uint256 i; i < allocatedOperatorIds.length; ++i) {
+            operatorIndexes.set(allocatedOperatorIds[i], i + 1);
+        }
+
+        for (uint256 i; i < allocations.length; ++i) {
+            if (allocations[i] == 0) continue;
+            uint256 operatorIndex = operatorIndexes.get(operatorIds[i]) - 1;
+            appliedIncrements[operatorIndex] += StakeTracker.applyKeyTopUp(
+                $.keyAllocatedBalance,
+                operatorIds[i],
+                keyIndices[i],
+                allocations[i]
+            );
+        }
+
+        for (uint256 i; i < allocatedOperatorIds.length; ++i) {
+            // Per-key limits can reduce an operator's preliminary allocation to zero.
+            if (appliedIncrements[i] == 0) continue;
+            StakeTracker.increaseOperatorBalance($, allocatedOperatorIds[i], appliedIncrements[i]);
+            changed = true;
         }
     }
 

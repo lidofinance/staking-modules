@@ -29,6 +29,14 @@ abstract contract ModuleCreateNodeOperator is ModuleFixtures {
         assertEq(module.getNodeOperatorDepositInfoToUpdateCount(), 0);
     }
 
+    function test_createNodeOperator_doesNotSetFirstDepositAt() public {
+        vm.warp(1_754_000_000);
+
+        uint256 noId = createNodeOperator();
+
+        assertEq(module.getNodeOperatorFirstDepositAt(noId), 0);
+    }
+
     function test_createNodeOperator_whenDepositInfoUpdateIsRequested() public assertInvariants {
         createNodeOperator(1);
         vm.prank(address(accounting));
@@ -177,17 +185,13 @@ abstract contract ModuleGetNodeOperatorNonWithdrawnKeys is ModuleFixtures {
         uint256 noId = createNodeOperator(3);
         module.obtainDepositData(3, "");
 
-        WithdrawnValidatorInfo[] memory validatorInfos = new WithdrawnValidatorInfo[](1);
-
-        validatorInfos[0] = WithdrawnValidatorInfo({
+        WithdrawnValidatorInfo memory validatorInfos = WithdrawnValidatorInfo({
             nodeOperatorId: noId,
             keyIndex: 0,
-            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
-            slashingPenalty: 0,
-            isSlashed: false
+            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE
         });
 
-        module.reportRegularWithdrawnValidators(validatorInfos);
+        module.reportRegularWithdrawnValidator(validatorInfos);
         uint256 keys = module.getNodeOperatorNonWithdrawnKeys(noId);
         assertEq(keys, 2);
     }
@@ -195,6 +199,18 @@ abstract contract ModuleGetNodeOperatorNonWithdrawnKeys is ModuleFixtures {
     function test_getNodeOperatorNonWithdrawnKeys_ZeroWhenNoNodeOperator() public view {
         uint256 keys = module.getNodeOperatorNonWithdrawnKeys(0);
         assertEq(keys, 0);
+    }
+}
+
+abstract contract ModuleGetNodeOperatorTotalDepositedKeys is ModuleFixtures {
+    function test_getNodeOperatorTotalDepositedKeys() public assertInvariants {
+        uint256 noId = createNodeOperator(3);
+        module.obtainDepositData(2, "");
+        assertEq(module.getNodeOperatorTotalDepositedKeys(noId), 2);
+    }
+
+    function test_getNodeOperatorTotalDepositedKeys_ZeroWhenNoNodeOperator() public view {
+        assertEq(module.getNodeOperatorTotalDepositedKeys(0), 0);
     }
 }
 

@@ -17,6 +17,7 @@ import { WCType, toWC } from "script/utils/WithdrawalCredentials.sol";
 
 import { IVerifier } from "src/interfaces/IVerifier.sol";
 import { IBaseModule, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
+import { ICSModule } from "src/interfaces/ICSModule.sol";
 
 import { Utilities } from "test/helpers/Utilities.sol";
 import { Stub } from "test/helpers/mocks/Stub.sol";
@@ -79,6 +80,7 @@ contract VerifierTestConstructor is VerifierTestBase {
             withdrawalCredentials: withdrawalCredentials,
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: firstSupportedSlot,
             gloasSlot: Slot.wrap(100_501),
             capellaSlot: Slot.wrap(8192),
@@ -90,6 +92,7 @@ contract VerifierTestConstructor is VerifierTestBase {
         assertEq(verifier.WITHDRAWAL_ADDRESS(), withdrawalAddress);
         assertEq(address(verifier.MODULE()), address(module));
         assertEq(verifier.SLOTS_PER_EPOCH(), 32);
+        assertEq(verifier.SECONDS_PER_SLOT(), 12);
         assertEq(verifier.SLOTS_PER_HISTORICAL_ROOT(), 8192);
         assertEq(Slot.unwrap(verifier.FIRST_SUPPORTED_SLOT()), Slot.unwrap(firstSupportedSlot));
         assertEq(Slot.unwrap(verifier.GLOAS_SLOT()), Slot.unwrap(Slot.wrap(100_501)));
@@ -103,6 +106,7 @@ contract VerifierTestConstructor is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: capellaSlot,
             gloasSlot: capellaSlot,
             capellaSlot: capellaSlot,
@@ -119,6 +123,7 @@ contract VerifierTestConstructor is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 0,
+            secondsPerSlot: 12,
             firstSupportedSlot: firstSupportedSlot, // Any value less than the slots from the fixtures.
             gloasSlot: firstSupportedSlot,
             capellaSlot: Slot.wrap(8192),
@@ -133,6 +138,7 @@ contract VerifierTestConstructor is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: firstSupportedSlot,
             gloasSlot: firstSupportedSlot.dec(),
             capellaSlot: Slot.wrap(8192),
@@ -147,6 +153,7 @@ contract VerifierTestConstructor is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: firstSupportedSlot,
             gloasSlot: firstSupportedSlot,
             capellaSlot: Slot.wrap(106_496), // First multiple of 8192 above firstSupportedSlot.
@@ -164,6 +171,7 @@ contract VerifierTestConstructor is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: firstSupportedSlot,
             gloasSlot: firstSupportedSlot,
             capellaSlot: Slot.wrap(slot),
@@ -178,6 +186,7 @@ contract VerifierTestConstructor is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(0),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: firstSupportedSlot, // Any value less than the slots from the fixtures.
             gloasSlot: firstSupportedSlot,
             capellaSlot: Slot.wrap(8192),
@@ -192,6 +201,7 @@ contract VerifierTestConstructor is VerifierTestBase {
             withdrawalCredentials: bytes32(0),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: firstSupportedSlot, // Any value less than the slots from the fixtures.
             gloasSlot: firstSupportedSlot,
             capellaSlot: Slot.wrap(8192),
@@ -206,6 +216,7 @@ contract VerifierTestConstructor is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: firstSupportedSlot, // Any value less than the slots from the fixtures.
             gloasSlot: firstSupportedSlot,
             capellaSlot: Slot.wrap(8192),
@@ -220,6 +231,7 @@ contract VerifierTestConstructor is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: firstSupportedSlot,
             gloasSlot: firstSupportedSlot,
             capellaSlot: Slot.wrap(8192),
@@ -234,6 +246,7 @@ contract VerifierTestConstructor is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: firstSupportedSlot,
             gloasSlot: firstSupportedSlot,
             capellaSlot: Slot.wrap(8192),
@@ -266,6 +279,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
             withdrawalCredentials: fixture.data.validator.object.withdrawalCredentials,
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: fixture.data.withdrawalBlock.header.slot.dec(),
             // The fixture is an Electra one, so both the withdrawal and the recent block must route through the
             // pre-Gloas branch. The Gloas branch is exercised by the `_Fork*Gloas` tests below.
@@ -412,7 +426,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         vm.mockCall(
             address(module),
             abi.encodeWithSelector(
-                IBaseModule.getKeyConfirmedBalances.selector,
+                ICSModule.getKeyConfirmedBalances.selector,
                 fixture.data.validator.nodeOperatorId,
                 fixture.data.validator.keyIndex,
                 1
@@ -432,7 +446,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         vm.mockCall(
             address(module),
             abi.encodeWithSelector(
-                IBaseModule.getKeyConfirmedBalances.selector,
+                ICSModule.getKeyConfirmedBalances.selector,
                 fixture.data.validator.nodeOperatorId,
                 fixture.data.validator.keyIndex,
                 1
@@ -458,7 +472,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         vm.mockCall(
             address(module),
             abi.encodeWithSelector(
-                IBaseModule.getKeyConfirmedBalances.selector,
+                ICSModule.getKeyConfirmedBalances.selector,
                 fixture.data.validator.nodeOperatorId,
                 fixture.data.validator.keyIndex,
                 1
@@ -466,18 +480,15 @@ contract VerifierWithdrawalTest is VerifierTestBase {
             abi.encode(UintArr(2016 ether))
         );
 
-        WithdrawnValidatorInfo[] memory withdrawals = new WithdrawnValidatorInfo[](1);
-        withdrawals[0] = WithdrawnValidatorInfo({
+        WithdrawnValidatorInfo memory withdrawals = WithdrawnValidatorInfo({
             nodeOperatorId: 0,
             keyIndex: 0,
-            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9,
-            slashingPenalty: 0,
-            isSlashed: false
+            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9
         });
 
         vm.expectCall(
             address(module),
-            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidators.selector, withdrawals)
+            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector, withdrawals)
         );
 
         verifier.processWithdrawalProof(fixture.data);
@@ -489,7 +500,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         vm.mockCall(
             address(module),
             abi.encodeWithSelector(
-                IBaseModule.getKeyConfirmedBalances.selector,
+                ICSModule.getKeyConfirmedBalances.selector,
                 fixture.data.validator.nodeOperatorId,
                 fixture.data.validator.keyIndex,
                 1
@@ -497,18 +508,15 @@ contract VerifierWithdrawalTest is VerifierTestBase {
             abi.encode(UintArr(3 ether))
         );
 
-        WithdrawnValidatorInfo[] memory withdrawals = new WithdrawnValidatorInfo[](1);
-        withdrawals[0] = WithdrawnValidatorInfo({
+        WithdrawnValidatorInfo memory withdrawals = WithdrawnValidatorInfo({
             nodeOperatorId: 0,
             keyIndex: 0,
-            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9,
-            slashingPenalty: 0,
-            isSlashed: false
+            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9
         });
 
         vm.expectCall(
             address(module),
-            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidators.selector, withdrawals)
+            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector, withdrawals)
         );
 
         verifier.processWithdrawalProof(fixture.data);
@@ -533,6 +541,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
             withdrawalCredentials: fixture.data.validator.object.withdrawalCredentials,
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: fixture.data.withdrawalBlock.header.slot.dec(),
             gloasSlot: fixture.data.recentBlock.header.slot.inc(),
             capellaSlot: Slot.wrap(0),
@@ -553,6 +562,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
             withdrawalCredentials: fixture.data.validator.object.withdrawalCredentials,
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: fixture.data.withdrawalBlock.header.slot.dec(),
             gloasSlot: fixture.data.withdrawalBlock.header.slot,
             capellaSlot: Slot.wrap(0),
@@ -573,6 +583,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
             withdrawalCredentials: fixture.data.validator.object.withdrawalCredentials,
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: fixture.data.withdrawalBlock.header.slot.dec(),
             gloasSlot: fixture.data.withdrawalBlock.header.slot.dec(),
             capellaSlot: Slot.wrap(0),
@@ -584,18 +595,15 @@ contract VerifierWithdrawalTest is VerifierTestBase {
     }
 
     function _processWithdrawalProof_HappyPath() public {
-        WithdrawnValidatorInfo[] memory withdrawals = new WithdrawnValidatorInfo[](1);
-        withdrawals[0] = WithdrawnValidatorInfo({
+        WithdrawnValidatorInfo memory withdrawals = WithdrawnValidatorInfo({
             nodeOperatorId: 0,
             keyIndex: 0,
-            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9,
-            slashingPenalty: 0,
-            isSlashed: false
+            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9
         });
 
         vm.expectCall(
             address(module),
-            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidators.selector, withdrawals)
+            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector, withdrawals)
         );
 
         verifier.processWithdrawalProof(fixture.data);
@@ -617,7 +625,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         vm.mockCall(
             address(module),
             abi.encodeWithSelector(
-                IBaseModule.getKeyConfirmedBalances.selector,
+                ICSModule.getKeyConfirmedBalances.selector,
                 fixture.data.validator.nodeOperatorId,
                 fixture.data.validator.keyIndex,
                 1
@@ -625,7 +633,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
             abi.encode(UintArr(0))
         );
 
-        vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidators.selector), "");
+        vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector), "");
     }
 
     function _loadFixture(string memory fork, uint8 offset, uint256 amountGwei) internal {
@@ -652,7 +660,7 @@ contract VerifierSlashingTest is VerifierTestBase {
     Fixture internal fixture;
 
     function setUp() public {
-        _loadFixture();
+        _loadFixture(0);
 
         module = new Stub();
         admin = nextAddress("ADMIN");
@@ -661,9 +669,10 @@ contract VerifierSlashingTest is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: Slot.wrap(8192),
-            // Route through the pre-Gloas (static-list) branch.
-            gloasSlot: fixture.data.recentBlock.header.slot.inc(),
+            // Both the initial slashing and the withdrawable-slot fixture use the pre-Gloas layout.
+            gloasSlot: Slot.wrap(fixture.data.validator.object.withdrawableEpoch * 32 + 1),
             capellaSlot: Slot.wrap(0),
             minWithdrawalRatio: 9000,
             admin: admin
@@ -688,7 +697,26 @@ contract VerifierSlashingTest is VerifierTestBase {
             abi.encodeWithSelector(
                 IBaseModule.reportValidatorSlashing.selector,
                 fixture.data.validator.nodeOperatorId,
-                fixture.data.validator.keyIndex
+                fixture.data.validator.keyIndex,
+                (fixture.data.validator.object.withdrawableEpoch * 32 - fixture.data.recentBlock.header.slot.unwrap()) *
+                    12
+            )
+        );
+
+        verifier.processSlashedProof(fixture.data);
+    }
+
+    function test_processSlashed_alreadyWithdrawable() public {
+        _loadFixture(fixture.data.validator.object.withdrawableEpoch);
+        _setMocks();
+
+        vm.expectCall(
+            address(module),
+            abi.encodeWithSelector(
+                IBaseModule.reportValidatorSlashing.selector,
+                fixture.data.validator.nodeOperatorId,
+                fixture.data.validator.keyIndex,
+                uint256(0)
             )
         );
 
@@ -757,11 +785,12 @@ contract VerifierSlashingTest is VerifierTestBase {
         vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportValidatorSlashing.selector), "");
     }
 
-    function _loadFixture() internal {
-        string[] memory cmd = new string[](3);
+    function _loadFixture(uint64 recentEpoch) internal {
+        string[] memory cmd = new string[](4);
         cmd[0] = "node";
         cmd[1] = "--no-warnings";
         cmd[2] = "test/fixtures/Verifier/slashing.mjs";
+        cmd[3] = Strings.toString(uint256(recentEpoch));
         bytes memory res = vm.ffi(cmd);
         fixture = abi.decode(res, (Fixture));
     }
@@ -779,6 +808,7 @@ contract VerifierPauseTest is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: Slot.wrap(100_500), // Any value less than the slots from the fixtures.
             gloasSlot: Slot.wrap(100_500),
             capellaSlot: Slot.wrap(0),
@@ -870,6 +900,7 @@ contract VerifierTestable is Verifier {
         bytes32 withdrawalCredentials,
         address module,
         uint64 slotsPerEpoch,
+        uint64 secondsPerSlot,
         Slot firstSupportedSlot,
         Slot gloasSlot,
         Slot capellaSlot,
@@ -880,6 +911,7 @@ contract VerifierTestable is Verifier {
             withdrawalCredentials,
             module,
             slotsPerEpoch,
+            secondsPerSlot,
             firstSupportedSlot,
             gloasSlot,
             capellaSlot,
@@ -944,6 +976,7 @@ contract VerifierGIndexTest is Test, Utilities {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: Slot.wrap(8192),
             gloasSlot: Slot.wrap(8192 * 13),
             capellaSlot: Slot.wrap(8192),
@@ -1292,6 +1325,7 @@ contract VerifierGIndexCapellaZeroTest is Test, Utilities {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: Slot.wrap(0),
             gloasSlot: Slot.wrap(8192 * 13),
             capellaSlot: Slot.wrap(0),
@@ -1405,6 +1439,7 @@ contract VerifierValidatorBalanceTest is Test, Utilities {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: Slot.wrap(8192),
             gloasSlot: Slot.wrap(8192 * 13),
             capellaSlot: Slot.wrap(8192),
@@ -1631,6 +1666,7 @@ contract VerifierBalanceProofTest is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: fixture.data.balanceBlock.header.slot.dec(),
             gloasSlot: fixture.data.balanceBlock.header.slot.dec(),
             capellaSlot: Slot.wrap(0),
@@ -1681,6 +1717,7 @@ contract VerifierBalanceProofTest is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: Slot.wrap(0),
             gloasSlot: Slot.wrap(0),
             capellaSlot: Slot.wrap(0),
@@ -1744,6 +1781,7 @@ contract VerifierBalanceProofTest is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: fixture.data.balanceBlock.header.slot.dec(),
             gloasSlot: fixture.data.recentBlock.header.slot.inc(),
             capellaSlot: Slot.wrap(0),
@@ -1752,7 +1790,7 @@ contract VerifierBalanceProofTest is VerifierTestBase {
         });
         _setMocks();
 
-        vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.reportValidatorBalance.selector));
+        vm.expectCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector));
         verifier.processBalanceProof(fixture.data);
     }
 
@@ -1762,6 +1800,7 @@ contract VerifierBalanceProofTest is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: fixture.data.balanceBlock.header.slot.dec(),
             gloasSlot: fixture.data.balanceBlock.header.slot,
             capellaSlot: Slot.wrap(0),
@@ -1770,7 +1809,7 @@ contract VerifierBalanceProofTest is VerifierTestBase {
         });
         _setMocks();
 
-        vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.reportValidatorBalance.selector));
+        vm.expectCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector));
         verifier.processBalanceProof(fixture.data);
     }
 
@@ -1780,6 +1819,7 @@ contract VerifierBalanceProofTest is VerifierTestBase {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: fixture.data.balanceBlock.header.slot.dec(),
             gloasSlot: fixture.data.balanceBlock.header.slot.dec(),
             capellaSlot: Slot.wrap(0),
@@ -1788,7 +1828,7 @@ contract VerifierBalanceProofTest is VerifierTestBase {
         });
         _setMocks();
 
-        vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.reportValidatorBalance.selector));
+        vm.expectCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector));
         verifier.processBalanceProof(fixture.data);
     }
 
@@ -1809,7 +1849,7 @@ contract VerifierBalanceProofTest is VerifierTestBase {
             abi.encode(fixture.data.validator.object.pubkey)
         );
 
-        vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportValidatorBalance.selector), "");
+        vm.mockCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector), "");
     }
 
     function _loadFixture(string memory fork) internal {
@@ -1844,6 +1884,7 @@ contract VerifierParentBlockRootTest is Test, Utilities {
             withdrawalCredentials: someBytes32(),
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: Slot.wrap(8192),
             gloasSlot: Slot.wrap(8192 * 13),
             capellaSlot: Slot.wrap(8192),

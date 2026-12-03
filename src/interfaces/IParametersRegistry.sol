@@ -52,6 +52,8 @@ interface IParametersRegistry {
         uint256 defaultAllowedExitDelay;
         uint256 defaultExitDelayFee;
         uint256 defaultMaxElWithdrawalRequestFee;
+        uint256 defaultSlashingPenalty;
+        uint256 defaultLivenessThreshold;
     }
 
     struct CurveParameters {
@@ -71,6 +73,8 @@ interface IParametersRegistry {
         uint256 allowedExitDelay;
         uint256 exitDelayFee;
         uint256 maxElWithdrawalRequestFee;
+        uint256 slashingPenalty;
+        uint256 livenessThreshold;
     }
 
     event DefaultKeyRemovalChargeSet(uint256 value);
@@ -85,6 +89,8 @@ interface IParametersRegistry {
     event DefaultAllowedExitDelaySet(uint256 delay);
     event DefaultExitDelayFeeSet(uint256 penalty);
     event DefaultMaxElWithdrawalRequestFeeSet(uint256 fee);
+    event DefaultSlashingPenaltySet(uint256 penalty);
+    event DefaultLivenessThresholdSet(uint256 threshold);
 
     event KeyRemovalChargeSet(uint256 indexed curveId, uint256 keyRemovalCharge);
     event GeneralDelayedPenaltyAdditionalFineSet(uint256 indexed curveId, uint256 fine);
@@ -103,6 +109,8 @@ interface IParametersRegistry {
     event AllowedExitDelaySet(uint256 indexed curveId, uint256 delay);
     event ExitDelayFeeSet(uint256 indexed curveId, uint256 penalty);
     event MaxElWithdrawalRequestFeeSet(uint256 indexed curveId, uint256 fee);
+    event SlashingPenaltySet(uint256 indexed curveId, uint256 penalty);
+    event LivenessThresholdSet(uint256 indexed curveId, uint256 threshold);
 
     event KeyRemovalChargeUnset(uint256 indexed curveId);
     event GeneralDelayedPenaltyAdditionalFineUnset(uint256 indexed curveId);
@@ -116,6 +124,8 @@ interface IParametersRegistry {
     event AllowedExitDelayUnset(uint256 indexed curveId);
     event ExitDelayFeeUnset(uint256 indexed curveId);
     event MaxElWithdrawalRequestFeeUnset(uint256 indexed curveId);
+    event SlashingPenaltyUnset(uint256 indexed curveId);
+    event LivenessThresholdUnset(uint256 indexed curveId);
 
     error InvalidRewardShareData();
     error InvalidPerformanceLeewayData();
@@ -126,6 +136,8 @@ interface IParametersRegistry {
     error ZeroAdminAddress();
     error QueueCannotBeUsed();
     error InvalidAllowedExitDelay();
+    error InvalidSlashingPenalty();
+    error InvalidLivenessThreshold();
 
     /// @notice Role to manage general penalties and charges parameters: key removal charge and general delayed penalty additional fine
     function MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE() external view returns (bytes32);
@@ -136,7 +148,7 @@ interface IParametersRegistry {
     /// @notice Role to manage queue config
     function MANAGE_QUEUE_CONFIG_ROLE() external view returns (bytes32);
 
-    /// @notice Role to manage performance parameters: performance leeway, strikes params, bad performance penalty, performance coefficients
+    /// @notice Role to manage performance parameters: performance leeway, strikes params, bad performance penalty, performance coefficients, liveness threshold
     function MANAGE_PERFORMANCE_PARAMETERS_ROLE() external view returns (bytes32);
 
     /// @notice Role to manage reward share parameters
@@ -145,7 +157,7 @@ interface IParametersRegistry {
     /// @notice Role to manage validator exit related parameters: allowed exit delay, exit delay fee, EL max withdrawal request fee
     function MANAGE_VALIDATOR_EXIT_PARAMETERS_ROLE() external view returns (bytes32);
 
-    /// @notice Role to manage per-curve parameters (setters and unsetters only)
+    /// @notice Role to manage per-curve parameters except the slashing penalty (setters and unsetters only)
     function MANAGE_CURVE_PARAMETERS_ROLE() external view returns (bytes32);
 
     /// @notice The lowest priority a deposit queue can be assigned with. This constant is not used in Curated Module
@@ -195,6 +207,12 @@ interface IParametersRegistry {
 
     /// @notice Get default value for max EL withdrawal request fee
     function defaultMaxElWithdrawalRequestFee() external returns (uint256);
+
+    /// @notice Get default value for the slashing penalty
+    function defaultSlashingPenalty() external returns (uint256);
+
+    /// @notice Get default value for the liveness threshold
+    function defaultLivenessThreshold() external returns (uint256);
 
     /// @notice Set default value for the key removal charge. Default value is used if a specific value is not set for the curveId. This parameter is not used in Curated Module
     /// @param keyRemovalCharge Value to be set as default for the key removal charge
@@ -255,6 +273,15 @@ interface IParametersRegistry {
     /// @notice set default value for max EL withdrawal request fee. Default value is used if a specific value is not set for the curveId
     /// @param fee Value to be set as default for the max EL withdrawal request fee
     function setDefaultMaxElWithdrawalRequestFee(uint256 fee) external;
+
+    /// @notice Set the default slashing penalty for a single 32 ether validator.
+    ///         Default value is used if a specific value is not set for the curveId
+    /// @param penalty Value to be set as default for the slashing penalty
+    function setDefaultSlashingPenalty(uint256 penalty) external;
+
+    /// @notice Set default value for the liveness threshold. Default value is used if a specific value is not set for the curveId
+    /// @param threshold Value to be set as default for the liveness threshold in BP
+    function setDefaultLivenessThreshold(uint256 threshold) external;
 
     /// @notice Set key removal charge for the curveId. This parameter is not used in Curated Module
     /// @param curveId Curve Id to associate key removal charge with
@@ -458,6 +485,36 @@ interface IParametersRegistry {
     /// @dev `defaultMaxElWithdrawalRequestFee` is returned if the value is not set for the given curveId.
     /// @param curveId Curve Id to get max EL withdrawal request fee for
     function getMaxElWithdrawalRequestFee(uint256 curveId) external view returns (uint256 fee);
+
+    /// @notice Set the slashing penalty for a single 32 ether validator for the given curveId
+    /// @param curveId Curve Id to associate slashing penalty with
+    /// @param penalty Slashing penalty
+    function setSlashingPenalty(uint256 curveId, uint256 penalty) external;
+
+    /// @notice Unset slashing penalty for the curveId
+    /// @param curveId Curve Id to unset slashing penalty for
+    function unsetSlashingPenalty(uint256 curveId) external;
+
+    /// @notice Get the slashing penalty for a single 32 ether validator by the curveId
+    /// @dev `defaultSlashingPenalty` is returned if the value is not set for the given curveId.
+    /// @param curveId Curve Id to get the slashing penalty for
+    function getSlashingPenalty(uint256 curveId) external view returns (uint256 penalty);
+
+    /// @notice Set the liveness threshold for the curveId
+    /// @param curveId Curve Id to associate liveness threshold with
+    /// @param threshold Liveness threshold in BP
+    function setLivenessThreshold(uint256 curveId, uint256 threshold) external;
+
+    /// @notice Unset liveness threshold for the curveId
+    /// @param curveId Curve Id to unset custom liveness threshold for
+    function unsetLivenessThreshold(uint256 curveId) external;
+
+    /// @notice Get the liveness threshold by the curveId. A validator active for the whole Performance Oracle frame
+    ///         with attestation performance below the threshold is treated as offline for the frame. Zero disables the check
+    /// @dev `defaultLivenessThreshold` is returned if the value is not set for the given curveId.
+    /// @param curveId Curve Id to get liveness threshold for
+    /// @return threshold Liveness threshold in BP
+    function getLivenessThreshold(uint256 curveId) external view returns (uint256 threshold);
 
     /// @notice Get all parameters resolved for the given curveId in one call
     /// @dev Per-curve values are returned where set, otherwise defaults are used

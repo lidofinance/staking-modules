@@ -5,6 +5,8 @@ pragma solidity 0.8.33;
 
 import { Script } from "forge-std/Script.sol";
 
+import { UpgradeableBeacon } from "@openzeppelin/contracts/proxy/beacon/UpgradeableBeacon.sol";
+
 import { HashConsensus } from "../../src/lib/base-oracle/HashConsensus.sol";
 import { OssifiableProxy } from "../../src/lib/proxy/OssifiableProxy.sol";
 import { CuratedModule } from "../../src/CuratedModule.sol";
@@ -17,6 +19,12 @@ import { CuratedVerifier } from "../../src/CuratedVerifier.sol";
 import { ParametersRegistry } from "../../src/ParametersRegistry.sol";
 import { ExitPenalties } from "../../src/ExitPenalties.sol";
 import { MetaRegistry } from "../../src/MetaRegistry.sol";
+import { AdditionalBondRegistry } from "../../src/AdditionalBondRegistry.sol";
+import { NodeOperatorStrikes } from "../../src/NodeOperatorStrikes.sol";
+import { CustomFeeRegistry } from "../../src/CustomFeeRegistry.sol";
+import { ERC20LockBoostProvider } from "../../src/ERC20LockBoostProvider.sol";
+import { LidoGovernanceLockVault } from "../../src/LidoGovernanceLockVault.sol";
+import { Step } from "../../src/interfaces/IStepwiseWeightBoost.sol";
 import { CuratedGate } from "../../src/CuratedGate.sol";
 import { MerkleGateFactory } from "../../src/MerkleGateFactory.sol";
 
@@ -24,6 +32,7 @@ import { ILidoLocator } from "../../src/interfaces/ILidoLocator.sol";
 import { BaseOracle } from "../../src/lib/base-oracle/BaseOracle.sol";
 import { IParametersRegistry } from "../../src/interfaces/IParametersRegistry.sol";
 import { IBondCurve } from "../../src/interfaces/IBondCurve.sol";
+import { IMetaRegistry } from "../../src/interfaces/IMetaRegistry.sol";
 
 import { JsonObj, Json } from "../utils/Json.sol";
 import { JsonBindings } from "../utils/JsonBindings.sol";
@@ -36,6 +45,7 @@ struct GateCurveParams {
     IParametersRegistry.MarkedUint248 generalDelayedPenaltyAdditionalFine;
     IParametersRegistry.MarkedUint248 keysLimit;
     uint256[2][] avgPerfLeewayData;
+    // Legacy ParametersRegistry compatibility value. Curated fees are sourced from CustomFeeRegistry.
     uint256[2][] rewardShareData;
     IParametersRegistry.MarkedUint248 strikesLifetimeFrames;
     IParametersRegistry.MarkedUint248 strikesThreshold;
@@ -47,6 +57,7 @@ struct GateCurveParams {
     IParametersRegistry.MarkedUint248 allowedExitDelay;
     IParametersRegistry.MarkedUint248 exitDelayFee;
     IParametersRegistry.MarkedUint248 maxElWithdrawalRequestFee;
+    IParametersRegistry.MarkedUint248 livenessThreshold;
 }
 
 struct CuratedGateConfig {
@@ -55,6 +66,32 @@ struct CuratedGateConfig {
     bytes32 treeRoot;
     string treeCid;
     GateCurveParams params;
+}
+
+struct AdditionalBondRegistryConfig {
+    uint256 curveMultiplierReductionCooldown;
+    // `threshold` is a curve multiplier increment and `value` a weight multiplier increment, both above MAX_BP.
+    Step[] boostSteps;
+}
+
+struct NodeOperatorStrikesConfig {
+    address committee;
+    // `threshold` is the minimum active strike count and `value` the weight reduction from MAX_BP.
+    Step[] thresholds;
+}
+
+struct ERC20LockBoostProviderConfig {
+    address token;
+    address votingContract;
+    address snapshotDelegation;
+    uint256 minLockPeriod;
+    uint256 lockPeriod;
+    Step[] lockBoostSteps;
+}
+
+struct CustomFeeRegistryConfig {
+    uint256 feeShareDiscountCutCooldown;
+    Step[] boostSteps;
 }
 
 struct CuratedDeployParams {
@@ -99,6 +136,7 @@ struct CuratedDeployParams {
     uint256 defaultGeneralDelayedPenaltyAdditionalFine;
     uint256 defaultKeysLimit;
     uint256 defaultAvgPerfLeewayBP;
+    // Legacy ParametersRegistry compatibility value. Curated fees are sourced from CustomFeeRegistry.
     uint256 defaultRewardShareBP;
     uint256 defaultStrikesLifetimeFrames;
     uint256 defaultStrikesThreshold;
@@ -111,6 +149,8 @@ struct CuratedDeployParams {
     uint256 defaultAllowedExitDelay;
     uint256 defaultExitDelayFee;
     uint256 defaultMaxElWithdrawalRequestFee;
+    uint256 defaultSlashingPenalty;
+    uint256 defaultLivenessThresholdBP;
     address penaltiesManager;
     // Curated gates
     CuratedGateConfig[] curatedGates;
@@ -124,6 +164,14 @@ struct CuratedDeployParams {
     address resealManager;
     // Testnet stuff
     address secondAdminAddress;
+    // AdditionalBondRegistry
+    AdditionalBondRegistryConfig additionalBondRegistryConfig;
+    // NodeOperatorStrikes
+    NodeOperatorStrikesConfig nodeOperatorStrikesConfig;
+    // LDO lock boost provider
+    ERC20LockBoostProviderConfig ldoLockBoostProviderConfig;
+    // CustomFeeRegistry
+    CustomFeeRegistryConfig customFeeRegistryConfig;
 }
 
 abstract contract DeployBase is Script {
@@ -145,6 +193,14 @@ abstract contract DeployBase is Script {
     HashConsensus public hashConsensus;
     ParametersRegistry public parametersRegistry;
     MetaRegistry public metaRegistry;
+    AdditionalBondRegistry public additionalBondRegistry;
+    NodeOperatorStrikes public nodeOperatorStrikes;
+    ERC20LockBoostProvider public ldoLockBoostProvider;
+    ERC20LockBoostProvider public ldoLockBoostProviderImpl;
+    LidoGovernanceLockVault public ldoLockVaultImpl;
+    UpgradeableBeacon public ldoLockVaultBeacon;
+    CustomFeeRegistry public customFeeRegistry;
+    CustomFeeRegistry public customFeeRegistryImpl;
     MerkleGateFactory public curatedGateFactory;
     address[] public curatedGateInstances;
     address internal curatedGateImpl;
@@ -218,7 +274,9 @@ abstract contract DeployBase is Script {
                     defaultSyncWeight: config.defaultSyncWeight,
                     defaultAllowedExitDelay: config.defaultAllowedExitDelay,
                     defaultExitDelayFee: config.defaultExitDelayFee,
-                    defaultMaxElWithdrawalRequestFee: config.defaultMaxElWithdrawalRequestFee
+                    defaultMaxElWithdrawalRequestFee: config.defaultMaxElWithdrawalRequestFee,
+                    defaultSlashingPenalty: config.defaultSlashingPenalty,
+                    defaultLivenessThreshold: config.defaultLivenessThresholdBP
                 });
             parametersRegistry = ParametersRegistry(
                 _deployProxy(
@@ -235,6 +293,10 @@ abstract contract DeployBase is Script {
             accounting = Accounting(_deployProxy(deployer, address(dummyImpl)));
             oracle = FeeOracle(_deployProxy(deployer, address(dummyImpl)));
             metaRegistry = MetaRegistry(_deployProxy(deployer, address(dummyImpl)));
+            additionalBondRegistry = AdditionalBondRegistry(_deployProxy(deployer, address(dummyImpl)));
+            nodeOperatorStrikes = NodeOperatorStrikes(_deployProxy(deployer, address(dummyImpl)));
+            ldoLockBoostProvider = ERC20LockBoostProvider(_deployProxy(deployer, address(dummyImpl)));
+            customFeeRegistry = CustomFeeRegistry(_deployProxy(deployer, address(dummyImpl)));
 
             FeeDistributor feeDistributorImpl = new FeeDistributor({
                 stETH: locator.lido(),
@@ -253,6 +315,7 @@ abstract contract DeployBase is Script {
                 withdrawalCredentials: toWC(locator.withdrawalVault(), config.verifierWcType),
                 module: address(curatedModule),
                 slotsPerEpoch: uint64(config.slotsPerEpoch),
+                secondsPerSlot: uint64(config.secondsPerSlot),
                 firstSupportedSlot: Slot.wrap(uint64(config.verifierFirstSupportedSlot)),
                 gloasSlot: Slot.wrap(uint64(config.verifierGloasSlot)),
                 capellaSlot: Slot.wrap(uint64(config.capellaSlot)),
@@ -292,27 +355,106 @@ abstract contract DeployBase is Script {
                 metaRegistry: address(metaRegistry)
             });
 
+            _upgradeAndHandoffProxy(
+                address(curatedModule),
+                address(curatedModuleImpl),
+                abi.encodeCall(CuratedModule.initialize, (deployer))
+            );
+
+            MetaRegistry metaRegistryImpl = new MetaRegistry({ module: address(curatedModule) });
+
+            _upgradeAndHandoffProxy(
+                address(metaRegistry),
+                address(metaRegistryImpl),
+                abi.encodeCall(MetaRegistry.initialize, (deployer))
+            );
+
+            AdditionalBondRegistry additionalBondRegistryImpl = new AdditionalBondRegistry({
+                module: address(curatedModule)
+            });
+
+            _upgradeAndHandoffProxy(
+                address(additionalBondRegistry),
+                address(additionalBondRegistryImpl),
+                abi.encodeCall(
+                    AdditionalBondRegistry.initialize,
+                    (
+                        deployer,
+                        config.additionalBondRegistryConfig.curveMultiplierReductionCooldown,
+                        config.additionalBondRegistryConfig.boostSteps
+                    )
+                )
+            );
+
+            NodeOperatorStrikes nodeOperatorStrikesImpl = new NodeOperatorStrikes({ module: address(curatedModule) });
+
+            _upgradeAndHandoffProxy(
+                address(nodeOperatorStrikes),
+                address(nodeOperatorStrikesImpl),
+                abi.encodeCall(NodeOperatorStrikes.initialize, (deployer, config.nodeOperatorStrikesConfig.thresholds))
+            );
+
+            // LDO lock boost provider
             {
-                OssifiableProxy moduleProxy = OssifiableProxy(payable(address(curatedModule)));
-                moduleProxy.proxy__upgradeToAndCall(
-                    address(curatedModuleImpl),
-                    abi.encodeCall(CuratedModule.initialize, (deployer))
+                ERC20LockBoostProviderConfig storage ldoConfig = config.ldoLockBoostProviderConfig;
+
+                ldoLockVaultImpl = new LidoGovernanceLockVault({
+                    token: ldoConfig.token,
+                    provider: address(ldoLockBoostProvider),
+                    module: address(curatedModule),
+                    votingContract: ldoConfig.votingContract,
+                    snapshotDelegation_: ldoConfig.snapshotDelegation
+                });
+                ldoLockVaultBeacon = new UpgradeableBeacon(address(ldoLockVaultImpl), deployer);
+
+                ldoLockBoostProviderImpl = new ERC20LockBoostProvider({
+                    module: address(curatedModule),
+                    token: ldoConfig.token,
+                    vaultBeacon: address(ldoLockVaultBeacon),
+                    minLockPeriod: ldoConfig.minLockPeriod
+                });
+
+                _upgradeAndHandoffProxy(
+                    address(ldoLockBoostProvider),
+                    address(ldoLockBoostProviderImpl),
+                    abi.encodeCall(
+                        ERC20LockBoostProvider.initialize,
+                        (deployer, ldoConfig.lockPeriod, ldoConfig.lockBoostSteps)
+                    )
                 );
-                moduleProxy.proxy__changeAdmin(config.proxyAdmin);
             }
 
-            MetaRegistry metaRegistryImpl = new MetaRegistry(address(curatedModule));
+            customFeeRegistryImpl = new CustomFeeRegistry({ module: address(curatedModule) });
 
-            {
-                OssifiableProxy metaRegistryProxy = OssifiableProxy(payable(address(metaRegistry)));
-                metaRegistryProxy.proxy__upgradeToAndCall(
-                    address(metaRegistryImpl),
-                    abi.encodeCall(MetaRegistry.initialize, (deployer))
-                );
-                metaRegistryProxy.proxy__changeAdmin(config.proxyAdmin);
-            }
+            _upgradeAndHandoffProxy(
+                address(customFeeRegistry),
+                address(customFeeRegistryImpl),
+                abi.encodeCall(
+                    CustomFeeRegistry.initialize,
+                    (
+                        deployer,
+                        config.customFeeRegistryConfig.feeShareDiscountCutCooldown,
+                        config.customFeeRegistryConfig.boostSteps
+                    )
+                )
+            );
 
             accounting.grantRole(accounting.MANAGE_BOND_CURVES_ROLE(), address(deployer));
+            accounting.grantRole(accounting.SET_BOND_CURVE_MULTIPLIER_ROLE(), address(additionalBondRegistry));
+            _addWeightBoostProvider(
+                address(additionalBondRegistry),
+                IMetaRegistry.WeightBoostProviderMode.PerNodeOperator
+            );
+            _addWeightBoostProvider(
+                address(nodeOperatorStrikes),
+                IMetaRegistry.WeightBoostProviderMode.PerNodeOperator
+            );
+            _addWeightBoostProvider(address(ldoLockBoostProvider), IMetaRegistry.WeightBoostProviderMode.MaxPerGroup);
+            _addWeightBoostProvider(address(customFeeRegistry), IMetaRegistry.WeightBoostProviderMode.PerNodeOperator);
+            nodeOperatorStrikes.grantRole(
+                nodeOperatorStrikes.STRIKES_COMMITTEE_ROLE(),
+                config.nodeOperatorStrikesConfig.committee
+            );
             metaRegistry.grantRole(metaRegistry.SET_BOND_CURVE_WEIGHT_ROLE(), deployer);
 
             for (uint256 i = 0; i < gatesCount; i++) {
@@ -378,7 +520,11 @@ abstract contract DeployBase is Script {
                 if (params.maxElWithdrawalRequestFee.isValue) {
                     parametersRegistry.setMaxElWithdrawalRequestFee(curveId, params.maxElWithdrawalRequestFee.value);
                 }
+                if (params.livenessThreshold.isValue) {
+                    parametersRegistry.setLivenessThreshold(curveId, params.livenessThreshold.value);
+                }
             }
+
             accounting.revokeRole(accounting.MANAGE_BOND_CURVES_ROLE(), address(deployer));
             metaRegistry.revokeRole(metaRegistry.SET_BOND_CURVE_WEIGHT_ROLE(), deployer);
 
@@ -483,10 +629,6 @@ abstract contract DeployBase is Script {
 
             curatedModule.grantRole(curatedModule.VERIFIER_ROLE(), address(verifier));
             curatedModule.grantRole(curatedModule.REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE(), address(verifier));
-            curatedModule.grantRole(
-                curatedModule.REPORT_SLASHED_WITHDRAWN_VALIDATORS_ROLE(),
-                config.easyTrackEVMScriptExecutor
-            );
 
             if (config.secondAdminAddress != address(0)) {
                 if (config.secondAdminAddress == deployer) revert InvalidSecondAdmin();
@@ -510,6 +652,19 @@ abstract contract DeployBase is Script {
 
             metaRegistry.grantRole(metaRegistry.DEFAULT_ADMIN_ROLE(), config.aragonAgent);
             metaRegistry.revokeRole(metaRegistry.DEFAULT_ADMIN_ROLE(), deployer);
+
+            additionalBondRegistry.grantRole(additionalBondRegistry.DEFAULT_ADMIN_ROLE(), config.aragonAgent);
+            additionalBondRegistry.revokeRole(additionalBondRegistry.DEFAULT_ADMIN_ROLE(), deployer);
+
+            nodeOperatorStrikes.grantRole(nodeOperatorStrikes.DEFAULT_ADMIN_ROLE(), config.aragonAgent);
+            nodeOperatorStrikes.revokeRole(nodeOperatorStrikes.DEFAULT_ADMIN_ROLE(), deployer);
+
+            ldoLockBoostProvider.grantRole(ldoLockBoostProvider.DEFAULT_ADMIN_ROLE(), config.aragonAgent);
+            ldoLockBoostProvider.revokeRole(ldoLockBoostProvider.DEFAULT_ADMIN_ROLE(), deployer);
+
+            ldoLockVaultBeacon.transferOwnership(config.aragonAgent);
+            customFeeRegistry.grantRole(customFeeRegistry.DEFAULT_ADMIN_ROLE(), config.aragonAgent);
+            customFeeRegistry.revokeRole(customFeeRegistry.DEFAULT_ADMIN_ROLE(), deployer);
 
             verifier.grantRole(verifier.DEFAULT_ADMIN_ROLE(), config.aragonAgent);
             verifier.revokeRole(verifier.DEFAULT_ADMIN_ROLE(), deployer);
@@ -535,6 +690,16 @@ abstract contract DeployBase is Script {
             deployJson.set("CuratedModuleImpl", address(curatedModuleImpl));
             deployJson.set("MetaRegistry", address(metaRegistry));
             deployJson.set("MetaRegistryImpl", address(metaRegistryImpl));
+            deployJson.set("AdditionalBondRegistry", address(additionalBondRegistry));
+            deployJson.set("AdditionalBondRegistryImpl", address(additionalBondRegistryImpl));
+            deployJson.set("NodeOperatorStrikes", address(nodeOperatorStrikes));
+            deployJson.set("NodeOperatorStrikesImpl", address(nodeOperatorStrikesImpl));
+            deployJson.set("LDOLockBoostProvider", address(ldoLockBoostProvider));
+            deployJson.set("LDOLockBoostProviderImpl", address(ldoLockBoostProviderImpl));
+            deployJson.set("LDOLockVaultImpl", address(ldoLockVaultImpl));
+            deployJson.set("LDOLockVaultBeacon", address(ldoLockVaultBeacon));
+            deployJson.set("CustomFeeRegistry", address(customFeeRegistry));
+            deployJson.set("CustomFeeRegistryImpl", address(customFeeRegistryImpl));
             deployJson.set("ParametersRegistry", address(parametersRegistry));
             deployJson.set("ParametersRegistryImpl", address(parametersRegistryImpl));
             deployJson.set("Accounting", address(accounting));
@@ -602,6 +767,18 @@ abstract contract DeployBase is Script {
         return gates;
     }
 
+    /// @dev Points the proxy at `impl`, runs the initializer, and hands proxy administration to the DAO.
+    function _upgradeAndHandoffProxy(address proxyAddress, address impl, bytes memory initCalldata) internal {
+        OssifiableProxy proxy = OssifiableProxy(payable(proxyAddress));
+        proxy.proxy__upgradeToAndCall(impl, initCalldata);
+        proxy.proxy__changeAdmin(config.proxyAdmin);
+    }
+
+    /// @dev Registration order sets the order of `getWeightBoostProviders()`, so keep the call sequence stable.
+    function _addWeightBoostProvider(address provider, IMetaRegistry.WeightBoostProviderMode mode) internal {
+        metaRegistry.addWeightBoostProvider(provider, mode);
+    }
+
     function _deployProxy(address admin, address implementation) internal returns (address) {
         return _deployProxy(admin, implementation, new bytes(0));
     }
@@ -629,6 +806,10 @@ abstract contract DeployBase is Script {
         hashConsensus.grantRole(hashConsensus.DEFAULT_ADMIN_ROLE(), config.secondAdminAddress);
         parametersRegistry.grantRole(parametersRegistry.DEFAULT_ADMIN_ROLE(), config.secondAdminAddress);
         metaRegistry.grantRole(metaRegistry.DEFAULT_ADMIN_ROLE(), config.secondAdminAddress);
+        additionalBondRegistry.grantRole(additionalBondRegistry.DEFAULT_ADMIN_ROLE(), config.secondAdminAddress);
+        nodeOperatorStrikes.grantRole(nodeOperatorStrikes.DEFAULT_ADMIN_ROLE(), config.secondAdminAddress);
+        ldoLockBoostProvider.grantRole(ldoLockBoostProvider.DEFAULT_ADMIN_ROLE(), config.secondAdminAddress);
+        customFeeRegistry.grantRole(customFeeRegistry.DEFAULT_ADMIN_ROLE(), config.secondAdminAddress);
         for (uint256 i = 0; i < curatedGateInstances.length; i++) {
             CuratedGate gate = CuratedGate(curatedGateInstances[i]);
             gate.grantRole(gate.DEFAULT_ADMIN_ROLE(), config.secondAdminAddress);

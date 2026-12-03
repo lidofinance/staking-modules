@@ -13,6 +13,7 @@ import { SSZ } from "src/lib/SSZ.sol";
 import { WCType, toWC } from "script/utils/WithdrawalCredentials.sol";
 
 import { ICuratedVerifier } from "src/interfaces/ICuratedVerifier.sol";
+import { ICuratedModule } from "src/interfaces/ICuratedModule.sol";
 import { IBaseModule, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
 
 import { Utilities } from "test/helpers/Utilities.sol";
@@ -45,6 +46,7 @@ contract CuratedVerifierTestBase is Test, Utilities {
             withdrawalCredentials: withdrawalCredentials,
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: firstSupportedSlot,
             gloasSlot: gloasSlot,
             capellaSlot: Slot.wrap(0),
@@ -77,6 +79,7 @@ contract CuratedVerifierConstructorTest is CuratedVerifierTestBase {
             withdrawalCredentials: withdrawalCredentials,
             module: address(module),
             slotsPerEpoch: 32,
+            secondsPerSlot: 12,
             firstSupportedSlot: Slot.wrap(100_500),
             gloasSlot: Slot.wrap(100_501),
             capellaSlot: Slot.wrap(8192),
@@ -87,6 +90,7 @@ contract CuratedVerifierConstructorTest is CuratedVerifierTestBase {
         assertEq(verifier.WITHDRAWAL_ADDRESS(), withdrawalAddress);
         assertEq(address(verifier.MODULE()), address(module));
         assertEq(verifier.SLOTS_PER_EPOCH(), 32);
+        assertEq(verifier.SECONDS_PER_SLOT(), 12);
         assertEq(verifier.SLOTS_PER_HISTORICAL_ROOT(), 8192);
         _assertEq(verifier.GI_VALIDATORS_PRE_GLOAS(), GIndices.VALIDATORS_ELECTRA);
         _assertEq(verifier.GI_VALIDATORS(), GIndices.VALIDATORS_GLOAS);
@@ -152,6 +156,7 @@ contract CuratedVerifierConstructorTest is CuratedVerifierTestBase {
                 withdrawalCredentials: withdrawalCredentials,
                 module: moduleAddress,
                 slotsPerEpoch: slotsPerEpoch,
+                secondsPerSlot: 12,
                 firstSupportedSlot: firstSupportedSlot,
                 gloasSlot: gloasSlot,
                 capellaSlot: capellaSlot,
@@ -192,7 +197,7 @@ contract CuratedVerifierWithdrawnTest is CuratedVerifierTestBase {
     function test_processWithdrawnProof_HappyPath() public {
         vm.expectCall(
             address(module),
-            abi.encodeCall(IBaseModule.reportRegularWithdrawnValidators, (_expectedInfos(32 ether)))
+            abi.encodeCall(IBaseModule.reportRegularWithdrawnValidator, (_expectedWithdrawal()))
         );
 
         verifier.processWithdrawnProof(fixture.data);
@@ -216,24 +221,6 @@ contract CuratedVerifierWithdrawnTest is CuratedVerifierTestBase {
         );
 
         test_processWithdrawnProof_HappyPath();
-    }
-
-    function test_processWithdrawnProof_HappyPath_ExitBalanceIncludesConfirmedBalance() public {
-        vm.mockCall(
-            address(module),
-            abi.encodeCall(
-                IBaseModule.getKeyConfirmedBalances,
-                (fixture.data.validator.nodeOperatorId, fixture.data.validator.keyIndex, 1)
-            ),
-            abi.encode(UintArr(100 ether))
-        );
-
-        vm.expectCall(
-            address(module),
-            abi.encodeCall(IBaseModule.reportRegularWithdrawnValidators, (_expectedInfos(132 ether)))
-        );
-
-        verifier.processWithdrawnProof(fixture.data);
     }
 
     function test_processWithdrawnProof_HappyPath_ForkBeforeGloas() public {
@@ -385,16 +372,7 @@ contract CuratedVerifierWithdrawnTest is CuratedVerifierTestBase {
             abi.encode(fixture.data.validator.object.pubkey)
         );
 
-        vm.mockCall(
-            address(module),
-            abi.encodeCall(
-                IBaseModule.getKeyConfirmedBalances,
-                (fixture.data.validator.nodeOperatorId, fixture.data.validator.keyIndex, 1)
-            ),
-            abi.encode(UintArr(0))
-        );
-
-        vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidators.selector), "");
+        vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector), "");
     }
 
     function _loadFixture(string memory fork, uint256 validator) internal {
@@ -407,15 +385,13 @@ contract CuratedVerifierWithdrawnTest is CuratedVerifierTestBase {
         fixture = abi.decode(vm.ffi(cmd), (Fixture));
     }
 
-    function _expectedInfos(uint256 exitBalance) internal view returns (WithdrawnValidatorInfo[] memory infos) {
-        infos = new WithdrawnValidatorInfo[](1);
-        infos[0] = WithdrawnValidatorInfo({
-            nodeOperatorId: fixture.data.validator.nodeOperatorId,
-            keyIndex: fixture.data.validator.keyIndex,
-            exitBalance: exitBalance,
-            slashingPenalty: 0,
-            isSlashed: false
-        });
+    function _expectedWithdrawal() internal view returns (WithdrawnValidatorInfo memory) {
+        return
+            WithdrawnValidatorInfo({
+                nodeOperatorId: fixture.data.validator.nodeOperatorId,
+                keyIndex: fixture.data.validator.keyIndex,
+                exitBalance: 0
+            });
     }
 
     function ffi_interface(Fixture memory) external {}
@@ -460,7 +436,13 @@ contract CuratedVerifierSlashingTest is CuratedVerifierTestBase {
             address(module),
             abi.encodeCall(
                 IBaseModule.reportValidatorSlashing,
-                (fixture.data.validator.nodeOperatorId, fixture.data.validator.keyIndex)
+                (
+                    fixture.data.validator.nodeOperatorId,
+                    fixture.data.validator.keyIndex,
+                    (uint256(fixture.data.validator.object.withdrawableEpoch) *
+                        32 -
+                        fixture.data.recentBlock.header.slot.unwrap()) * 12
+                )
             )
         );
 
@@ -549,8 +531,14 @@ contract CuratedVerifierBalanceProofTest is CuratedVerifierTestBase {
         vm.expectCall(
             address(module),
             abi.encodeCall(
-                IBaseModule.reportValidatorBalance,
-                (fixture.data.validator.nodeOperatorId, fixture.data.validator.keyIndex, 64 ether)
+                ICuratedModule.syncValidatorBalance,
+                (
+                    fixture.data.validator.nodeOperatorId,
+                    fixture.data.validator.keyIndex,
+                    64 ether,
+                    fixture.data.balanceBlock.header.slot.unwrap(),
+                    false
+                )
             )
         );
 
@@ -664,7 +652,7 @@ contract CuratedVerifierBalanceProofTest is CuratedVerifierTestBase {
             ),
             abi.encode(fixture.data.validator.object.pubkey)
         );
-        vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportValidatorBalance.selector), "");
+        vm.mockCall(address(module), abi.encodeWithSelector(ICuratedModule.syncValidatorBalance.selector), "");
     }
 
     function _loadFixture(string memory fork) internal {
@@ -702,8 +690,14 @@ contract CuratedVerifierHistoricalBalanceProofTest is CuratedVerifierTestBase {
         vm.expectCall(
             address(module),
             abi.encodeCall(
-                IBaseModule.reportValidatorBalance,
-                (fixture.data.validator.nodeOperatorId, fixture.data.validator.keyIndex, 64 ether)
+                ICuratedModule.syncValidatorBalance,
+                (
+                    fixture.data.validator.nodeOperatorId,
+                    fixture.data.validator.keyIndex,
+                    64 ether,
+                    fixture.data.historicalBlock.header.slot.unwrap(),
+                    false
+                )
             )
         );
 
@@ -773,7 +767,7 @@ contract CuratedVerifierHistoricalBalanceProofTest is CuratedVerifierTestBase {
             ),
             abi.encode(fixture.data.validator.object.pubkey)
         );
-        vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportValidatorBalance.selector), "");
+        vm.mockCall(address(module), abi.encodeWithSelector(ICuratedModule.syncValidatorBalance.selector), "");
     }
 
     function _loadFixture(string memory fork) internal {

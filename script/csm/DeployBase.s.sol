@@ -90,6 +90,8 @@ struct DeployParams {
     uint256 defaultAllowedExitDelay;
     uint256 defaultExitDelayFee;
     uint256 defaultMaxElWithdrawalRequestFee;
+    uint256 defaultSlashingPenalty;
+    uint256 defaultLivenessThresholdBP;
     address penaltiesManager;
     // ICS VettedGate
     // TODO: Legacy-only field. Kept only for SimulateVote.upgrade() END_REFERRAL_SEASON_ROLE revoke.
@@ -222,7 +224,9 @@ abstract contract DeployBase is Script {
                     defaultSyncWeight: config.defaultSyncWeight,
                     defaultAllowedExitDelay: config.defaultAllowedExitDelay,
                     defaultExitDelayFee: config.defaultExitDelayFee,
-                    defaultMaxElWithdrawalRequestFee: config.defaultMaxElWithdrawalRequestFee
+                    defaultMaxElWithdrawalRequestFee: config.defaultMaxElWithdrawalRequestFee,
+                    defaultSlashingPenalty: config.defaultSlashingPenalty,
+                    defaultLivenessThreshold: config.defaultLivenessThresholdBP
                 });
             parametersRegistry = ParametersRegistry(
                 _deployProxy(
@@ -257,6 +261,7 @@ abstract contract DeployBase is Script {
                 withdrawalCredentials: toWC(locator.withdrawalVault(), config.verifierWcType),
                 module: address(csm),
                 slotsPerEpoch: uint64(config.slotsPerEpoch),
+                secondsPerSlot: uint64(config.secondsPerSlot),
                 firstSupportedSlot: Slot.wrap(uint64(config.verifierFirstSupportedSlot)),
                 gloasSlot: Slot.wrap(uint64(config.verifierGloasSlot)),
                 capellaSlot: Slot.wrap(uint64(config.capellaSlot)),
@@ -532,7 +537,6 @@ abstract contract DeployBase is Script {
 
             csm.grantRole(csm.VERIFIER_ROLE(), address(verifier));
             csm.grantRole(csm.REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE(), address(verifier));
-            csm.grantRole(csm.REPORT_SLASHED_WITHDRAWN_VALIDATORS_ROLE(), config.easyTrackEVMScriptExecutor);
 
             if (config.secondAdminAddress != address(0)) {
                 if (config.secondAdminAddress == deployer) revert InvalidSecondAdmin();

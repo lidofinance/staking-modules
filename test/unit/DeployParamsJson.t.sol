@@ -3,6 +3,8 @@
 
 pragma solidity 0.8.33;
 
+import { CommonDeployParams } from "script/utils/CommonDeployParams.sol";
+
 import { Test } from "forge-std/Test.sol";
 
 import { DeployParams } from "script/csm/DeployBase.s.sol";
@@ -104,7 +106,7 @@ contract DeployParamsArtifactsTest is DeploymentHelpers {
 
         // The legacy gindices recorded in the artifacts are preserved under their original names.
         assertEq(
-            parseDeployParams("./artifacts/mainnet/csm/upgrade-v3-mainnet.json").gIFirstWithdrawal,
+            vm.parseJsonBytes32(vm.readFile(paths[0]), ".DeployParams.gIFirstWithdrawal"),
             bytes32(uint256(0x161c004))
         );
     }

@@ -7,6 +7,16 @@ import { CommunityInvariantsBase } from "../common/InvariantsBase.sol";
 import { CSMIntegrationBase } from "../common/ModuleTypeBase.sol";
 
 contract CommunityInvariantsCSM is CommunityInvariantsBase, CSMIntegrationBase {
+    address internal setResetBondCurveAddress;
+
+    function setUp() public override {
+        super.setUp();
+        setResetBondCurveAddress = vm.parseJsonAddress(
+            vm.readFile(envVars().DEPLOY_CONFIG),
+            ".DeployParams.setResetBondCurveAddress"
+        );
+    }
+
     function test_moduleRoles() public view {
         _checkCommonModuleRoles();
 
@@ -22,7 +32,7 @@ contract CommunityInvariantsCSM is CommunityInvariantsBase, CSMIntegrationBase {
 
         bytes32 setCurveRole = accounting.SET_BOND_CURVE_ROLE();
         assertEq(accounting.getRoleMemberCount(setCurveRole), 3, "set bond curve");
-        assertTrue(accounting.hasRole(setCurveRole, deployParams.setResetBondCurveAddress), "set bond curve address");
+        assertTrue(accounting.hasRole(setCurveRole, setResetBondCurveAddress), "set bond curve address");
         assertTrue(accounting.hasRole(setCurveRole, address(vettedGate)), "vetted gate set curve role");
         assertTrue(accounting.hasRole(setCurveRole, address(identifiedDVTClusterGate)), "IDVTC gate set curve role");
     }
