@@ -20,7 +20,7 @@ library CheckpointBalanceTracker {
         uint256 keyIndex,
         uint256 currentBalanceWei,
         uint64 balanceSlot,
-        bool allowDecrease
+        uint64 withdrawalSlot
     ) external {
         if (nodeOperatorId >= $.nodeOperatorsCount) revert IBaseModule.NodeOperatorDoesNotExist();
 
@@ -34,7 +34,9 @@ library CheckpointBalanceTracker {
         if (balanceSlot <= lastBalanceCheckpointSlot[pointer]) revert ICuratedModule.StaleBalanceUpdate();
 
         uint256 normalizedBalance = ValidatorBalanceLimits.normalizeExtraBalance(currentBalanceWei);
-        if (!allowDecrease && normalizedBalance < $.keyAllocatedBalance[pointer]) {
+        if (
+            normalizedBalance < $.keyAllocatedBalance[pointer] && withdrawalSlot <= lastBalanceCheckpointSlot[pointer]
+        ) {
             revert ICuratedModule.BalanceDecreaseNotAllowed();
         }
 

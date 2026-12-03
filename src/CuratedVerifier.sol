@@ -5,7 +5,7 @@ pragma solidity 0.8.33;
 
 import { AccessControlEnumerable } from "@openzeppelin/contracts/access/extensions/AccessControlEnumerable.sol";
 
-import { BeaconBlockHeader, Slot, Validator, gweiToWei, timeToWithdrawable } from "./lib/Types.sol";
+import { BeaconBlockHeader, Slot, Validator, Withdrawal, gweiToWei, timeToWithdrawable } from "./lib/Types.sol";
 import { PausableWithRoles } from "./abstract/PausableWithRoles.sol";
 import { GIndex, staticListNodeGIndex, vectorNodeGIndex, progressiveListNodeGIndex } from "./lib/GIndex.sol";
 import { GIndices } from "./lib/GIndices.sol";
@@ -14,12 +14,14 @@ import { SSZ } from "./lib/SSZ.sol";
 import { ICuratedVerifier } from "./interfaces/ICuratedVerifier.sol";
 import { IBaseModule, WithdrawnValidatorInfo } from "./interfaces/IBaseModule.sol";
 import { ICuratedModule } from "./interfaces/ICuratedModule.sol";
+import { ValidatorBalanceLimits } from "./lib/ValidatorBalanceLimits.sol";
 
 /// @notice A copy of `Verifier` for the Curated Module. Validators are reported as withdrawn once they reach their
-///         withdrawable epoch, which supports both regular exits and outgoing consolidations. Withdrawal proofs are
-///         not used, and the exit balance shortage is left to the committee.
+///         withdrawable epoch, which supports both regular exits and outgoing consolidations. Full withdrawal
+///         proofs are not used, and the exit balance shortage is left to the committee.
 contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableWithRoles {
     using SSZ for BeaconBlockHeader;
+    using SSZ for Withdrawal;
     using SSZ for Validator;
 
     // See `BEACON_ROOTS_ADDRESS` constant in the EIP-4788.
@@ -32,6 +34,12 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
     /// @dev Count of historical roots per accumulator.
     /// @dev See https://github.com/ethereum/consensus-specs/blob/dev/specs/phase0/beacon-chain.md#time-parameters
     uint64 public constant SLOTS_PER_HISTORICAL_ROOT = 8192;
+
+    /// @dev Pre-Gloas: `BeaconState.latest_execution_payload_header.withdrawals_root`, the withdrawals list root.
+    GIndex public constant GI_WITHDRAWALS_PRE_GLOAS = GIndices.WITHDRAWALS_ELECTRA;
+
+    /// @dev Gloas: `BeaconState.payload_expected_withdrawals`, the withdrawals list itself.
+    GIndex public constant GI_WITHDRAWALS = GIndices.WITHDRAWALS_GLOAS;
 
     /// @dev Pre-Gloas: `BeaconState.validators`.
     GIndex public constant GI_VALIDATORS_PRE_GLOAS = GIndices.VALIDATORS_ELECTRA;
@@ -220,15 +228,14 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
             keyIndex: data.validator.keyIndex,
             currentBalanceWei: gweiToWei(balanceGwei),
             balanceSlot: data.balanceBlock.header.slot.unwrap(),
-            allowDecrease: false
+            withdrawalSlot: 0
         });
     }
 
     /// @inheritdoc ICuratedVerifier
-    function processHistoricalBalanceProof(ProcessHistoricalBalanceProofInput calldata data) external whenResumed {
-        if (data.recentBlock.header.slot < FIRST_SUPPORTED_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
-        if (data.historicalBlock.header.slot < FIRST_SUPPORTED_SLOT) {
-            revert UnsupportedSlot(data.historicalBlock.header.slot);
+    function processPartialWithdrawalProof(ProcessPartialWithdrawalInput calldata data) external whenResumed {
+        if (data.withdrawalBlock.header.slot < FIRST_SUPPORTED_SLOT) {
+            revert UnsupportedSlot(data.withdrawalBlock.header.slot);
         }
 
         {
@@ -237,25 +244,50 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
         }
 
         SSZ.verifyProof({
-            proof: data.historicalBlock.proof,
+            proof: data.withdrawalBlock.proof,
             root: data.recentBlock.header.stateRoot,
-            leaf: data.historicalBlock.header.hashTreeRoot(),
-            gI: _getHistoricalBlockRootGI(data.recentBlock.header.slot, data.historicalBlock.header.slot)
+            leaf: data.withdrawalBlock.header.hashTreeRoot(),
+            gI: _getBlockRootsBlockGI(data.recentBlock.header.slot, data.withdrawalBlock.header.slot)
         });
 
-        uint64 balanceGwei = _processBalanceProof(
-            data.validator,
-            data.balance,
-            data.historicalBlock.header.stateRoot,
-            data.historicalBlock.header.slot
-        );
+        uint256 balanceWei = _processPartialWithdrawalProof(data);
 
         ICuratedModule(address(MODULE)).syncValidatorBalance({
             nodeOperatorId: data.validator.nodeOperatorId,
             keyIndex: data.validator.keyIndex,
-            currentBalanceWei: gweiToWei(balanceGwei),
-            balanceSlot: data.historicalBlock.header.slot.unwrap(),
-            allowDecrease: false
+            currentBalanceWei: balanceWei,
+            balanceSlot: data.recentBlock.header.slot.unwrap(),
+            withdrawalSlot: data.withdrawalBlock.header.slot.unwrap()
+        });
+    }
+
+    /// @inheritdoc ICuratedVerifier
+    function processHistoricalPartialWithdrawalProof(ProcessPartialWithdrawalInput calldata data) external whenResumed {
+        if (data.recentBlock.header.slot < FIRST_SUPPORTED_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
+        if (data.withdrawalBlock.header.slot < FIRST_SUPPORTED_SLOT) {
+            revert UnsupportedSlot(data.withdrawalBlock.header.slot);
+        }
+
+        {
+            bytes32 trustedHeaderRoot = _getParentBlockRoot(data.recentBlock.rootsTimestamp);
+            if (trustedHeaderRoot != data.recentBlock.header.hashTreeRoot()) revert InvalidBlockHeader();
+        }
+
+        SSZ.verifyProof({
+            proof: data.withdrawalBlock.proof,
+            root: data.recentBlock.header.stateRoot,
+            leaf: data.withdrawalBlock.header.hashTreeRoot(),
+            gI: _getHistoricalBlockRootGI(data.recentBlock.header.slot, data.withdrawalBlock.header.slot)
+        });
+
+        uint256 balanceWei = _processPartialWithdrawalProof(data);
+
+        ICuratedModule(address(MODULE)).syncValidatorBalance({
+            nodeOperatorId: data.validator.nodeOperatorId,
+            keyIndex: data.validator.keyIndex,
+            currentBalanceWei: balanceWei,
+            balanceSlot: data.recentBlock.header.slot.unwrap(),
+            withdrawalSlot: data.withdrawalBlock.header.slot.unwrap()
         });
     }
 
@@ -265,6 +297,40 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
         if (!success || data.length == 0) revert RootNotFound();
 
         return abi.decode(data, (bytes32));
+    }
+
+    /// @dev `data.recentBlock.header` and `data.withdrawalBlock.header` MUST be trusted at this point.
+    /// @return balanceWei Validator's balance in the recent block in wei.
+    function _processPartialWithdrawalProof(
+        ProcessPartialWithdrawalInput calldata data
+    ) internal view returns (uint256 balanceWei) {
+        if (data.validator.object.withdrawalCredentials != WITHDRAWAL_CREDENTIALS) {
+            revert InvalidWithdrawalCredentials();
+        }
+        if (data.withdrawal.object.withdrawalAddress != WITHDRAWAL_ADDRESS) {
+            revert InvalidWithdrawalAddress();
+        }
+
+        if (data.validator.object.slashed) revert ValidatorIsSlashed();
+        if (data.withdrawal.object.validatorIndex != data.validator.index) revert InvalidValidatorIndex();
+
+        balanceWei = gweiToWei(
+            _processBalanceProof(
+                data.validator,
+                data.balance,
+                data.recentBlock.header.stateRoot,
+                data.recentBlock.header.slot
+            )
+        );
+
+        SSZ.verifyProof({
+            proof: data.withdrawal.proof,
+            root: data.withdrawalBlock.header.stateRoot,
+            leaf: data.withdrawal.object.hashTreeRoot(),
+            gI: _getWithdrawalGI(data.withdrawal.offset, data.withdrawalBlock.header.slot)
+        });
+
+        if (balanceWei >= ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE) revert NotPartialWithdrawal();
     }
 
     function _processBalanceProof(
@@ -332,6 +398,16 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
             gI = gI.concat(staticListNodeGIndex(offset, 40)); // log2(VALIDATOR_REGISTRY_LIMIT)
         } else {
             gI = GI_VALIDATORS;
+            gI = gI.concat(progressiveListNodeGIndex(offset));
+        }
+    }
+
+    function _getWithdrawalGI(uint256 offset, Slot stateSlot) internal view returns (GIndex gI) {
+        if (stateSlot < GLOAS_SLOT) {
+            gI = GI_WITHDRAWALS_PRE_GLOAS;
+            gI = gI.concat(staticListNodeGIndex(offset, 4)); // log2(MAX_WITHDRAWALS_PER_PAYLOAD)
+        } else {
+            gI = GI_WITHDRAWALS;
             gI = gI.concat(progressiveListNodeGIndex(offset));
         }
     }
