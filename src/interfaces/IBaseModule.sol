@@ -379,6 +379,11 @@ interface IBaseModule is IStakingModule, IAccessControlEnumerable, IAssetRecover
     /// @return Non-withdrawn keys count
     function getNodeOperatorNonWithdrawnKeys(uint256 nodeOperatorId) external view returns (uint256);
 
+    /// @notice Get Node Operator total deposited keys
+    /// @param nodeOperatorId ID of the Node Operator
+    /// @return Total deposited keys count
+    function getNodeOperatorTotalDepositedKeys(uint256 nodeOperatorId) external view returns (uint256);
+
     /// @notice Get the timestamp until which the slashing settlement period of the Node Operator lasts
     /// @dev Set on a slashing report. Restricts the bond claims, see `IAccounting.getClaimableBondShares`.
     /// @param nodeOperatorId ID of the Node Operator

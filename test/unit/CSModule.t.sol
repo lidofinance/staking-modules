@@ -2145,6 +2145,8 @@ contract CSMRemoveKeysReverts is ModuleRemoveKeysReverts, CSMCommon {}
 
 contract CSMGetNodeOperatorNonWithdrawnKeys is ModuleGetNodeOperatorNonWithdrawnKeys, CSMCommon {}
 
+contract CSMGetNodeOperatorTotalDepositedKeys is ModuleGetNodeOperatorTotalDepositedKeys, CSMCommon {}
+
 contract CSMGetNodeOperatorSummary is ModuleGetNodeOperatorSummary, CSMCommon {}
 
 contract CSMGetNodeOperator is ModuleGetNodeOperator, CSMCommon {}

@@ -497,6 +497,11 @@ abstract contract BaseModule is
     }
 
     /// @inheritdoc IBaseModule
+    function getNodeOperatorTotalDepositedKeys(uint256 nodeOperatorId) external view returns (uint256) {
+        return _baseStorage().nodeOperators[nodeOperatorId].totalDepositedKeys;
+    }
+
+    /// @inheritdoc IBaseModule
     function getSlashingSettleDeadline(uint256 nodeOperatorId) external view returns (uint256) {
         return _baseStorage().slashingSettleDeadline[nodeOperatorId];
     }
