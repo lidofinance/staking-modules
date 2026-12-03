@@ -231,9 +231,7 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     }
 
     /// @inheritdoc IParametersRegistry
-    function setDefaultSlashingPenalty(
-        uint256 penalty
-    ) external onlyRoleMemberOrAdmin(MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE) {
+    function setDefaultSlashingPenalty(uint256 penalty) external onlyRole(DEFAULT_ADMIN_ROLE) {
         _setDefaultSlashingPenalty(penalty);
     }
 
@@ -379,10 +377,7 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     }
 
     /// @inheritdoc IParametersRegistry
-    function setSlashingPenalty(
-        uint256 curveId,
-        uint256 penalty
-    ) external onlyRoleMemberOrCurveParametersRoleOrAdmin(MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE) {
+    function setSlashingPenalty(uint256 curveId, uint256 penalty) external onlyRole(DEFAULT_ADMIN_ROLE) {
         _validateSlashingPenalty(penalty);
         _slashingPenalties[curveId] = MarkedUint248(penalty.toUint248(), true);
         emit SlashingPenaltySet(curveId, penalty);
@@ -499,9 +494,7 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     }
 
     /// @inheritdoc IParametersRegistry
-    function unsetSlashingPenalty(
-        uint256 curveId
-    ) external onlyRoleMemberOrCurveParametersRoleOrAdmin(MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE) {
+    function unsetSlashingPenalty(uint256 curveId) external onlyRole(DEFAULT_ADMIN_ROLE) {
         delete _slashingPenalties[curveId];
         emit SlashingPenaltyUnset(curveId);
     }
