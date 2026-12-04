@@ -86,6 +86,17 @@ interface ICuratedModule is IBaseModule, IStakingModuleV2 {
         uint256 nodeOperatorId
     ) external view returns (uint256 weight, uint256 externalStake);
 
+    /// @notice Returns the amount of top-ups a node operator has room for at the moment.
+    /// @dev The capacity is `(active validators * 2048 ETH) - node operator balance`, rounded down to the top-up step.
+    ///      Zero means the top-up allocation skips the node operator: top-up allocation is disabled, the slashing
+    ///      settlement period has not passed, the weight is zero, the explicit target limit is reached,
+    ///      or the capacity left is below one top-up step.
+    ///      A single top-up gives the node operator at most its share of the amount, see `getDepositsAllocation`.
+    ///      Reverts until the module deposit info cache is fully refreshed.
+    /// @param nodeOperatorId ID of the node operator.
+    /// @return capacity Top-up capacity in wei.
+    function getNodeOperatorTopUpCapacity(uint256 nodeOperatorId) external view returns (uint256 capacity);
+
     /// @notice Returns current deposit allocation targets for all operators.
     /// @dev Target = totalCurrent * operatorWeight / totalWeight (in validator count).
     ///      Includes operators regardless of depositable capacity for informational purposes.
@@ -102,8 +113,8 @@ interface ICuratedModule is IBaseModule, IStakingModuleV2 {
     /// @notice Returns current top-up allocation targets for all operators.
     /// @dev `target = totalCurrent * operatorWeight / totalWeight` (in wei).
     ///      Includes operators regardless of whether allocation is enabled or they have usable capacity.
-    ///      Actual allocation recalculates shares only across enabled operators with usable capacity
-    ///      whose explicit target limit has not been reached,
+    ///      Actual allocation recalculates shares only across enabled operators outside a slashing settlement period
+    ///      with usable capacity whose explicit target limit has not been reached,
     ///      so real per-operator amounts may differ from the targets shown here.
     ///      Arrays are indexed by operator id; zero-weight operators have zero values.
     /// @return currentAllocations Current operator stake in wei.

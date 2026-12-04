@@ -67,7 +67,8 @@ library CuratedDepositAllocator {
 
     /// @dev Returns operator-level top-up allocations for the provided operators.
     ///      - Duplicated operator ids are not expected (caller guarantees uniqueness).
-    ///      - Only enabled operators with non-zero weight and usable capacity below their target limit are included.
+    ///      - Only enabled operators outside a slashing settlement period with non-zero weight and usable capacity
+    ///        below their target limit are included.
     ///      - Shares are computed across all eligible operators in the module,
     ///        so a subset cannot bias its share by omitting other eligible operators.
     ///      - Per-operator capacity is computed as:
@@ -93,7 +94,8 @@ library CuratedDepositAllocator {
     ///      - Raw operator ids may contain duplicates; they are deduplicated before operator-level allocation
     ///        to avoid overweighting operators that appear on multiple requested keys.
     ///      - Shares are computed across all eligible operators in the module
-    ///        (allocation enabled, non-zero weight and quantized capacity, explicit target limit not reached),
+    ///        (allocation enabled, outside a slashing settlement period, non-zero weight and quantized capacity,
+    ///        explicit target limit not reached),
     ///        so a subset cannot bias its share by omitting other eligible operators.
     ///      - Per-operator capacity is computed as:
     ///        `(active_validators * 2048 ETH) - current_operator_balance`, floored at zero.
@@ -282,27 +284,43 @@ library CuratedDepositAllocator {
 
         // Build the global share baseline across eligible operators.
         for (uint256 i; i < operatorsCount; ++i) {
-            if (!TopUpAllocationLib.isEnabled(i)) continue;
-
-            uint256 balance = StakeTracker.getOperatorBalance($, i);
-            uint256 capacity = quantizeForTopUp(_topUpCapacity($.nodeOperators[i], balance));
+            (uint256 capacity, uint256 weight, uint256 currentStake) = _topUpCandidate($, metaRegistry, i);
             if (capacity == 0) continue;
-            capacitiesByOperatorId[i] = capacity;
 
-            (uint256 weight, uint256 externalStake) = metaRegistry.getNodeOperatorWeightAndExternalStake(i);
-            if (weight == 0) continue;
-            if (NodeOperatorOps.isTargetLimitReached($.nodeOperators[i])) continue;
+            capacitiesByOperatorId[i] = capacity;
             weightsByOperatorId[i] = weight;
             weightSum += weight;
 
-            // NOTE: Ongoing consolidation might lower the `currentStake` relative to the balance observed on CL. This
-            // is because external stake is decreased as soon as a validator is reported as exited, but the operator
-            // balance tracked by the module changes only when the consolidation from the exited validator lands on the
-            // target validator and the balance change proof is delivered via the Verifier.
-            uint256 currentStake = balance + externalStake;
             currentStakeByOperatorId[i] = currentStake;
             totalCurrent += currentStake;
         }
+    }
+
+    /// @dev Returns the quantized top-up capacity of an operator with its weight and current stake.
+    ///      All the values are zero for an operator left out of the top-up allocation.
+    function _topUpCandidate(
+        ModuleLinearStorage.BaseModuleStorage storage $,
+        IMetaRegistry metaRegistry,
+        uint256 operatorId
+    ) private view returns (uint256 capacity, uint256 weight, uint256 currentStake) {
+        if (!TopUpAllocationLib.isEnabled(operatorId)) return (0, 0, 0);
+        if (block.timestamp < $.slashingSettleDeadline[operatorId]) return (0, 0, 0);
+
+        NodeOperator storage no = $.nodeOperators[operatorId];
+        uint256 balance = StakeTracker.getOperatorBalance($, operatorId);
+        capacity = quantizeForTopUp(_topUpCapacity(no, balance));
+        if (capacity == 0) return (0, 0, 0);
+
+        uint256 externalStake;
+        (weight, externalStake) = metaRegistry.getNodeOperatorWeightAndExternalStake(operatorId);
+        if (weight == 0) return (0, 0, 0);
+        if (NodeOperatorOps.isTargetLimitReached(no)) return (0, 0, 0);
+
+        // NOTE: Ongoing consolidation might lower the `currentStake` relative to the balance observed on CL. This
+        // is because external stake is decreased as soon as a validator is reported as exited, but the operator
+        // balance tracked by the module changes only when the consolidation from the exited validator lands on the
+        // target validator and the balance change proof is delivered via the Verifier.
+        currentStake = balance + externalStake;
     }
 
     /// @dev Maximum top-up capacity for an operator:
@@ -366,8 +384,8 @@ library CuratedDepositAllocator {
     /// @notice Returns current top-up allocation targets for all operators.
     /// @dev Target = totalCurrent * operatorWeight / totalWeight (in wei).
     ///      Includes operators regardless of whether allocation is enabled or they have usable capacity.
-    ///      Actual allocation recalculates shares only across enabled operators with usable capacity
-    ///      whose explicit target limit has not been reached,
+    ///      Actual allocation recalculates shares only across enabled operators outside a slashing settlement period
+    ///      with usable capacity whose explicit target limit has not been reached,
     ///      so real per-operator amounts may differ from the targets shown here.
     ///      Arrays are indexed by operator id; zero-weight operators have zero values.
     /// @param $ Base module storage pointer.
@@ -404,6 +422,17 @@ library CuratedDepositAllocator {
             if (targetAllocations[i] == 0) continue;
             targetAllocations[i] = Math.mulDiv(totalCurrent, targetAllocations[i], weightSum);
         }
+    }
+
+    /// @notice Returns the top-up capacity of an operator as the top-up allocation counts it.
+    /// @param $ Base module storage pointer.
+    /// @param operatorId Operator id.
+    /// @return capacity Capacity in wei, a multiple of TOP_UP_STEP. Zero for an operator left out of the allocation.
+    function getOperatorTopUpCapacity(
+        ModuleLinearStorage.BaseModuleStorage storage $,
+        uint256 operatorId
+    ) external view returns (uint256 capacity) {
+        (capacity, , ) = _topUpCandidate($, ICuratedModule(address(this)).META_REGISTRY(), operatorId);
     }
 
     /// @dev Quantizes a value down to the nearest multiple of TOP_UP_STEP.
