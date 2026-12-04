@@ -18,7 +18,7 @@ import { TopUpAllocationLib } from "../TopUpAllocationLib.sol";
 /// @notice Curated deposit allocation helpers.
 /// @dev External deployment-linked library used by CuratedModule for bytecode savings.
 ///      Invariants assumed by this library:
-///      - totalWithdrawnKeys <= totalDepositedKeys per operator.
+///      - totalExitedKeys <= totalDepositedKeys per operator.
 ///      - each operatorId < operatorsCount.
 library CuratedDepositAllocator {
     struct DepositableOperatorsData {
@@ -71,7 +71,7 @@ library CuratedDepositAllocator {
     ///      - Shares are computed across all eligible operators in the module,
     ///        so a subset cannot bias its share by omitting other eligible operators.
     ///      - Per-operator capacity is computed as:
-    ///        `(active_validators * 2048 ETH) - current_operator_balance`, floored at zero.
+    ///        `(non_exited_keys * 2048 ETH) - current_operator_balance`, floored at zero.
     ///      - `current_operator_balance` here is the module's tracked stake view, not a live decrementing oracle value:
     ///        active balance decreases are intentionally reflected later via withdrawal reporting.
     /// @param $ Base module storage pointer.
@@ -96,7 +96,7 @@ library CuratedDepositAllocator {
     ///        (allocation enabled, non-zero weight and quantized capacity, explicit target limit not reached),
     ///        so a subset cannot bias its share by omitting other eligible operators.
     ///      - Per-operator capacity is computed as:
-    ///        `(active_validators * 2048 ETH) - current_operator_balance`, floored at zero.
+    ///        `(non_exited_keys * 2048 ETH) - current_operator_balance`, floored at zero.
     ///      - `current_operator_balance` is intentionally based on tracked stake that preserves prior observed highs
     ///        until withdrawal settlement, so active slashing/leakage is accounted when penalties are finalized.
     ///      - Per-key top-up limits are not used as caps for operator-level allocation; they are
@@ -197,7 +197,7 @@ library CuratedDepositAllocator {
             // allocation for, we divide the external stake by the maximum stake a validator might have in this
             // module. Since the CuratedModule supports 0x02 validators, the maximum value is MAX_EFFECTIVE_BALANCE.
             unchecked {
-                uint256 current = no.totalDepositedKeys - no.totalWithdrawnKeys;
+                uint256 current = StakeTracker.getOperatorNonExitedKeysCount(no);
                 if (externalStake > 0) current += externalStake / ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
 
                 data.alloc.sharesX96[eligibleCount] = weight;
@@ -285,7 +285,7 @@ library CuratedDepositAllocator {
             if (!TopUpAllocationLib.isEnabled(i)) continue;
 
             uint256 balance = StakeTracker.getOperatorBalance($, i);
-            uint256 capacity = quantizeForTopUp(_topUpCapacity($.nodeOperators[i], balance));
+            uint256 capacity = quantizeForTopUp(_topUpHeadroomWei($.nodeOperators[i], balance));
             if (capacity == 0) continue;
             capacitiesByOperatorId[i] = capacity;
 
@@ -305,13 +305,15 @@ library CuratedDepositAllocator {
         }
     }
 
-    /// @dev Maximum top-up capacity for an operator:
-    ///      (active validators * 2048 ETH) - current balance, floored at zero.
-    function _topUpCapacity(NodeOperator storage no, uint256 balanceWei) internal view returns (uint256 capacity) {
+    /// @dev Returns the operator's remaining top-up headroom in wei, before quantization.
+    function _topUpHeadroomWei(
+        NodeOperator storage no,
+        uint256 balanceWei
+    ) internal view returns (uint256 headroomWei) {
         unchecked {
-            uint256 maxTotal = (no.totalDepositedKeys - no.totalWithdrawnKeys) *
+            uint256 maxTotal = StakeTracker.getOperatorNonExitedKeysCount(no) *
                 ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
-            if (maxTotal > balanceWei) capacity = maxTotal - balanceWei;
+            if (maxTotal > balanceWei) headroomWei = maxTotal - balanceWei;
         }
     }
 
@@ -344,7 +346,7 @@ library CuratedDepositAllocator {
             if (weight == 0) continue;
 
             unchecked {
-                uint256 current = no.totalDepositedKeys - no.totalWithdrawnKeys;
+                uint256 current = StakeTracker.getOperatorNonExitedKeysCount(no);
                 if (externalStake > 0) current += externalStake / ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
 
                 currentValidators[i] = current;

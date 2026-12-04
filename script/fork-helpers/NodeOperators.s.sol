@@ -138,10 +138,8 @@ contract NodeOperators is Script, DeploymentFixtures, ForkHelpersCommon, Utiliti
         assertEq(module.getNodeOperator(noId).totalVettedKeys, vettedKeysCount);
     }
 
-    function exit(uint256 noId, uint256 exitedKeysCount) external broadcastStakingRouter {
-        module.updateExitedValidatorsCount(_encodeNodeOperatorId(noId), _encodeUint128Value(exitedKeysCount));
-
-        assertEq(module.getNodeOperator(noId).totalExitedKeys, exitedKeysCount);
+    function reportExit(uint256 noId, uint256 keyIndex) external broadcastVerifier {
+        module.reportValidatorExited(noId, keyIndex);
     }
 
     function slash(uint256 noId, uint256 keyIndex) external broadcastVerifier {

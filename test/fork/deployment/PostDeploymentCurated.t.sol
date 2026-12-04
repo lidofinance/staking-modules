@@ -79,7 +79,7 @@ contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
 
 contract ModuleDeploymentTest is DeploymentBaseTest {
     function test_state_onlyFull() public view {
-        assertEq(module.getInitializedVersion(), 2);
+        assertEq(module.getInitializedVersion(), 3);
     }
 
     function test_roles_onlyFull() public view {
@@ -114,6 +114,12 @@ contract ModuleDeploymentTest is DeploymentBaseTest {
 
         vm.expectRevert(Initializable.InvalidInitialization.selector);
         ICuratedModule(address(moduleImpl)).finalizeUpgradeV2();
+
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        curatedModule.finalizeUpgradeV3();
+
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        ICuratedModule(address(moduleImpl)).finalizeUpgradeV3();
     }
 
     function test_proxy_onlyFull() public view {

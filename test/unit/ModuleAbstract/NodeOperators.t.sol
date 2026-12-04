@@ -335,6 +335,22 @@ abstract contract ModuleGetNodeOperatorSummary is ModuleFixtures {
         assertEq(summary.depositableValidatorsCount, 0, "depositableValidatorsCount mismatch");
     }
 
+    function test_getNodeOperatorSummary_exitFreesDepositSlotAtTargetLimit() public assertInvariants {
+        uint256 noId = createNodeOperator(3);
+        module.updateTargetValidatorsLimits(noId, 1, 2);
+        module.obtainDepositData(2, "");
+        assertEq(getNodeOperatorSummary(noId).depositableValidatorsCount, 0);
+        uint256 nonce = module.getNonce();
+
+        module.reportValidatorExited(noId, 0);
+
+        assertEq(module.getNonce(), nonce + 1);
+        assertEq(module.getNodeOperator(noId).totalWithdrawnKeys, 0);
+        assertEq(getNodeOperatorSummary(noId).depositableValidatorsCount, 1);
+        (bytes memory pubkeys, ) = module.obtainDepositData(1, "");
+        assertEq(pubkeys, module.getSigningKeys(noId, 2, 1));
+    }
+
     function test_getNodeOperatorSummary_targetLimitLowerThanVettedKeys() public {
         uint256 noId = createNodeOperator(3);
 
@@ -382,6 +398,30 @@ abstract contract ModuleGetNodeOperatorSummary is ModuleFixtures {
         NodeOperatorSummary memory summary = getNodeOperatorSummary(noId);
         assertEq(summary.targetLimitMode, 2, "targetLimitMode mismatch");
         assertEq(summary.targetValidatorsCount, 2, "targetValidatorsCount mismatch");
+    }
+
+    function test_getNodeOperatorSummary_forcedTargetLimitPersistsUntilWithdrawal() public assertInvariants {
+        uint256 noId = createNodeOperator(3);
+        module.obtainDepositData(3, "");
+        penalize(noId, BOND_SIZE + 100 wei);
+
+        module.reportValidatorExited(noId, 0);
+        module.reportValidatorExited(noId, 1);
+
+        NodeOperatorSummary memory summary = getNodeOperatorSummary(noId);
+        assertEq(summary.targetLimitMode, 2);
+        assertEq(summary.targetValidatorsCount, 1);
+
+        module.reportRegularWithdrawnValidator(
+            WithdrawnValidatorInfo(noId, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE)
+        );
+        module.reportRegularWithdrawnValidator(
+            WithdrawnValidatorInfo(noId, 1, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE)
+        );
+
+        summary = getNodeOperatorSummary(noId);
+        assertEq(summary.targetLimitMode, 0);
+        assertEq(summary.targetValidatorsCount, 0);
     }
 
     function test_getNodeOperatorSummary_noTargetLimitDueToUnbondedNonDeposited() public {

@@ -29,7 +29,7 @@ contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
 
 contract ModuleDeploymentTest is DeploymentBaseTest {
     function test_state_onlyFull() public view {
-        assertEq(module.getInitializedVersion(), 3);
+        assertEq(module.getInitializedVersion(), 4);
         assertEq(module.getNodeOperatorDepositInfoToUpdateCount(), 0);
     }
 

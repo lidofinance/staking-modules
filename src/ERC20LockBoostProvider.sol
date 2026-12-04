@@ -158,13 +158,13 @@ contract ERC20LockBoostProvider is IERC20LockBoostProvider, StepwiseWeightBoost 
         emit LockPeriodSet(lockPeriod);
     }
 
-    /// @dev The lock only backs allocation weight, so it can be released early once the operator is
-    ///      outside any group and has neither active nor depositable validators.
+    /// @dev The lock backs allocation weight. An operator outside any group can withdraw early once
+    ///      all deposited keys have a recorded exit and there are no depositable validators.
     function _isEarlyWithdrawalAllowed(uint256 nodeOperatorId) internal view returns (bool) {
         if (META_REGISTRY.getNodeOperatorGroupId(nodeOperatorId) != 0) return false;
 
         NodeOperator memory no = MODULE.getNodeOperator(nodeOperatorId);
-        return no.totalDepositedKeys == no.totalWithdrawnKeys && no.depositableValidatorsCount == 0;
+        return no.totalDepositedKeys == no.totalExitedKeys && no.depositableValidatorsCount == 0;
     }
 
     function _isValidStep(Step calldata step) internal pure override returns (bool) {

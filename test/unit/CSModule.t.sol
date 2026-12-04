@@ -13,7 +13,7 @@ import { Strings } from "@openzeppelin/contracts/utils/Strings.sol";
 import { Batch } from "src/lib/DepositQueueLib.sol";
 import { CSModule } from "src/CSModule.sol";
 import { IBondCurve } from "src/interfaces/IBondCurve.sol";
-import { IBaseModule, NodeOperator, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
+import { IBaseModule, KeyStatus, NodeOperator, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
 import { ExitPenaltyInfo, MarkedUint248 } from "src/interfaces/IExitPenalties.sol";
 import { ITopUpQueueLib } from "src/lib/TopUpQueueLib.sol";
 import { ICSModule } from "src/interfaces/ICSModule.sol";
@@ -356,50 +356,7 @@ contract CsmInitialize is CSMCommon {
         assertTrue(csm.hasRole(csm.DEFAULT_ADMIN_ROLE(), address(this)));
         assertEq(csm.getRoleMemberCount(csm.DEFAULT_ADMIN_ROLE()), 1);
         assertTrue(csm.isPaused());
-        assertEq(csm.getInitializedVersion(), 3);
-    }
-
-    function test_finalizeUpgradeV3_ClearsFreeSlotsAndDisablesTopUpQueue() public {
-        CSModule csm = new CSModule({
-            moduleType: "community-staking-module",
-            lidoLocator: address(locator),
-            parametersRegistry: address(parametersRegistry),
-            accounting: address(accounting),
-            exitPenalties: address(exitPenalties)
-        });
-
-        _enableInitializers(address(csm));
-
-        bytes32 slot1 = bytes32(uint256(1));
-        vm.store(address(csm), slot1, bytes32(uint256(1)));
-
-        csm.finalizeUpgradeV3();
-
-        assertEq(vm.load(address(csm), slot1), bytes32(0));
-
-        (bool active, uint256 limit, uint256 length, uint256 head) = csm.getTopUpQueue();
-        assertFalse(active);
-        assertEq(limit, 0);
-        assertEq(length, 0);
-        assertEq(head, 0);
-        assertEq(csm.getInitializedVersion(), 3);
-    }
-
-    function test_finalizeUpgradeV3_RevertWhen_calledTwice() public {
-        CSModule csm = new CSModule({
-            moduleType: "community-staking-module",
-            lidoLocator: address(locator),
-            parametersRegistry: address(parametersRegistry),
-            accounting: address(accounting),
-            exitPenalties: address(exitPenalties)
-        });
-
-        _enableInitializers(address(csm));
-
-        csm.finalizeUpgradeV3();
-
-        vm.expectRevert(Initializable.InvalidInitialization.selector);
-        csm.finalizeUpgradeV3();
+        assertEq(csm.getInitializedVersion(), 4);
     }
 
     function test_initialize_RevertWhen_ZeroAdminAddress() public {
@@ -762,7 +719,6 @@ contract CSMTopUpQueue is CSMCommon {
         assertEq(_getTopUpQueueCapacity(), 0);
         csm.allocateDeposits({
             maxDepositAmount: 0,
-            pubkeys: BytesArr(csm.getSigningKeys(0, 0, 1)),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(0)
@@ -801,12 +757,19 @@ contract CSMTopUpQueue is CSMCommon {
         csm.initialize({ admin: address(this), topUpQueueLimit: 0 });
 
         vm.expectRevert(ICSModule.TopUpQueueDisabled.selector);
-        csm.allocateDeposits(0, new bytes[](0), UintArr(), UintArr(), UintArr());
+        csm.allocateDeposits(0, UintArr(), UintArr(), UintArr());
     }
 
     function test_topUp_nonceDoesNotChangeWhenNoKeysProvided() public {
         uint256 nonceBefore = csm.getNonce();
-        csm.allocateDeposits(0, new bytes[](0), UintArr(), UintArr(), UintArr());
+        (bytes[] memory pubkeys, uint256[] memory allocations) = csm.allocateDeposits(
+            0,
+            UintArr(),
+            UintArr(),
+            UintArr()
+        );
+        assertEq(pubkeys.length, 0);
+        assertEq(allocations.length, 0);
         assertEq(csm.getNonce(), nonceBefore);
     }
 
@@ -816,16 +779,16 @@ contract CSMTopUpQueue is CSMCommon {
 
         assertEq(_getTopUpQueueLength(), 3);
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes[] memory pubkeys = BytesArr(slice(packedPubkeys, 0 * 48, 48), slice(packedPubkeys, 1 * 48, 48));
-        uint256[] memory allocations = csm.allocateDeposits({
+        (bytes[] memory pubkeys, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 10 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(6 ether, 6 ether)
         });
 
+        assertEq(pubkeys.length, 2);
+        assertEq(pubkeys[0], csm.getSigningKeys(0, 0, 1));
+        assertEq(pubkeys[1], csm.getSigningKeys(0, 1, 1));
         assertEq(_getTopUpQueueLength(), 2);
         assertEq(allocations, UintArr(6 ether, 4 ether));
         assertEq(module.getTotalModuleStake(), 3 * ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether);
@@ -847,11 +810,8 @@ contract CSMTopUpQueue is CSMCommon {
 
         csm.updateTargetValidatorsLimits(0, 1, 4);
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes[] memory pubkeys = BytesArr(slice(packedPubkeys, 0 * 48, 48), slice(packedPubkeys, 1 * 48, 48));
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 6 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(4 ether, 2 ether)
@@ -877,11 +837,8 @@ contract CSMTopUpQueue is CSMCommon {
 
         assertEq(_getTopUpQueueLength(), 3);
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes[] memory pubkeys = BytesArr(slice(packedPubkeys, 0 * 48, 48), slice(packedPubkeys, 1 * 48, 48));
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 4 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(2 ether, 2 ether)
@@ -908,11 +865,8 @@ contract CSMTopUpQueue is CSMCommon {
 
         assertEq(_getTopUpQueueLength(), 2);
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes[] memory pubkeys = BytesArr(slice(packedPubkeys, 0 * 48, 48), slice(packedPubkeys, 1 * 48, 48));
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 2 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(2 ether, 0)
@@ -929,11 +883,8 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(2);
         csm.obtainDepositData(2, "");
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes[] memory pubkeys = BytesArr(slice(packedPubkeys, 0 * 48, 48), slice(packedPubkeys, 1 * 48, 48));
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 2 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(2 ether - 1 gwei, 2 ether)
@@ -949,10 +900,8 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(1);
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 5000 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(5000 ether)
@@ -971,13 +920,8 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(2);
         csm.obtainDepositData(2, "");
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes memory key0 = slice(packedPubkeys, 0, 48);
-        bytes memory key1 = slice(packedPubkeys, 48, 48);
-
         csm.allocateDeposits({
             maxDepositAmount: 2 ether,
-            pubkeys: BytesArr(key0),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(2 ether)
@@ -992,9 +936,8 @@ contract CSMTopUpQueue is CSMCommon {
 
         csm.rewindTopUpQueue(0);
 
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 4 ether,
-            pubkeys: BytesArr(key0, key1),
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(4 ether, 4 ether)
@@ -1011,18 +954,13 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(2);
         csm.obtainDepositData(2, "");
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes memory key0 = slice(packedPubkeys, 0, 48);
-        bytes memory key1 = slice(packedPubkeys, 48, 48);
-
         // Slashed keys must not receive new top-ups even though the top-up queue still references them.
         csm.reportValidatorSlashing(0, 0, 0);
         assertTrue(csm.isValidatorSlashed(0, 0));
         assertEq(_getTopUpQueueLength(), 2);
 
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 4 ether,
-            pubkeys: BytesArr(key0, key1),
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(5 ether, 5 ether)
@@ -1043,12 +981,6 @@ contract CSMTopUpQueue is CSMCommon {
         csm.obtainDepositData(4, "");
         withdrawKey(0, 0);
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 3);
-        bytes[] memory pubkeys = new bytes[](4);
-        for (uint256 i; i < 3; ++i) {
-            pubkeys[i] = slice(packedPubkeys, i * 48, 48);
-        }
-        pubkeys[3] = csm.getSigningKeys(1, 0, 1);
         uint256[] memory keyIndices = new uint256[](4);
         uint256[] memory operatorIds = new uint256[](4);
         uint256[] memory topUpLimits = new uint256[](4);
@@ -1063,7 +995,7 @@ contract CSMTopUpQueue is CSMCommon {
 
         // Soft limit equal to the 2 non-withdrawn keys.
         csm.updateTargetValidatorsLimits(0, 1, 2);
-        uint256[] memory allocations = csm.allocateDeposits(8 ether, pubkeys, keyIndices, operatorIds, topUpLimits);
+        (, uint256[] memory allocations) = csm.allocateDeposits(8 ether, keyIndices, operatorIds, topUpLimits);
         assertEq(allocations, expected);
         assertEq(csm.getKeyAllocatedBalances(0, 0, 3), UintArr(0, 0, 0));
         assertEq(_getTopUpQueueLength(), 0);
@@ -1072,9 +1004,26 @@ contract CSMTopUpQueue is CSMCommon {
 
         // Forced limit below the non-withdrawn keys.
         csm.updateTargetValidatorsLimits(0, 2, 1);
-        allocations = csm.allocateDeposits(8 ether, pubkeys, keyIndices, operatorIds, topUpLimits);
+        (, allocations) = csm.allocateDeposits(8 ether, keyIndices, operatorIds, topUpLimits);
         assertEq(allocations, expected);
         assertEq(csm.getKeyAllocatedBalances(0, 0, 3), UintArr(0, 0, 0));
+        assertEq(_getTopUpQueueLength(), 0);
+    }
+
+    function test_topUp_exitFreesCapacityAtTargetLimit() public {
+        uint256 noId = createNodeOperator(2);
+        csm.updateTargetValidatorsLimits(noId, 1, 2);
+        csm.obtainDepositData(2, "");
+        csm.reportValidatorExited(noId, 0);
+
+        (, uint256[] memory allocations) = csm.allocateDeposits(
+            4 ether,
+            UintArr(0, 1),
+            UintArr(noId, noId),
+            UintArr(4 ether, 4 ether)
+        );
+
+        assertEq(allocations, UintArr(0, 4 ether));
         assertEq(_getTopUpQueueLength(), 0);
     }
 
@@ -1087,10 +1036,8 @@ contract CSMTopUpQueue is CSMCommon {
         assertEq(mode, 2);
         assertLe(target, 2);
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 4 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(4 ether)
@@ -1099,17 +1046,32 @@ contract CSMTopUpQueue is CSMCommon {
         assertEq(allocations, UintArr(4 ether));
     }
 
+    function test_topUp_exitedHeadKeyIsDequeuedAtZeroBudget() public {
+        uint256 noId = createNodeOperator(1);
+        csm.obtainDepositData(1, "");
+        csm.reportValidatorExited(noId, 0);
+
+        (, uint256[] memory allocations) = csm.allocateDeposits({
+            maxDepositAmount: 0,
+            keyIndices: UintArr(0),
+            operatorIds: UintArr(noId),
+            topUpLimits: UintArr(2 ether)
+        });
+
+        assertEq(allocations, UintArr(0));
+        assertEq(_getTopUpQueueLength(), 0);
+        assertFalse(csm.isValidatorWithdrawn(noId, 0));
+    }
+
     function test_topUp_emitsKeyAllocatedBalanceChanged() public {
         createNodeOperator(1);
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
         vm.expectEmit(address(csm));
         emit IBaseModule.KeyAllocatedBalanceChanged(0, 0, 4 ether);
 
         csm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(5 ether)
@@ -1121,10 +1083,6 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(1);
         csm.obtainDepositData(3, "");
 
-        bytes memory packed = csm.getSigningKeys(0, 0, 2);
-        bytes memory key2 = csm.getSigningKeys(1, 0, 1);
-        bytes[] memory pubkeys = BytesArr(slice(packed, 0, 48), slice(packed, 48, 48), key2);
-
         vm.expectEmit(address(csm));
         emit ICSModule.TopUpQueueItemProcessed(0, 0);
         vm.expectEmit(address(csm));
@@ -1134,7 +1092,6 @@ contract CSMTopUpQueue is CSMCommon {
 
         csm.allocateDeposits({
             maxDepositAmount: 6 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1, 0),
             operatorIds: UintArr(0, 0, 1),
             topUpLimits: UintArr(2 ether, 2 ether, 2 ether)
@@ -1145,12 +1102,9 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(1);
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
-
         vm.recordLogs();
         csm.allocateDeposits({
             maxDepositAmount: 2 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(4 ether)
@@ -1166,11 +1120,8 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(1);
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
-
-        uint256[] memory firstAllocations = csm.allocateDeposits({
+        (, uint256[] memory firstAllocations) = csm.allocateDeposits({
             maxDepositAmount: 3 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(4 ether)
@@ -1182,9 +1133,8 @@ contract CSMTopUpQueue is CSMCommon {
         assertEq(module.getTotalModuleStake(), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 2 ether);
         assertEq(module.getNodeOperatorBalance(0), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 2 ether);
 
-        uint256[] memory secondAllocations = csm.allocateDeposits({
+        (, uint256[] memory secondAllocations) = csm.allocateDeposits({
             maxDepositAmount: 2 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(2 ether)
@@ -1207,11 +1157,9 @@ contract CSMTopUpQueue is CSMCommon {
             ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE
         );
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
         vm.recordLogs();
         csm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(5 ether)
@@ -1230,14 +1178,12 @@ contract CSMTopUpQueue is CSMCommon {
         uint256 cap = ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE;
         setKeyConfirmedBalance(0, 0, cap - 2 ether);
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
         vm.expectEmit(address(csm));
         // keyAllocatedBalance is already at cap - 2 ether (set by reportValidatorBalance), allocation adds 2 ether to reach cap
         emit IBaseModule.KeyAllocatedBalanceChanged(0, 0, cap);
 
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(5 ether)
@@ -1252,10 +1198,8 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(1);
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
         csm.allocateDeposits({
             maxDepositAmount: 10 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(10 ether)
@@ -1278,21 +1222,23 @@ contract CSMTopUpQueue is CSMCommon {
         assertEq(accounting.getBond(0), bondBefore - 2 ether);
     }
 
-    function test_topUp_nonceIncrementsWhenKeysProvided() public {
+    function test_topUp_zeroBudgetReturnsKeyAndDequeuesZeroLimit() public {
         createNodeOperator(1);
         csm.obtainDepositData(1, "");
 
         uint256 nonceBefore = csm.getNonce();
 
-        bytes memory keys = csm.getSigningKeys(0, 0, 1);
-        csm.allocateDeposits({
+        (bytes[] memory pubkeys, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 0,
-            pubkeys: BytesArr(keys),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(0)
         });
 
+        assertEq(pubkeys.length, 1);
+        assertEq(pubkeys[0], csm.getSigningKeys(0, 0, 1));
+        assertEq(allocations, UintArr(0));
+        assertEq(_getTopUpQueueLength(), 0);
         assertEq(csm.getNonce(), nonceBefore + 1);
     }
 
@@ -1300,12 +1246,9 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(2);
         csm.obtainDepositData(2, "");
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
-        bytes[] memory pubkeys = BytesArr(key, key);
         vm.expectRevert(ICSModule.UnexpectedExtraKey.selector);
         csm.allocateDeposits({
             maxDepositAmount: 3 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 0),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(4 ether, 4 ether)
@@ -1317,13 +1260,11 @@ contract CSMTopUpQueue is CSMCommon {
         csm.obtainDepositData(2, "");
 
         bytes memory key = csm.getSigningKeys(0, 1, 1);
-        bytes[] memory pubkeys = BytesArr(key);
 
         // Operator ID mismatch
         vm.expectRevert(ICSModule.InvalidTopUpOrder.selector);
         csm.allocateDeposits({
             maxDepositAmount: 3 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0),
             operatorIds: UintArr(1),
             topUpLimits: UintArr(4 ether)
@@ -1333,17 +1274,7 @@ contract CSMTopUpQueue is CSMCommon {
         vm.expectRevert(ICSModule.InvalidTopUpOrder.selector);
         csm.allocateDeposits({
             maxDepositAmount: 3 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(1),
-            operatorIds: UintArr(0),
-            topUpLimits: UintArr(4 ether)
-        });
-
-        vm.expectRevert(SigningKeys.InvalidSigningKey.selector);
-        csm.allocateDeposits({
-            maxDepositAmount: 3 ether,
-            pubkeys: pubkeys,
-            keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(4 ether)
         });
@@ -1353,15 +1284,9 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(3);
         csm.obtainDepositData(3, "");
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 3);
-        bytes[] memory pubkeys = new bytes[](3);
-        pubkeys[0] = slice(packedPubkeys, 0 * 48, 48);
-        pubkeys[1] = slice(packedPubkeys, 1 * 48, 48);
-        pubkeys[2] = slice(packedPubkeys, 2 * 48, 48);
         vm.expectRevert(ICSModule.UnexpectedExtraKey.selector);
         csm.allocateDeposits({
             maxDepositAmount: 1 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1, 2),
             operatorIds: UintArr(0, 0, 0),
             topUpLimits: UintArr(1 ether, 4 ether, 0)
@@ -1373,28 +1298,10 @@ contract CSMTopUpQueue is CSMCommon {
         csm.obtainDepositData(1, "");
 
         vm.expectRevert(IBaseModule.InvalidInput.selector);
-        csm.allocateDeposits({
-            maxDepositAmount: 1 ether,
-            pubkeys: new bytes[](0),
-            keyIndices: UintArr(0),
-            operatorIds: UintArr(0),
-            topUpLimits: UintArr(1 ether)
-        });
-    }
+        csm.allocateDeposits(0, UintArr(0), UintArr(), UintArr(0));
 
-    function test_topUp_RevertWhen_PubkeyLengthMismatch() public {
-        createNodeOperator(1);
-        csm.obtainDepositData(1, "");
-
-        bytes[] memory pubkeys = BytesArr(new bytes(47));
-        vm.expectRevert(SigningKeys.InvalidSigningKey.selector);
-        csm.allocateDeposits({
-            maxDepositAmount: 1 ether,
-            pubkeys: pubkeys,
-            keyIndices: UintArr(0),
-            operatorIds: UintArr(0),
-            topUpLimits: UintArr(1 ether)
-        });
+        vm.expectRevert(IBaseModule.InvalidInput.selector);
+        csm.allocateDeposits(0, UintArr(0), UintArr(0), UintArr());
     }
 
     function test_topUp_revertWhen_inputKeysExceedQueueLength() public {
@@ -1402,16 +1309,9 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(3);
         csm.obtainDepositData(1, "");
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 3);
-        bytes[] memory pubkeys = new bytes[](3);
-        pubkeys[0] = slice(packedPubkeys, 0 * 48, 48);
-        pubkeys[1] = slice(packedPubkeys, 1 * 48, 48);
-        pubkeys[2] = slice(packedPubkeys, 2 * 48, 48);
-
         vm.expectRevert(IBaseModule.InvalidInput.selector);
         csm.allocateDeposits({
             maxDepositAmount: 10 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1, 2),
             operatorIds: UintArr(0, 0, 0),
             topUpLimits: UintArr(1 ether, 4 ether, 5 ether)
@@ -1449,7 +1349,6 @@ contract CSMTopUpQueue is CSMCommon {
 
         csm.allocateDeposits({
             maxDepositAmount: 3 ether,
-            pubkeys: BytesArr(keys[0], keys[1], keys[2]),
             keyIndices: UintArr(0, 1, 0),
             operatorIds: UintArr(0, 0, 1),
             topUpLimits: UintArr(1 ether, 1 ether, 1 ether)
@@ -1532,11 +1431,8 @@ contract CSMTopUpQueue is CSMCommon {
         csm.obtainDepositData(3, "");
         assertEq(_getTopUpQueueLength(), 3);
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes[] memory pubkeys = BytesArr(slice(packedPubkeys, 0 * 48, 48), slice(packedPubkeys, 1 * 48, 48));
         csm.allocateDeposits({
             maxDepositAmount: 2 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(1 ether, 1 ether)
@@ -2153,9 +2049,14 @@ contract CSMGetNodeOperator is ModuleGetNodeOperator, CSMCommon {}
 
 contract CSMUpdateTargetValidatorsLimits is ModuleUpdateTargetValidatorsLimits, CSMCommon {}
 
-contract CSMUpdateExitedValidatorsCount is ModuleUpdateExitedValidatorsCount, CSMCommon {}
+contract CSMProofBasedExitAccounting is ModuleProofBasedExitAccounting, ModuleUpdateExitedValidatorsCount, CSMCommon {}
 
-contract CSMUnsafeUpdateValidatorsCount is ModuleUnsafeUpdateValidatorsCount, CSMCommon {}
+contract CSM0x02ProofBasedExitAccounting is CSMProofBasedExitAccounting {
+    function setUp() public override {
+        topUpQueueLimit = 3;
+        super.setUp();
+    }
+}
 
 contract CSMReportGeneralDelayedPenalty is ModuleReportGeneralDelayedPenalty, CSMCommon {
     function test_reportGeneralDelayedPenalty_UpdatesDepositableAfterUnlock_EmitsBatchEnqueued()
@@ -2517,10 +2418,8 @@ contract CSMReportValidatorBalance is CSMCommon {
         csm.obtainDepositData(1, "");
 
         // Allocate 20 ether via top-up, setting keyAllocatedBalance to 20 ether.
-        bytes memory key = csm.getSigningKeys(noId, 0, 1);
         csm.allocateDeposits({
             maxDepositAmount: 20 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(20 ether)
@@ -2536,10 +2435,8 @@ contract CSMReportValidatorBalance is CSMCommon {
         uint256 noId = createNodeOperator(1);
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(noId, 0, 1);
         csm.allocateDeposits({
             maxDepositAmount: 20 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(20 ether)
@@ -2598,10 +2495,8 @@ contract CSMTotalModuleStake is CSMCommon {
         csm.obtainDepositData(1, "");
         assertEq(module.getTotalModuleStake(), 32 ether);
 
-        bytes memory key = csm.getSigningKeys(noId, 0, 1);
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(5 ether)
@@ -2617,10 +2512,8 @@ contract CSMTotalModuleStake is CSMCommon {
 
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(noId, 0, 1);
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(5 ether)
@@ -2638,10 +2531,8 @@ contract CSMTotalModuleStake is CSMCommon {
 
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(noId, 0, 1);
         csm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(5 ether)
@@ -2701,7 +2592,7 @@ contract CSMStakingRouterAccessControl is ModuleStakingRouterAccessControl, CSMC
         csm.grantRole(role, actor);
 
         vm.prank(actor);
-        csm.allocateDeposits(0, new bytes[](0), UintArr(), UintArr(), UintArr());
+        csm.allocateDeposits(0, UintArr(), UintArr(), UintArr());
     }
 
     function test_stakingRouterRole_topUps_revert() public {
@@ -2709,7 +2600,7 @@ contract CSMStakingRouterAccessControl is ModuleStakingRouterAccessControl, CSMC
 
         vm.prank(stranger);
         expectRoleRevert(stranger, role);
-        csm.allocateDeposits(0, new bytes[](0), UintArr(), UintArr(), UintArr());
+        csm.allocateDeposits(0, UintArr(), UintArr(), UintArr());
     }
 }
 
@@ -2755,7 +2646,7 @@ contract CSMRecoverERC20 is ModuleRecoverERC20, CSMCommon {}
 
 contract CSMMisc is ModuleMisc, CSMCommon {
     function test_getInitializedVersion() public view override {
-        assertEq(module.getInitializedVersion(), 3);
+        assertEq(module.getInitializedVersion(), 4);
     }
 
     function test_updateDepositInfo_updatesDepositable() public assertInvariants {

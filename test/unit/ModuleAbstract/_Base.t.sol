@@ -200,10 +200,6 @@ abstract contract ModuleFixtures is Test, Fixtures, Utilities, InvariantAsserts 
         module.decreaseVettedSigningKeysCount(_encodeNodeOperatorId(noId), _encodeUint128Value(to));
     }
 
-    function setExited(uint256 noId, uint256 to) internal {
-        module.updateExitedValidatorsCount(_encodeNodeOperatorId(noId), _encodeUint128Value(to));
-    }
-
     function withdrawKey(uint256 noId, uint256 /* keyIndex */) internal {
         WithdrawnValidatorInfo memory withdrawalsInfo = WithdrawnValidatorInfo({
             nodeOperatorId: noId,
