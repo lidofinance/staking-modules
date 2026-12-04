@@ -46,7 +46,8 @@ contract ParametersRegistryBaseTest is Test, Utilities, Fixtures {
             defaultAllowedExitDelay: 1 days,
             defaultExitDelayFee: 0.05 ether,
             defaultMaxElWithdrawalRequestFee: 0.1 ether,
-            defaultSlashingPenalty: 1 ether
+            defaultSlashingPenalty: 1 ether,
+            defaultLivenessThreshold: 2500
         });
     }
 }
@@ -101,6 +102,8 @@ contract ParametersRegistryInitTest is ParametersRegistryBaseTest {
         emit IParametersRegistry.DefaultExitDelayFeeSet(defaultInitData.defaultExitDelayFee);
         vm.expectEmit(address(parametersRegistry));
         emit IParametersRegistry.DefaultMaxElWithdrawalRequestFeeSet(defaultInitData.defaultMaxElWithdrawalRequestFee);
+        vm.expectEmit(address(parametersRegistry));
+        emit IParametersRegistry.DefaultLivenessThresholdSet(defaultInitData.defaultLivenessThreshold);
 
         parametersRegistry.initialize(admin, defaultInitData);
 
@@ -140,24 +143,35 @@ contract ParametersRegistryInitTest is ParametersRegistryBaseTest {
             parametersRegistry.defaultMaxElWithdrawalRequestFee(),
             defaultInitData.defaultMaxElWithdrawalRequestFee
         );
+        assertEq(parametersRegistry.defaultLivenessThreshold(), defaultInitData.defaultLivenessThreshold);
         assertEq(parametersRegistry.getInitializedVersion(), 4);
     }
 
     function test_finalizeUpgradeV4() public {
         _enableInitializers(address(parametersRegistry));
 
-        parametersRegistry.finalizeUpgradeV4(1 ether);
+        vm.expectEmit(address(parametersRegistry));
+        emit IParametersRegistry.DefaultLivenessThresholdSet(2500);
+        parametersRegistry.finalizeUpgradeV4(1 ether, 2500);
 
         assertEq(parametersRegistry.defaultSlashingPenalty(), 1 ether);
+        assertEq(parametersRegistry.defaultLivenessThreshold(), 2500);
         assertEq(parametersRegistry.getInitializedVersion(), 4);
     }
 
     function test_finalizeUpgradeV4_RevertWhen_calledTwice() public {
         _enableInitializers(address(parametersRegistry));
-        parametersRegistry.finalizeUpgradeV4(1 ether);
+        parametersRegistry.finalizeUpgradeV4(1 ether, 2500);
 
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        parametersRegistry.finalizeUpgradeV4(1 ether);
+        parametersRegistry.finalizeUpgradeV4(1 ether, 2500);
+    }
+
+    function test_finalizeUpgradeV4_RevertWhen_InvalidLivenessThreshold() public {
+        _enableInitializers(address(parametersRegistry));
+
+        vm.expectRevert(IParametersRegistry.InvalidLivenessThreshold.selector);
+        parametersRegistry.finalizeUpgradeV4(1 ether, 10001);
     }
 
     function test_initialize_RevertWhen_ZeroAdminAddress() public {
@@ -254,6 +268,17 @@ contract ParametersRegistryInitTest is ParametersRegistryBaseTest {
         customInitData.defaultSyncWeight = 0;
 
         vm.expectRevert(IParametersRegistry.InvalidPerformanceCoefficients.selector);
+        parametersRegistry.initialize(admin, customInitData);
+    }
+
+    function test_initialize_RevertWhen_InvalidDefaultLivenessThreshold() public {
+        _enableInitializers(address(parametersRegistry));
+
+        IParametersRegistry.InitializationData memory customInitData = defaultInitData;
+
+        customInitData.defaultLivenessThreshold = 10001;
+
+        vm.expectRevert(IParametersRegistry.InvalidLivenessThreshold.selector);
         parametersRegistry.initialize(admin, customInitData);
     }
 }
@@ -1500,7 +1525,7 @@ contract ParametersRegistryBadPerformancePenaltyTest is ParametersRegistryBaseTe
     }
 }
 
-contract ParametersRegistrySlashingPenaltyTest is ParametersRegistryBaseTestInitialized, ParametersTest {
+contract ParametersRegistrySlashingPenaltyTest is ParametersRegistryBaseTestInitialized {
     uint256 internal constant PENALTY = 2 ether;
 
     function setUp() public virtual override {
@@ -1510,60 +1535,82 @@ contract ParametersRegistrySlashingPenaltyTest is ParametersRegistryBaseTestInit
         vm.stopPrank();
     }
 
-    function test_setDefault() public override {
-        _test_set_default(roleMember);
-    }
-
-    function test_setDefault_FromRoleAdmin() public override {
+    function test_setDefault() public {
         _test_set_default(admin);
     }
 
-    function test_setDefault_RevertWhen_noRole() public override {
-        bytes32 role = parametersRegistry.MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE();
+    function test_setDefault_RevertWhen_noRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
         expectRoleRevert(stranger, role);
         vm.prank(stranger);
         parametersRegistry.setDefaultSlashingPenalty(PENALTY);
     }
 
-    function test_set() public override {
-        _test_set(roleMember);
+    function test_setDefault_RevertWhen_generalPenaltiesRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
+        expectRoleRevert(roleMember, role);
+        vm.prank(roleMember);
+        parametersRegistry.setDefaultSlashingPenalty(PENALTY);
     }
 
-    function test_set_FromRoleAdmin() public override {
+    function test_setDefault_RevertWhen_curveParametersRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
+        expectRoleRevert(curveRoleMember, role);
+        vm.prank(curveRoleMember);
+        parametersRegistry.setDefaultSlashingPenalty(PENALTY);
+    }
+
+    function test_set() public {
         _test_set(admin);
     }
 
-    function test_set_FromCurveRoleMember() public {
-        _test_set(curveRoleMember);
-    }
-
-    function test_set_RevertWhen_noRole() public override {
-        bytes32 role = parametersRegistry.MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE();
+    function test_set_RevertWhen_noRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
         expectRoleRevert(stranger, role);
         vm.prank(stranger);
         parametersRegistry.setSlashingPenalty(1, PENALTY);
     }
 
-    function test_unset() public override {
-        _test_unset(roleMember);
+    function test_set_RevertWhen_generalPenaltiesRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
+        expectRoleRevert(roleMember, role);
+        vm.prank(roleMember);
+        parametersRegistry.setSlashingPenalty(1, PENALTY);
     }
 
-    function test_unset_FromRoleAdmin() public override {
+    function test_set_RevertWhen_curveParametersRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
+        expectRoleRevert(curveRoleMember, role);
+        vm.prank(curveRoleMember);
+        parametersRegistry.setSlashingPenalty(1, PENALTY);
+    }
+
+    function test_unset() public {
         _test_unset(admin);
     }
 
-    function test_unset_FromCurveRoleMember() public {
-        _test_unset(curveRoleMember);
-    }
-
-    function test_unset_RevertWhen_noRole() public override {
-        bytes32 role = parametersRegistry.MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE();
+    function test_unset_RevertWhen_noRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
         expectRoleRevert(stranger, role);
         vm.prank(stranger);
         parametersRegistry.unsetSlashingPenalty(1);
     }
 
-    function test_get_usualData() public override {
+    function test_unset_RevertWhen_generalPenaltiesRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
+        expectRoleRevert(roleMember, role);
+        vm.prank(roleMember);
+        parametersRegistry.unsetSlashingPenalty(1);
+    }
+
+    function test_unset_RevertWhen_curveParametersRole() public {
+        bytes32 role = parametersRegistry.DEFAULT_ADMIN_ROLE();
+        expectRoleRevert(curveRoleMember, role);
+        vm.prank(curveRoleMember);
+        parametersRegistry.unsetSlashingPenalty(1);
+    }
+
+    function test_get_usualData() public {
         uint256 curveId = 1;
 
         vm.prank(admin);
@@ -1572,7 +1619,7 @@ contract ParametersRegistrySlashingPenaltyTest is ParametersRegistryBaseTestInit
         assertEq(parametersRegistry.getSlashingPenalty(curveId), PENALTY);
     }
 
-    function test_get_defaultData() public view override {
+    function test_get_defaultData() public view {
         assertEq(parametersRegistry.getSlashingPenalty(10), defaultInitData.defaultSlashingPenalty);
     }
 
@@ -1650,6 +1697,159 @@ contract ParametersRegistrySlashingPenaltyTest is ParametersRegistryBaseTestInit
         parametersRegistry.unsetSlashingPenalty(curveId);
 
         assertEq(parametersRegistry.getSlashingPenalty(curveId), defaultInitData.defaultSlashingPenalty);
+    }
+}
+
+contract ParametersRegistryLivenessThresholdTest is ParametersRegistryBaseTestInitialized, ParametersTest {
+    function setUp() public virtual override {
+        super.setUp();
+        vm.startPrank(admin);
+        parametersRegistry.grantRole(parametersRegistry.MANAGE_PERFORMANCE_PARAMETERS_ROLE(), roleMember);
+        vm.stopPrank();
+    }
+
+    function test_setDefault() public override {
+        _test_set_default(roleMember);
+    }
+
+    function test_setDefault_FromRoleAdmin() public override {
+        _test_set_default(admin);
+    }
+
+    function test_setDefault_RevertWhen_noRole() public override {
+        uint256 threshold = 3000;
+
+        bytes32 role = parametersRegistry.MANAGE_PERFORMANCE_PARAMETERS_ROLE();
+        expectRoleRevert(stranger, role);
+        vm.prank(stranger);
+        parametersRegistry.setDefaultLivenessThreshold(threshold);
+    }
+
+    function test_set() public override {
+        _test_set(roleMember);
+    }
+
+    function test_set_FromRoleAdmin() public override {
+        _test_set(admin);
+    }
+
+    function test_set_FromCurveRoleMember() public {
+        _test_set(curveRoleMember);
+    }
+
+    function test_set_RevertWhen_noRole() public override {
+        uint256 curveId = 1;
+        uint256 threshold = 3000;
+
+        bytes32 role = parametersRegistry.MANAGE_PERFORMANCE_PARAMETERS_ROLE();
+        expectRoleRevert(stranger, role);
+        vm.prank(stranger);
+        parametersRegistry.setLivenessThreshold(curveId, threshold);
+    }
+
+    function test_unset() public override {
+        _test_unset(roleMember);
+    }
+
+    function test_unset_FromRoleAdmin() public override {
+        _test_unset(admin);
+    }
+
+    function test_unset_FromCurveRoleMember() public {
+        _test_unset(curveRoleMember);
+    }
+
+    function test_unset_RevertWhen_noRole() public override {
+        uint256 curveId = 1;
+
+        bytes32 role = parametersRegistry.MANAGE_PERFORMANCE_PARAMETERS_ROLE();
+        expectRoleRevert(stranger, role);
+        vm.prank(stranger);
+        parametersRegistry.unsetLivenessThreshold(curveId);
+    }
+
+    function test_get_usualData() public override {
+        uint256 curveId = 1;
+        uint256 expectedThreshold = 3000;
+
+        vm.prank(admin);
+        parametersRegistry.setLivenessThreshold(curveId, expectedThreshold);
+
+        uint256 threshold = parametersRegistry.getLivenessThreshold(curveId);
+
+        assertEq(threshold, expectedThreshold);
+    }
+
+    function test_get_defaultData() public view override {
+        uint256 curveId = 10;
+        uint256 threshold = parametersRegistry.getLivenessThreshold(curveId);
+
+        assertEq(threshold, defaultInitData.defaultLivenessThreshold);
+    }
+
+    function test_set_zeroOverridesDefault() public {
+        uint256 curveId = 1;
+
+        vm.prank(admin);
+        parametersRegistry.setLivenessThreshold(curveId, 0);
+
+        assertEq(parametersRegistry.getLivenessThreshold(curveId), 0);
+    }
+
+    function test_setDefault_RevertWhen_InvalidThreshold() public {
+        vm.expectRevert(IParametersRegistry.InvalidLivenessThreshold.selector);
+        vm.prank(admin);
+        parametersRegistry.setDefaultLivenessThreshold(10001);
+    }
+
+    function test_set_RevertWhen_InvalidThreshold() public {
+        vm.expectRevert(IParametersRegistry.InvalidLivenessThreshold.selector);
+        vm.prank(admin);
+        parametersRegistry.setLivenessThreshold(1, 10001);
+    }
+
+    function _test_set_default(address from) internal {
+        uint256 threshold = 3000;
+
+        vm.expectEmit(address(parametersRegistry));
+        emit IParametersRegistry.DefaultLivenessThresholdSet(threshold);
+        vm.prank(from);
+        parametersRegistry.setDefaultLivenessThreshold(threshold);
+
+        assertEq(parametersRegistry.defaultLivenessThreshold(), threshold);
+    }
+
+    function _test_set(address from) internal {
+        uint256 curveId = 1;
+        uint256 threshold = 3000;
+
+        vm.expectEmit(address(parametersRegistry));
+        emit IParametersRegistry.LivenessThresholdSet(curveId, threshold);
+        vm.prank(from);
+        parametersRegistry.setLivenessThreshold(curveId, threshold);
+
+        assertEq(parametersRegistry.getLivenessThreshold(curveId), threshold);
+    }
+
+    function _test_unset(address from) internal {
+        uint256 curveId = 1;
+        uint256 expectedThreshold = 3000;
+
+        vm.prank(from);
+        parametersRegistry.setLivenessThreshold(curveId, expectedThreshold);
+
+        uint256 threshold = parametersRegistry.getLivenessThreshold(curveId);
+
+        assertEq(threshold, expectedThreshold);
+
+        vm.expectEmit(address(parametersRegistry));
+        emit IParametersRegistry.LivenessThresholdUnset(curveId);
+        vm.prank(from);
+        parametersRegistry.unsetLivenessThreshold(curveId);
+
+        threshold = parametersRegistry.getLivenessThreshold(curveId);
+
+        assertEq(threshold, defaultInitData.defaultLivenessThreshold);
     }
 }
 
@@ -2446,6 +2646,7 @@ contract ParametersRegistryCurveParametersTest is ParametersRegistryBaseTestInit
         assertEq(p.exitDelayFee, defaultInitData.defaultExitDelayFee);
         assertEq(p.maxElWithdrawalRequestFee, defaultInitData.defaultMaxElWithdrawalRequestFee);
         assertEq(p.slashingPenalty, defaultInitData.defaultSlashingPenalty);
+        assertEq(p.livenessThreshold, defaultInitData.defaultLivenessThreshold);
 
         _assertConsistency(CURVE_ID);
     }
@@ -2483,6 +2684,7 @@ contract ParametersRegistryCurveParametersTest is ParametersRegistryBaseTestInit
         assertEq(p.exitDelayFee, 0.2 ether);
         assertEq(p.maxElWithdrawalRequestFee, 0.3 ether);
         assertEq(p.slashingPenalty, 4 ether);
+        assertEq(p.livenessThreshold, 3000);
 
         _assertConsistency(CURVE_ID);
     }
@@ -2514,6 +2716,7 @@ contract ParametersRegistryCurveParametersTest is ParametersRegistryBaseTestInit
         parametersRegistry.setExitDelayFee(CURVE_ID, 0.2 ether);
         parametersRegistry.setMaxElWithdrawalRequestFee(CURVE_ID, 0.3 ether);
         parametersRegistry.setSlashingPenalty(CURVE_ID, 4 ether);
+        parametersRegistry.setLivenessThreshold(CURVE_ID, 3000);
         vm.stopPrank();
     }
 
@@ -2562,5 +2765,6 @@ contract ParametersRegistryCurveParametersTest is ParametersRegistryBaseTestInit
         assertEq(p.exitDelayFee, parametersRegistry.getExitDelayFee(curveId));
         assertEq(p.maxElWithdrawalRequestFee, parametersRegistry.getMaxElWithdrawalRequestFee(curveId));
         assertEq(p.slashingPenalty, parametersRegistry.getSlashingPenalty(curveId));
+        assertEq(p.livenessThreshold, parametersRegistry.getLivenessThreshold(curveId));
     }
 }

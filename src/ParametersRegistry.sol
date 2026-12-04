@@ -83,6 +83,9 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     uint256 public defaultSlashingPenalty;
     mapping(uint256 => MarkedUint248) internal _slashingPenalties;
 
+    uint256 public defaultLivenessThreshold;
+    mapping(uint256 curveId => MarkedUint248) internal _livenessThresholds;
+
     modifier onlyRoleMemberOrAdmin(bytes32 role) {
         _onlyRoleMemberOrAdmin(role);
         _;
@@ -123,6 +126,7 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
         _setDefaultExitDelayFee(data.defaultExitDelayFee);
         _setDefaultMaxElWithdrawalRequestFee(data.defaultMaxElWithdrawalRequestFee);
         _setDefaultSlashingPenalty(data.defaultSlashingPenalty);
+        _setDefaultLivenessThreshold(data.defaultLivenessThreshold);
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
     }
@@ -131,8 +135,13 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     ///      deployment. If the version 4 contract is deployed from scratch, the `initialize` method should be used instead.
     ///      To prevent possible frontrun this method should strictly be called in the same TX as the upgrade transaction and should not be called separately.
     /// @param slashingPenalty Value to be set as default for the slashing penalty
-    function finalizeUpgradeV4(uint256 slashingPenalty) external reinitializer(INITIALIZED_VERSION) {
+    /// @param livenessThreshold Value to be set as default for the liveness threshold
+    function finalizeUpgradeV4(
+        uint256 slashingPenalty,
+        uint256 livenessThreshold
+    ) external reinitializer(INITIALIZED_VERSION) {
         _setDefaultSlashingPenalty(slashingPenalty);
+        _setDefaultLivenessThreshold(livenessThreshold);
     }
 
     ////////////////////////////////////////////////////////////////////////////////
@@ -222,10 +231,15 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     }
 
     /// @inheritdoc IParametersRegistry
-    function setDefaultSlashingPenalty(
-        uint256 penalty
-    ) external onlyRoleMemberOrAdmin(MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE) {
+    function setDefaultSlashingPenalty(uint256 penalty) external onlyRole(DEFAULT_ADMIN_ROLE) {
         _setDefaultSlashingPenalty(penalty);
+    }
+
+    /// @inheritdoc IParametersRegistry
+    function setDefaultLivenessThreshold(
+        uint256 threshold
+    ) external onlyRoleMemberOrAdmin(MANAGE_PERFORMANCE_PARAMETERS_ROLE) {
+        _setDefaultLivenessThreshold(threshold);
     }
 
     ////////////////////////////////////////////////////////////////////////////////
@@ -363,13 +377,20 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     }
 
     /// @inheritdoc IParametersRegistry
-    function setSlashingPenalty(
-        uint256 curveId,
-        uint256 penalty
-    ) external onlyRoleMemberOrCurveParametersRoleOrAdmin(MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE) {
+    function setSlashingPenalty(uint256 curveId, uint256 penalty) external onlyRole(DEFAULT_ADMIN_ROLE) {
         _validateSlashingPenalty(penalty);
         _slashingPenalties[curveId] = MarkedUint248(penalty.toUint248(), true);
         emit SlashingPenaltySet(curveId, penalty);
+    }
+
+    /// @inheritdoc IParametersRegistry
+    function setLivenessThreshold(
+        uint256 curveId,
+        uint256 threshold
+    ) external onlyRoleMemberOrCurveParametersRoleOrAdmin(MANAGE_PERFORMANCE_PARAMETERS_ROLE) {
+        _validateLivenessThreshold(threshold);
+        _livenessThresholds[curveId] = MarkedUint248(threshold.toUint248(), true);
+        emit LivenessThresholdSet(curveId, threshold);
     }
 
     ////////////////////////////////////////////////////////////////////////////////
@@ -473,11 +494,17 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     }
 
     /// @inheritdoc IParametersRegistry
-    function unsetSlashingPenalty(
-        uint256 curveId
-    ) external onlyRoleMemberOrCurveParametersRoleOrAdmin(MANAGE_GENERAL_PENALTIES_AND_CHARGES_ROLE) {
+    function unsetSlashingPenalty(uint256 curveId) external onlyRole(DEFAULT_ADMIN_ROLE) {
         delete _slashingPenalties[curveId];
         emit SlashingPenaltyUnset(curveId);
+    }
+
+    /// @inheritdoc IParametersRegistry
+    function unsetLivenessThreshold(
+        uint256 curveId
+    ) external onlyRoleMemberOrCurveParametersRoleOrAdmin(MANAGE_PERFORMANCE_PARAMETERS_ROLE) {
+        delete _livenessThresholds[curveId];
+        emit LivenessThresholdUnset(curveId);
     }
 
     ////////////////////////////////////////////////////////////////////////////////
@@ -552,6 +579,11 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     }
 
     /// @inheritdoc IParametersRegistry
+    function getLivenessThreshold(uint256 curveId) external view returns (uint256 threshold) {
+        return _getLivenessThreshold(curveId);
+    }
+
+    /// @inheritdoc IParametersRegistry
     function getCurveParameters(uint256 curveId) external view returns (CurveParameters memory params) {
         params.keyRemovalCharge = _getKeyRemovalCharge(curveId);
         params.generalDelayedPenaltyAdditionalFine = _getGeneralDelayedPenaltyAdditionalFine(curveId);
@@ -566,6 +598,7 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
         params.exitDelayFee = _getExitDelayFee(curveId);
         params.maxElWithdrawalRequestFee = _getMaxElWithdrawalRequestFee(curveId);
         params.slashingPenalty = _getSlashingPenalty(curveId);
+        params.livenessThreshold = _getLivenessThreshold(curveId);
     }
 
     /// @inheritdoc IParametersRegistry
@@ -659,6 +692,12 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
         emit DefaultSlashingPenaltySet(penalty);
     }
 
+    function _setDefaultLivenessThreshold(uint256 threshold) internal {
+        _validateLivenessThreshold(threshold);
+        defaultLivenessThreshold = threshold;
+        emit DefaultLivenessThresholdSet(threshold);
+    }
+
     function _getKeyRemovalCharge(uint256 curveId) internal view returns (uint256) {
         MarkedUint248 storage data = _keyRemovalCharges[curveId];
         return data.isValue ? data.value : defaultKeyRemovalCharge;
@@ -739,6 +778,11 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
         return data.isValue ? data.value : defaultSlashingPenalty;
     }
 
+    function _getLivenessThreshold(uint256 curveId) internal view returns (uint256) {
+        MarkedUint248 storage data = _livenessThresholds[curveId];
+        return data.isValue ? data.value : defaultLivenessThreshold;
+    }
+
     function _onlyRoleMemberOrAdmin(bytes32 role) internal view {
         address sender = msg.sender;
         if (!(hasRole(role, sender) || hasRole(getRoleAdmin(role), sender))) {
@@ -771,6 +815,10 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     /// @dev The upper bound keeps the penalty scaling by the slashed key balance overflow-free.
     function _validateSlashingPenalty(uint256 penalty) internal pure {
         if (penalty == 0 || penalty > type(uint128).max) revert InvalidSlashingPenalty();
+    }
+
+    function _validateLivenessThreshold(uint256 threshold) internal pure {
+        if (threshold > MAX_BP) revert InvalidLivenessThreshold();
     }
 
     function _validatePerformanceCoefficients(

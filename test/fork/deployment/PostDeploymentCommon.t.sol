@@ -23,6 +23,7 @@ import { Versioned } from "../../../src/lib/utils/Versioned.sol";
 contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
     CommonDeployParams internal deployParams;
     uint256 internal defaultSlashingPenalty;
+    uint256 internal defaultLivenessThreshold;
     uint256 expectedModuleScratchNonce;
     uint256 expectedModuleScratchNonceFromGates;
     uint256 expectedModuleScratchNonceFromWeightBoostProviders;
@@ -34,11 +35,14 @@ contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
         initializeFromDeployment();
         string memory config = vm.readFile(env.DEPLOY_CONFIG);
         deployParams = parseCommonDeployParams(config);
-        string memory penaltyKey = moduleType == ModuleType.Curated
-            ? ".CuratedDeployParams.defaultSlashingPenalty"
-            : ".DeployParams.defaultSlashingPenalty";
+        string memory paramsKey = moduleType == ModuleType.Curated ? ".CuratedDeployParams" : ".DeployParams";
+        string memory penaltyKey = string.concat(paramsKey, ".defaultSlashingPenalty");
         if (vm.keyExistsJson(config, penaltyKey)) {
             defaultSlashingPenalty = vm.parseJsonUint(config, penaltyKey);
+        }
+        string memory thresholdKey = string.concat(paramsKey, ".defaultLivenessThresholdBP");
+        if (vm.keyExistsJson(config, thresholdKey)) {
+            defaultLivenessThreshold = vm.parseJsonUint(config, thresholdKey);
         }
 
         if (moduleType == ModuleType.Curated) {
@@ -520,7 +524,8 @@ contract ParametersRegistryDeploymentTest is DeploymentBaseTest {
                 defaultAllowedExitDelay: deployParams.defaultAllowedExitDelay,
                 defaultExitDelayFee: deployParams.defaultExitDelayFee,
                 defaultMaxElWithdrawalRequestFee: deployParams.defaultMaxElWithdrawalRequestFee,
-                defaultSlashingPenalty: defaultSlashingPenalty
+                defaultSlashingPenalty: defaultSlashingPenalty,
+                defaultLivenessThreshold: defaultLivenessThreshold
             });
     }
 }
