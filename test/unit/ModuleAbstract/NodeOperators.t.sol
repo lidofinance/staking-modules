@@ -202,6 +202,18 @@ abstract contract ModuleGetNodeOperatorNonWithdrawnKeys is ModuleFixtures {
     }
 }
 
+abstract contract ModuleGetNodeOperatorTotalDepositedKeys is ModuleFixtures {
+    function test_getNodeOperatorTotalDepositedKeys() public assertInvariants {
+        uint256 noId = createNodeOperator(3);
+        module.obtainDepositData(2, "");
+        assertEq(module.getNodeOperatorTotalDepositedKeys(noId), 2);
+    }
+
+    function test_getNodeOperatorTotalDepositedKeys_ZeroWhenNoNodeOperator() public view {
+        assertEq(module.getNodeOperatorTotalDepositedKeys(0), 0);
+    }
+}
+
 abstract contract ModuleGetNodeOperatorSummary is ModuleFixtures {
     function test_getNodeOperatorSummary_defaultValues() public assertInvariants {
         uint256 noId = createNodeOperator(1);

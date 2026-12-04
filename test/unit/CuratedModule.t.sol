@@ -2337,6 +2337,8 @@ contract CuratedRemoveKeysReverts is ModuleRemoveKeysReverts, CuratedCommon {}
 
 contract CuratedGetNodeOperatorNonWithdrawnKeys is ModuleGetNodeOperatorNonWithdrawnKeys, CuratedCommon {}
 
+contract CuratedGetNodeOperatorTotalDepositedKeys is ModuleGetNodeOperatorTotalDepositedKeys, CuratedCommon {}
+
 contract CuratedGetNodeOperatorSummary is ModuleGetNodeOperatorSummary, CuratedCommon {}
 
 contract CuratedGetNodeOperator is ModuleGetNodeOperator, CuratedCommon {}
