@@ -15,7 +15,7 @@ import { IStakingModule } from "./IStakingModule.sol";
 import { IStETH } from "./IStETH.sol";
 
 // The values 0 and 1 preserve entries in the former isValidatorWithdrawn mapping.
-enum KeyStatus {
+enum ExitStatus {
     NONE,
     WITHDRAWN,
     EXITED
@@ -451,7 +451,7 @@ interface IBaseModule is IStakingModule, IAccessControlEnumerable, IAssetRecover
     /// @param nodeOperatorId ID of the Node Operator
     /// @param keyIndex Index of the key in the Node Operator's keys storage
     /// @return status The recorded status. NONE may also indicate an unused key.
-    function getKeyStatus(uint256 nodeOperatorId, uint256 keyIndex) external view returns (KeyStatus status);
+    function getKeyStatus(uint256 nodeOperatorId, uint256 keyIndex) external view returns (ExitStatus status);
 
     /// @notice Get cumulative top-up amounts allocated to Node Operator keys (above MIN_ACTIVATION_BALANCE)
     /// @param nodeOperatorId ID of the Node Operator

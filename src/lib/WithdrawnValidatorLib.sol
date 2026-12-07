@@ -5,7 +5,7 @@ pragma solidity 0.8.33;
 
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 
-import { IBaseModule, KeyStatus, NodeOperator, WithdrawnValidatorInfo } from "../interfaces/IBaseModule.sol";
+import { IBaseModule, ExitStatus, NodeOperator, WithdrawnValidatorInfo } from "../interfaces/IBaseModule.sol";
 import { IAccounting } from "../interfaces/IAccounting.sol";
 import { ExitPenaltyInfo } from "../interfaces/IExitPenalties.sol";
 import { ModuleLinearStorage } from "../abstract/ModuleLinearStorage.sol";
@@ -43,8 +43,8 @@ library WithdrawnValidatorLib {
         if (info.nodeOperatorId >= $.nodeOperatorsCount) revert IBaseModule.NodeOperatorDoesNotExist();
 
         uint256 pointer = KeyPointerLib.keyPointer(info.nodeOperatorId, info.keyIndex);
-        KeyStatus status = $.keyStatus[pointer];
-        if (status == KeyStatus.WITHDRAWN) revert IBaseModule.ValidatorAlreadyWithdrawn();
+        ExitStatus status = $.keyStatus[pointer];
+        if (status == ExitStatus.WITHDRAWN) revert IBaseModule.ValidatorAlreadyWithdrawn();
         // A slashing recorded before the upgrade must also be settled through the automatic slashing flow.
         if ($.isValidatorSlashed[pointer] && !slashed) revert IBaseModule.SlashingPenaltyIsNotApplicable();
         if (!$.isValidatorSlashed[pointer] && slashed) revert IBaseModule.SlashingPenaltyIsNotApplicable();
@@ -56,7 +56,7 @@ library WithdrawnValidatorLib {
 
         _applyPenalty(info.nodeOperatorId, pubkey, penaltyBasis, slashed);
 
-        $.keyStatus[pointer] = KeyStatus.WITHDRAWN;
+        $.keyStatus[pointer] = ExitStatus.WITHDRAWN;
         unchecked {
             ++no.totalWithdrawnKeys;
             ++$.totalWithdrawnValidators;
@@ -67,7 +67,7 @@ library WithdrawnValidatorLib {
             keyIndex: info.keyIndex,
             pubkey: pubkey
         });
-        if (status == KeyStatus.NONE) {
+        if (status == ExitStatus.NONE) {
             StakeTracker.recordValidatorExit($, info.nodeOperatorId, pointer);
         }
     }

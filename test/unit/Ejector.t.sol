@@ -7,7 +7,7 @@ import { PausableUntil } from "src/lib/utils/PausableUntil.sol";
 import { Ejector } from "src/Ejector.sol";
 import { IEjector } from "src/interfaces/IEjector.sol";
 import { ITriggerableWithdrawalsGateway, WithdrawalIntent } from "src/interfaces/ITriggerableWithdrawalsGateway.sol";
-import { KeyStatus, NodeOperatorManagementProperties } from "src/interfaces/IBaseModule.sol";
+import { ExitStatus, NodeOperatorManagementProperties } from "src/interfaces/IBaseModule.sol";
 import { IAccounting } from "src/interfaces/IAccounting.sol";
 import { Utilities } from "../helpers/Utilities.sol";
 import { CSMMock } from "../helpers/mocks/CSMMock.sol";
@@ -445,7 +445,7 @@ contract EjectorTestVoluntaryEject is EjectorTestBase {
 
         csm.mock_setNodeOperatorTotalDepositedKeys(1);
         csm.mock_setNodeOperatorsCount(1);
-        csm.mock_setKeyStatus(NO_ID, keyIndex, KeyStatus.WITHDRAWN);
+        csm.mock_setKeyStatus(NO_ID, keyIndex, ExitStatus.WITHDRAWN);
         csm.mock_setNodeOperatorManagementProperties(
             NodeOperatorManagementProperties(address(this), address(this), false)
         );
@@ -461,7 +461,7 @@ contract EjectorTestVoluntaryEject is EjectorTestBase {
 
         csm.mock_setNodeOperatorTotalDepositedKeys(1);
         csm.mock_setNodeOperatorsCount(1);
-        csm.mock_setKeyStatus(NO_ID, keyIndex, KeyStatus.EXITED);
+        csm.mock_setKeyStatus(NO_ID, keyIndex, ExitStatus.EXITED);
         csm.mock_setNodeOperatorManagementProperties(
             NodeOperatorManagementProperties(address(this), address(this), false)
         );
@@ -543,7 +543,7 @@ contract EjectorTestEjectBadPerformer is EjectorTestBase {
         uint256 keyIndex = 0;
 
         csm.mock_setNodeOperatorTotalDepositedKeys(1);
-        csm.mock_setKeyStatus(NO_ID, keyIndex, KeyStatus.WITHDRAWN);
+        csm.mock_setKeyStatus(NO_ID, keyIndex, ExitStatus.WITHDRAWN);
 
         vm.prank(address(strikes));
         vm.expectRevert(IEjector.AlreadyExited.selector);
@@ -554,7 +554,7 @@ contract EjectorTestEjectBadPerformer is EjectorTestBase {
         uint256 keyIndex = 0;
 
         csm.mock_setNodeOperatorTotalDepositedKeys(1);
-        csm.mock_setKeyStatus(NO_ID, keyIndex, KeyStatus.EXITED);
+        csm.mock_setKeyStatus(NO_ID, keyIndex, ExitStatus.EXITED);
 
         vm.prank(address(strikes));
         vm.expectRevert(IEjector.AlreadyExited.selector);

@@ -59,20 +59,6 @@ contract CuratedModule is ICuratedModule, BaseModule {
     }
 
     /// @inheritdoc ICuratedModule
-    function finalizeUpgradeV2() external reinitializer(2) {
-        BaseModuleStorage storage $ = _baseStorage();
-        // Operators without non-withdrawn deposited keys stay disabled, even after new initial deposits.
-        for (uint256 i; i < $.nodeOperatorsCount; ++i) {
-            NodeOperator storage no = $.nodeOperators[i];
-            if (no.totalDepositedKeys == no.totalWithdrawnKeys) continue;
-            TopUpAllocationLib.setState(i, true);
-            emit TopUpAllocationEnabled(i);
-        }
-
-        _incrementModuleNonce();
-    }
-
-    /// @inheritdoc ICuratedModule
     function finalizeUpgradeV3() external reinitializer(INITIALIZED_VERSION) {
         NodeOperatorOps.migrateExitedValidatorsCount(_baseStorage());
         _incrementModuleNonce();

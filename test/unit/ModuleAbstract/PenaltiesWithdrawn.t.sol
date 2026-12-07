@@ -4,7 +4,7 @@
 pragma solidity 0.8.33;
 
 import { ExitPenaltyInfo, MarkedUint248 } from "src/interfaces/IExitPenalties.sol";
-import { IBaseModule, KeyStatus, NodeOperator, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
+import { IBaseModule, ExitStatus, NodeOperator, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
 import { ValidatorBalanceLimits } from "src/lib/ValidatorBalanceLimits.sol";
 import { KeyPointerLib } from "src/lib/KeyPointerLib.sol";
 import { BaseModule } from "src/abstract/BaseModule.sol";
@@ -38,7 +38,7 @@ abstract contract ModuleProofBasedExitAccounting is ModuleFixtures {
         _finalizeExitAccountingUpgrade();
         module.updateExitedValidatorsCount(_encodeNodeOperatorId(noId), _encodeUint128Value(3));
 
-        assertEq(uint256(module.getKeyStatus(noId, 0)), uint256(KeyStatus.WITHDRAWN));
+        assertEq(uint256(module.getKeyStatus(noId, 0)), uint256(ExitStatus.WITHDRAWN));
         assertTrue(module.isValidatorWithdrawn(noId, 0));
         assertEq(module.getNodeOperator(noId).totalExitedKeys, 1);
         (uint256 totalExited, , ) = module.getStakingModuleSummary();
@@ -58,8 +58,8 @@ abstract contract ModuleProofBasedExitAccounting is ModuleFixtures {
         emit IBaseModule.ValidatorExited(noId, 0, pubkey);
         module.reportValidatorExited(noId, 0);
 
-        assertEq(module.getNonce(), nonce + 1);
-        assertEq(uint256(module.getKeyStatus(noId, 0)), uint256(KeyStatus.EXITED));
+        assertEq(module.getNonce(), nonce);
+        assertEq(uint256(module.getKeyStatus(noId, 0)), uint256(ExitStatus.EXITED));
         assertFalse(module.isValidatorWithdrawn(noId, 0));
         assertEq(uint256(vm.load(address(module), withdrawnCountSlot)), 0);
         assertEq(module.getNodeOperatorNonWithdrawnKeys(noId), 2);

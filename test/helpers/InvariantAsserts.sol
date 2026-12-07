@@ -9,7 +9,7 @@ import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { IStETH } from "src/interfaces/IStETH.sol";
 import { FeeDistributor } from "src/FeeDistributor.sol";
 import { ICSModule } from "src/interfaces/ICSModule.sol";
-import { KeyStatus, NodeOperator, IBaseModule } from "src/interfaces/IBaseModule.sol";
+import { ExitStatus, NodeOperator, IBaseModule } from "src/interfaces/IBaseModule.sol";
 import { IStakingModuleV2 } from "src/interfaces/IStakingModule.sol";
 import { Batch } from "src/lib/DepositQueueLib.sol";
 import { Accounting } from "src/Accounting.sol";
@@ -139,7 +139,7 @@ contract InvariantAsserts is Test {
             uint256 totalDepositedKeys = module.getNodeOperator(noId).totalDepositedKeys;
 
             for (uint256 keyIndex = 0; keyIndex < totalDepositedKeys; ++keyIndex) {
-                if (module.getKeyStatus(noId, keyIndex) != KeyStatus.NONE) continue;
+                if (module.getKeyStatus(noId, keyIndex) != ExitStatus.NONE) continue;
                 uint256[] memory keyAllocatedBalance = module.getKeyAllocatedBalances(noId, keyIndex, 1);
                 operatorTrackedStake += ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + keyAllocatedBalance[0];
             }

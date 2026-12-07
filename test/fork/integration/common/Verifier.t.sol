@@ -3,7 +3,7 @@
 
 pragma solidity 0.8.33;
 
-import { KeyStatus } from "../../../../src/interfaces/IBaseModule.sol";
+import { ExitStatus } from "../../../../src/interfaces/IBaseModule.sol";
 import { ICSModule } from "../../../../src/interfaces/ICSModule.sol";
 import { CuratedVerifier } from "../../../../src/CuratedVerifier.sol";
 import { ValidatorBalanceLimits } from "../../../../src/lib/ValidatorBalanceLimits.sol";
@@ -34,7 +34,7 @@ abstract contract VerifierIntegrationTestBase is ModuleTypeBase {
         (uint256 exitedAfter, , ) = module.getStakingModuleSummary();
         assertEq(exitedAfter, exitedBefore + 1, "module exited validators");
         assertEq(module.getNodeOperator(noId).totalExitedKeys, 1, "operator exited keys");
-        assertEq(uint8(module.getKeyStatus(noId, 0)), uint8(KeyStatus.EXITED));
+        assertEq(uint8(module.getKeyStatus(noId, 0)), uint8(ExitStatus.EXITED));
     }
 
     function test_processWithdrawalProof() public whenGloasVerifier {

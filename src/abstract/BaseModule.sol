@@ -11,7 +11,7 @@ import { IStETH } from "../interfaces/IStETH.sol";
 import { IParametersRegistry } from "../interfaces/IParametersRegistry.sol";
 import { IAccounting } from "../interfaces/IAccounting.sol";
 import { IExitPenalties } from "../interfaces/IExitPenalties.sol";
-import { KeyStatus, NodeOperator, NodeOperatorManagementProperties, WithdrawnValidatorInfo } from "../interfaces/IBaseModule.sol";
+import { ExitStatus, NodeOperator, NodeOperatorManagementProperties, WithdrawnValidatorInfo } from "../interfaces/IBaseModule.sol";
 import { IBaseModule } from "../interfaces/IBaseModule.sol";
 
 import { SigningKeys } from "../lib/SigningKeys.sol";
@@ -237,17 +237,13 @@ abstract contract BaseModule is
     function updateExitedValidatorsCount(
         bytes calldata /* nodeOperatorIds */,
         bytes calldata /* exitedValidatorsCounts */
-    ) external view {
-        _checkStakingRouterRole();
-    }
+    ) external pure {} // solhint-disable-line no-empty-blocks
 
     /// @inheritdoc IStakingModule
     function unsafeUpdateValidatorsCount(
         uint256 /* nodeOperatorId */,
         uint256 /* exitedValidatorsCount */
-    ) external view {
-        _checkStakingRouterRole();
-    }
+    ) external pure {} // solhint-disable-line no-empty-blocks
 
     /// @inheritdoc IStakingModule
     function updateTargetValidatorsLimits(
@@ -346,7 +342,7 @@ abstract contract BaseModule is
 
         uint256 pointer = KeyPointerLib.keyPointer(nodeOperatorId, keyIndex);
 
-        if ($.keyStatus[pointer] == KeyStatus.WITHDRAWN) revert SlashingPenaltyIsNotApplicable();
+        if ($.keyStatus[pointer] == ExitStatus.WITHDRAWN) revert SlashingPenaltyIsNotApplicable();
 
         if (!$.isValidatorSlashed[pointer]) {
             $.isValidatorSlashed[pointer] = true;
@@ -380,8 +376,7 @@ abstract contract BaseModule is
     function reportValidatorExited(uint256 nodeOperatorId, uint256 keyIndex) external {
         _checkVerifierRole();
         NodeOperatorOps.reportValidatorExited(_baseStorage(), nodeOperatorId, keyIndex);
-        _updateDepositableValidatorsCount({ nodeOperatorId: nodeOperatorId, incrementNonceIfUpdated: false });
-        _incrementModuleNonce();
+        _updateDepositableValidatorsCount({ nodeOperatorId: nodeOperatorId, incrementNonceIfUpdated: true });
     }
 
     /// @inheritdoc IBaseModule
@@ -459,11 +454,11 @@ abstract contract BaseModule is
 
     /// @inheritdoc IBaseModule
     function isValidatorWithdrawn(uint256 nodeOperatorId, uint256 keyIndex) external view returns (bool) {
-        return getKeyStatus(nodeOperatorId, keyIndex) == KeyStatus.WITHDRAWN;
+        return getKeyStatus(nodeOperatorId, keyIndex) == ExitStatus.WITHDRAWN;
     }
 
     /// @inheritdoc IBaseModule
-    function getKeyStatus(uint256 nodeOperatorId, uint256 keyIndex) public view returns (KeyStatus) {
+    function getKeyStatus(uint256 nodeOperatorId, uint256 keyIndex) public view returns (ExitStatus) {
         _onlyValidKeyIndex(nodeOperatorId, keyIndex);
         return _baseStorage().keyStatus[KeyPointerLib.keyPointer(nodeOperatorId, keyIndex)];
     }

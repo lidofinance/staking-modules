@@ -6,7 +6,7 @@ pragma solidity 0.8.33;
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
-import { IBaseModule, KeyStatus, NodeOperator, NodeOperatorManagementProperties } from "../interfaces/IBaseModule.sol";
+import { IBaseModule, ExitStatus, NodeOperator, NodeOperatorManagementProperties } from "../interfaces/IBaseModule.sol";
 import { FORCED_TARGET_LIMIT_MODE_ID } from "../interfaces/IStakingModule.sol";
 import { IAccounting } from "../interfaces/IAccounting.sol";
 import { IParametersRegistry } from "../interfaces/IParametersRegistry.sol";
@@ -108,9 +108,9 @@ library NodeOperatorOps {
             revert IBaseModule.SigningKeysInvalidOffset();
 
         uint256 pointer = KeyPointerLib.keyPointer(nodeOperatorId, keyIndex);
-        if ($.keyStatus[pointer] != KeyStatus.NONE) revert IBaseModule.ValidatorAlreadyExited();
+        if ($.keyStatus[pointer] != ExitStatus.NONE) revert IBaseModule.ValidatorAlreadyExited();
 
-        $.keyStatus[pointer] = KeyStatus.EXITED;
+        $.keyStatus[pointer] = ExitStatus.EXITED;
         StakeTracker.recordValidatorExit($, nodeOperatorId, pointer);
         emit IBaseModule.ValidatorExited(nodeOperatorId, keyIndex, SigningKeys.loadKeys(nodeOperatorId, keyIndex, 1));
     }
@@ -345,9 +345,8 @@ library NodeOperatorOps {
         TransientUintUintMap reservedByKey = TransientUintUintMapLib.create();
         for (uint256 i; i < len; ++i) {
             uint256 pointer = KeyPointerLib.keyPointer(operatorIds[i], keyIndices[i]);
-            // Return zero for terminal or slashed keys so CSM can dequeue stale or rewound head items.
-            if ($.keyStatus[pointer] != KeyStatus.NONE) continue;
-            if ($.isValidatorSlashed[pointer]) continue;
+            // Return zero for exited or withdrawn keys so CSM can dequeue stale or rewound head items.
+            if ($.keyStatus[pointer] != ExitStatus.NONE) continue;
 
             if (isTargetLimitReached($.nodeOperators[operatorIds[i]])) continue;
 

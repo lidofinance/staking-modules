@@ -428,23 +428,6 @@ abstract contract ModuleStakingRouterAccessControl is ModuleFixtures {
         module.onRewardsMinted(0);
     }
 
-    function test_stakingRouterRole_updateExitedValidatorsCount() public {
-        bytes32 role = module.STAKING_ROUTER_ROLE();
-        vm.prank(admin);
-        module.grantRole(role, actor);
-
-        vm.prank(actor);
-        module.updateExitedValidatorsCount("", "");
-    }
-
-    function test_stakingRouterRole_updateExitedValidatorsCount_revert() public {
-        bytes32 role = module.STAKING_ROUTER_ROLE();
-
-        vm.prank(stranger);
-        expectRoleRevert(stranger, role);
-        module.updateExitedValidatorsCount("", "");
-    }
-
     function test_stakingRouterRole_updateTargetValidatorsLimits() public {
         uint256 noId = createNodeOperator();
         bytes32 role = module.STAKING_ROUTER_ROLE();
@@ -499,14 +482,6 @@ abstract contract ModuleStakingRouterAccessControl is ModuleFixtures {
         vm.prank(stranger);
         expectRoleRevert(stranger, role);
         module.onWithdrawalCredentialsChanged();
-    }
-
-    function test_stakingRouterRole_unsafeUpdateValidatorsCount_revert() public {
-        bytes32 role = module.STAKING_ROUTER_ROLE();
-
-        vm.prank(stranger);
-        expectRoleRevert(stranger, role);
-        module.unsafeUpdateValidatorsCount(0, 0);
     }
 
     function test_stakingRouterRole_unvetKeys() public {

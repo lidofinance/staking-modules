@@ -339,11 +339,12 @@ abstract contract ModuleUpdateTargetValidatorsLimits is ModuleFixtures {
 }
 
 abstract contract ModuleUpdateExitedValidatorsCount is ModuleFixtures {
-    function test_updateExitedValidatorsCount_IgnoresOracleReport() public assertInvariants {
+    function test_updateExitedValidatorsCount_IsNoOpWithoutRole() public assertInvariants {
         uint256 noId = createNodeOperator(1);
         module.obtainDepositData(1, "");
         uint256 nonce = module.getNonce();
 
+        vm.prank(stranger);
         module.updateExitedValidatorsCount(_encodeNodeOperatorId(noId), _encodeUint128Value(1));
 
         assertEq(module.getNodeOperator(noId).totalExitedKeys, 0);
@@ -351,11 +352,12 @@ abstract contract ModuleUpdateExitedValidatorsCount is ModuleFixtures {
         assertEq(module.getNonce(), nonce);
     }
 
-    function test_unsafeUpdateValidatorsCount_IgnoresOracleCorrection() public assertInvariants {
+    function test_unsafeUpdateValidatorsCount_IsNoOpWithoutRole() public assertInvariants {
         uint256 noId = createNodeOperator(1);
         module.obtainDepositData(1, "");
         uint256 nonce = module.getNonce();
 
+        vm.prank(stranger);
         module.unsafeUpdateValidatorsCount(noId, 1);
 
         assertEq(module.getNodeOperator(noId).totalExitedKeys, 0);

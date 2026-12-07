@@ -11,7 +11,7 @@ import { PausableWithRoles } from "./abstract/PausableWithRoles.sol";
 import { TransientUintUintMap, TransientUintUintMapLib } from "./lib/TransientUintUintMapLib.sol";
 
 import { IEjector } from "./interfaces/IEjector.sol";
-import { IBaseModule, KeyStatus } from "./interfaces/IBaseModule.sol";
+import { IBaseModule, ExitStatus } from "./interfaces/IBaseModule.sol";
 import { ITriggerableWithdrawalsGateway, WithdrawalIntent } from "./interfaces/ITriggerableWithdrawalsGateway.sol";
 
 contract Ejector is IEjector, AccessControlEnumerable, PausableWithRoles, AssetRecoverer {
@@ -59,7 +59,7 @@ contract Ejector is IEjector, AccessControlEnumerable, PausableWithRoles, AssetR
             // A key must be deposited to prevent ejecting unvetted keys that can intersect with
             // other modules.
             if (keyIndex >= totalDepositedKeys) revert SigningKeysInvalidOffset();
-            if (MODULE.getKeyStatus(nodeOperatorId, keyIndex) != KeyStatus.NONE) revert AlreadyExited();
+            if (MODULE.getKeyStatus(nodeOperatorId, keyIndex) != ExitStatus.NONE) revert AlreadyExited();
             bytes memory pubkey = MODULE.getSigningKeys(nodeOperatorId, keyIndex, 1);
             intents[i] = WithdrawalIntent({ amount: 0, pubkey: pubkey });
             emit VoluntaryEjectionRequested({
@@ -83,7 +83,7 @@ contract Ejector is IEjector, AccessControlEnumerable, PausableWithRoles, AssetR
         // A key must be deposited to prevent ejecting unvetted keys that can intersect with
         // other modules.
         if (keyIndex >= MODULE.getNodeOperator(nodeOperatorId).totalDepositedKeys) revert SigningKeysInvalidOffset();
-        if (MODULE.getKeyStatus(nodeOperatorId, keyIndex) != KeyStatus.NONE) revert AlreadyExited();
+        if (MODULE.getKeyStatus(nodeOperatorId, keyIndex) != ExitStatus.NONE) revert AlreadyExited();
 
         WithdrawalIntent[] memory intents = new WithdrawalIntent[](1);
         bytes memory pubkey = MODULE.getSigningKeys(nodeOperatorId, keyIndex, 1);

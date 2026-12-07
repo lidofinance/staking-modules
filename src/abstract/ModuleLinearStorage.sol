@@ -3,7 +3,7 @@
 
 pragma solidity 0.8.33;
 
-import { KeyStatus, NodeOperator } from "../interfaces/IBaseModule.sol";
+import { ExitStatus, NodeOperator } from "../interfaces/IBaseModule.sol";
 
 import { DepositQueueLib } from "../lib/DepositQueueLib.sol";
 
@@ -21,7 +21,7 @@ abstract contract ModuleLinearStorage {
         /* 5 */ uint256 nonce;
         /* 6 */ mapping(uint256 nodeOperatorId => NodeOperator) nodeOperators;
         /// @dev see KeyPointerLib.keyPointer function for details of noKeyIndexPacked structure
-        /* 7 */ mapping(uint256 noKeyIndexPacked => KeyStatus) keyStatus;
+        /* 7 */ mapping(uint256 noKeyIndexPacked => ExitStatus) keyStatus;
         /* 8 */ mapping(uint256 noKeyIndexPacked => bool) isValidatorSlashed;
         /* 9 */ uint64 totalDepositedValidators;
         /* 9 */ uint64 totalExitedValidators;

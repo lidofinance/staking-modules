@@ -330,7 +330,7 @@ contract CuratedInitialize is CuratedCommon {
         module.initialize({ admin: address(this) });
 
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        module.finalizeUpgradeV2();
+        module.finalizeUpgradeV3();
     }
 
     function test_initialize() public {
@@ -366,112 +366,9 @@ contract CuratedInitialize is CuratedCommon {
         module.initialize({ admin: address(0) });
     }
 
-    function test_finalizeUpgradeV2_revertWhen_FreshDeployment() public {
+    function test_finalizeUpgradeV3_revertWhen_FreshDeployment() public {
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        cm.finalizeUpgradeV2();
-    }
-}
-
-contract CuratedFinalizeUpgradeV2 is CuratedCommon {
-    function setUp() public override {
-        super.setUp();
-
-        vm.store(address(module), INITIALIZABLE_STORAGE, bytes32(uint256(1)));
-    }
-
-    function test_finalizeUpgradeV2() public assertInvariants {
-        uint256 firstId = createNodeOperator(1);
-        uint256 secondId = createNodeOperator(1);
-        module.obtainDepositData(2, "");
-        uint256 nonceBefore = cm.getNonce();
-
-        vm.expectEmit(address(module));
-        emit ICuratedModule.TopUpAllocationEnabled(firstId);
-        vm.expectEmit(address(module));
-        emit ICuratedModule.TopUpAllocationEnabled(secondId);
-        cm.finalizeUpgradeV2();
-
-        assertEq(module.getInitializedVersion(), 2);
-        assertTrue(cm.isTopUpAllocationEnabled(firstId));
-        assertTrue(cm.isTopUpAllocationEnabled(secondId));
-        assertEq(cm.getNonce(), nonceBefore + 1);
-    }
-
-    function test_finalizeUpgradeV2_partiallyWithdrawn() public assertInvariants {
-        uint256 noId = createNodeOperator(2);
-        module.obtainDepositData(2, "");
-        withdrawKey(noId, 0);
-
-        cm.finalizeUpgradeV2();
-
-        assertTrue(cm.isTopUpAllocationEnabled(noId));
-    }
-
-    function test_finalizeUpgradeV2_allKeysWithdrawn() public assertInvariants {
-        uint256 noId = createNodeOperator(1);
-        module.obtainDepositData(1, "");
-        withdrawKey(noId, 0);
-
-        assertFalse(cm.isTopUpAllocationEnabled(noId));
-
-        cm.finalizeUpgradeV2();
-
-        assertFalse(cm.isTopUpAllocationEnabled(noId));
-    }
-
-    function test_finalizeUpgradeV2_zeroWeight() public assertInvariants {
-        uint256 noId = createNodeOperator(1);
-        module.obtainDepositData(1, "");
-        _mockOperatorWeight(noId, 0);
-
-        cm.finalizeUpgradeV2();
-
-        assertTrue(cm.isTopUpAllocationEnabled(noId));
-    }
-
-    function test_finalizeUpgradeV2_newOperatorDisabled() public assertInvariants {
-        cm.finalizeUpgradeV2();
-
-        uint256 noId = createNodeOperator();
-        assertFalse(cm.isTopUpAllocationEnabled(noId));
-    }
-
-    function test_finalizeUpgradeV2_noActiveKeys() public assertInvariants {
-        uint256 pendingId = createNodeOperator(1);
-        uint256 emptyId = createNodeOperator(0);
-        uint256 nonceBefore = cm.getNonce();
-
-        assertFalse(cm.isTopUpAllocationEnabled(pendingId));
-        assertFalse(cm.isTopUpAllocationEnabled(emptyId));
-
-        cm.finalizeUpgradeV2();
-
-        assertFalse(cm.isTopUpAllocationEnabled(pendingId));
-        assertFalse(cm.isTopUpAllocationEnabled(emptyId));
-        assertEq(cm.getNonce(), nonceBefore + 1);
-    }
-
-    function test_finalizeUpgradeV3_preservesV2TopUpAllocationFlags() public assertInvariants {
-        uint256 enabledId = createNodeOperator(1);
-        uint256 disabledId = createNodeOperator(1);
-        module.obtainDepositData(2, "");
-        cm.finalizeUpgradeV2();
-
-        vm.prank(nodeOperator);
-        cm.disableTopUpAllocation(disabledId);
-
         cm.finalizeUpgradeV3();
-
-        assertEq(module.getInitializedVersion(), 3);
-        assertTrue(cm.isTopUpAllocationEnabled(enabledId));
-        assertFalse(cm.isTopUpAllocationEnabled(disabledId));
-    }
-
-    function test_finalizeUpgradeV2_revertWhen_AlreadyFinalized() public {
-        cm.finalizeUpgradeV2();
-
-        vm.expectRevert(Initializable.InvalidInitialization.selector);
-        cm.finalizeUpgradeV2();
     }
 }
 
@@ -3103,35 +3000,6 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
         assertEq(cm.getKeyAllocatedBalances(noId, 0, 1), UintArr(0));
         assertEq(module.getTotalModuleStake(), 0);
         assertEq(cm.getNodeOperatorBalance(noId), 0);
-    }
-
-    function test_topUp_slashedKeyGetsZeroAllocation() public {
-        uint256 noId = createNodeOperator(1);
-        cm.enableTopUpAllocation(noId);
-        cm.obtainDepositData(1, "");
-
-        // A slashing recorded before the upgrade leaves the key slashed but not withdrawn yet.
-        uint256 pointer = KeyPointerLib.keyPointer(noId, 0);
-        vm.store(address(cm), keccak256(abi.encode(pointer, IS_VALIDATOR_SLASHED_SLOT)), bytes32(uint256(1)));
-        assertTrue(cm.isValidatorSlashed(noId, 0));
-        assertFalse(cm.isValidatorWithdrawn(noId, 0));
-
-        bytes memory key = cm.getSigningKeys(noId, 0, 1);
-        (, uint256[] memory allocations) = cm.allocateDeposits({
-            maxDepositAmount: 5 ether,
-            keyIndices: UintArr(0),
-            operatorIds: UintArr(noId),
-            topUpLimits: UintArr(5 ether)
-        });
-
-        assertEq(allocations, UintArr(0));
-        assertEq(cm.getKeyAllocatedBalances(noId, 0, 1), UintArr(0));
-        assertEq(
-            module.getTotalModuleStake(),
-            ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
-            "slashed key must not receive top-up"
-        );
-        assertEq(cm.getNodeOperatorBalance(noId), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE);
     }
 
     function test_topUp_slashedKeySkippedAmongMixedBatch() public {

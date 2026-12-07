@@ -3,7 +3,7 @@
 
 pragma solidity 0.8.33;
 
-import { IBaseModule, KeyStatus, NodeOperator } from "../interfaces/IBaseModule.sol";
+import { IBaseModule, ExitStatus, NodeOperator } from "../interfaces/IBaseModule.sol";
 import { ICuratedModule } from "../interfaces/ICuratedModule.sol";
 import { ModuleLinearStorage } from "../abstract/ModuleLinearStorage.sol";
 
@@ -28,7 +28,7 @@ library CheckpointBalanceTracker {
         if (keyIndex >= no.totalDepositedKeys) revert IBaseModule.SigningKeysInvalidOffset();
 
         uint256 pointer = KeyPointerLib.keyPointer(nodeOperatorId, keyIndex);
-        if ($.keyStatus[pointer] != KeyStatus.NONE || $.isValidatorSlashed[pointer]) {
+        if ($.keyStatus[pointer] != ExitStatus.NONE || $.isValidatorSlashed[pointer]) {
             revert IBaseModule.UnreportableBalance();
         }
         if (balanceSlot <= lastBalanceCheckpointSlot[pointer]) revert ICuratedModule.StaleBalanceUpdate();

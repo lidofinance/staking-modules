@@ -110,12 +110,6 @@ contract ModuleDeploymentTest is DeploymentBaseTest {
         ICuratedModule(address(moduleImpl)).initialize({ admin: deployParams.aragonAgent });
 
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        curatedModule.finalizeUpgradeV2();
-
-        vm.expectRevert(Initializable.InvalidInitialization.selector);
-        ICuratedModule(address(moduleImpl)).finalizeUpgradeV2();
-
-        vm.expectRevert(Initializable.InvalidInitialization.selector);
         curatedModule.finalizeUpgradeV3();
 
         vm.expectRevert(Initializable.InvalidInitialization.selector);
