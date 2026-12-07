@@ -88,7 +88,7 @@ contract CSMMock is Utilities, Fixtures {
         keyStatus[nodeOperatorId][keyIndex] = status;
     }
 
-    function getKeyStatus(uint256 nodeOperatorId, uint256 keyIndex) external view returns (ExitStatus) {
+    function getKeyExitStatus(uint256 nodeOperatorId, uint256 keyIndex) external view returns (ExitStatus) {
         return keyStatus[nodeOperatorId][keyIndex];
     }
 

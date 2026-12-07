@@ -34,7 +34,7 @@ abstract contract VerifierIntegrationTestBase is ModuleTypeBase {
         (uint256 exitedAfter, , ) = module.getStakingModuleSummary();
         assertEq(exitedAfter, exitedBefore + 1, "module exited validators");
         assertEq(module.getNodeOperator(noId).totalExitedKeys, 1, "operator exited keys");
-        assertEq(uint8(module.getKeyStatus(noId, 0)), uint8(ExitStatus.EXITED));
+        assertEq(uint8(module.getKeyExitStatus(noId, 0)), uint8(ExitStatus.EXITED));
     }
 
     function test_processWithdrawalProof() public whenGloasVerifier {

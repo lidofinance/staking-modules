@@ -451,7 +451,7 @@ interface IBaseModule is IStakingModule, IAccessControlEnumerable, IAssetRecover
     /// @param nodeOperatorId ID of the Node Operator
     /// @param keyIndex Index of the key in the Node Operator's keys storage
     /// @return status The recorded status. NONE may also indicate an unused key.
-    function getKeyStatus(uint256 nodeOperatorId, uint256 keyIndex) external view returns (ExitStatus status);
+    function getKeyExitStatus(uint256 nodeOperatorId, uint256 keyIndex) external view returns (ExitStatus status);
 
     /// @notice Get cumulative top-up amounts allocated to Node Operator keys (above MIN_ACTIVATION_BALANCE)
     /// @param nodeOperatorId ID of the Node Operator

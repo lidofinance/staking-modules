@@ -454,11 +454,11 @@ abstract contract BaseModule is
 
     /// @inheritdoc IBaseModule
     function isValidatorWithdrawn(uint256 nodeOperatorId, uint256 keyIndex) external view returns (bool) {
-        return getKeyStatus(nodeOperatorId, keyIndex) == ExitStatus.WITHDRAWN;
+        return getKeyExitStatus(nodeOperatorId, keyIndex) == ExitStatus.WITHDRAWN;
     }
 
     /// @inheritdoc IBaseModule
-    function getKeyStatus(uint256 nodeOperatorId, uint256 keyIndex) public view returns (ExitStatus) {
+    function getKeyExitStatus(uint256 nodeOperatorId, uint256 keyIndex) public view returns (ExitStatus) {
         _onlyValidKeyIndex(nodeOperatorId, keyIndex);
         return _baseStorage().keyStatus[KeyPointerLib.keyPointer(nodeOperatorId, keyIndex)];
     }

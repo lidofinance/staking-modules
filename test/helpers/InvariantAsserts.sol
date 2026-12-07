@@ -139,7 +139,7 @@ contract InvariantAsserts is Test {
             uint256 totalDepositedKeys = module.getNodeOperator(noId).totalDepositedKeys;
 
             for (uint256 keyIndex = 0; keyIndex < totalDepositedKeys; ++keyIndex) {
-                if (module.getKeyStatus(noId, keyIndex) != ExitStatus.NONE) continue;
+                if (module.getKeyExitStatus(noId, keyIndex) != ExitStatus.NONE) continue;
                 uint256[] memory keyAllocatedBalance = module.getKeyAllocatedBalances(noId, keyIndex, 1);
                 operatorTrackedStake += ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + keyAllocatedBalance[0];
             }
