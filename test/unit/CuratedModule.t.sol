@@ -2449,7 +2449,7 @@ contract CuratedReportWithdrawnValidator is ModuleReportValidatorSlashing, Curat
     function test_reportValidatorSlashing_scalesBothPenaltiesByAllocatedBalance() public assertInvariants {
         uint256 noId = createNodeOperator();
         module.obtainDepositData(1, "");
-        cm.syncValidatorBalance(noId, 0, 64 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, 64 ether, 10, false);
         curatedHarness.exposedSetKeyConfirmedBalance(noId, 0, 2016 ether);
         parametersRegistry.setSlashingPenalty(accounting.getBondCurveId(noId), 4 ether);
 
@@ -2475,9 +2475,9 @@ contract CuratedReportWithdrawnValidator is ModuleReportValidatorSlashing, Curat
     function test_reportValidatorSlashing_checkpointReducesPenalty() public assertInvariants {
         uint256 noId = createNodeOperator(2);
         module.obtainDepositData(2, "");
-        cm.syncValidatorBalance(noId, 0, 2048 ether, 10, 0);
-        cm.syncValidatorBalance(noId, 1, 2048 ether, 10, 0);
-        cm.syncValidatorBalance(noId, 1, 32 ether, 11, 11);
+        cm.syncValidatorBalance(noId, 0, 2048 ether, 10, false);
+        cm.syncValidatorBalance(noId, 1, 2048 ether, 10, false);
+        cm.syncValidatorBalance(noId, 1, 32 ether, 11, true);
 
         vm.deal(address(this), 100 ether);
         accounting.depositETH{ value: 100 ether }(noId);
@@ -2554,8 +2554,8 @@ contract CuratedReportWithdrawnValidator is ModuleReportValidatorSlashing, Curat
         module.obtainDepositData(3, "");
         // A top-up is already part of the penalty basis before any consensus-layer balance proof arrives.
         cm.allocateDeposits(32.9 ether, UintArr(0), UintArr(noId), UintArr(32.9 ether));
-        cm.syncValidatorBalance(noId, 1, 2048 ether, 10, 0);
-        cm.syncValidatorBalance(noId, 2, 3000 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 1, 2048 ether, 10, false);
+        cm.syncValidatorBalance(noId, 2, 3000 ether, 10, false);
 
         vm.deal(address(this), 100 ether);
         accounting.depositETH{ value: 100 ether }(noId);
@@ -2584,9 +2584,9 @@ contract CuratedReportWithdrawnValidator is ModuleReportValidatorSlashing, Curat
     function test_reportRegularWithdrawnValidator_checkpointReducesStrikesPenalty() public assertInvariants {
         uint256 noId = createNodeOperator(2);
         module.obtainDepositData(2, "");
-        cm.syncValidatorBalance(noId, 0, 2048 ether, 10, 0);
-        cm.syncValidatorBalance(noId, 1, 2048 ether, 10, 0);
-        cm.syncValidatorBalance(noId, 1, 32 ether, 11, 11);
+        cm.syncValidatorBalance(noId, 0, 2048 ether, 10, false);
+        cm.syncValidatorBalance(noId, 1, 2048 ether, 10, false);
+        cm.syncValidatorBalance(noId, 1, 32 ether, 11, true);
 
         vm.deal(address(this), 100 ether);
         accounting.depositETH{ value: 100 ether }(noId);
@@ -2717,13 +2717,57 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
     function test_syncValidatorBalance_updatesLastBalanceCheckpointSlotInCuratedStorage() public {
         uint256 noId = createNodeOperator();
         cm.obtainDepositData(1, "");
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
 
         uint256 pointer = KeyPointerLib.keyPointer(noId, 0);
         bytes32 curatedStorageLocation = 0x748416948424a2a643c796b7b8213bcf41155fd3a072f0851ad0a3d6ca632500;
         bytes32 mappingSlot = keccak256(abi.encode(pointer, curatedStorageLocation));
         assertEq(uint256(vm.load(address(cm), mappingSlot)), 10);
         assertEq(vm.load(address(cm), keccak256(abi.encode(pointer, uint256(14)))), bytes32(0));
+    }
+
+    function test_getLastBalanceCheckpointSlot_zeroWithoutCheckpoint() public {
+        uint256 noId = createNodeOperator();
+        cm.obtainDepositData(1, "");
+
+        assertEq(cm.getLastBalanceCheckpointSlot(noId, 0), 0);
+    }
+
+    function test_getLastBalanceCheckpointSlot_returnsBalanceSlotAfterSync() public {
+        uint256 noId = createNodeOperator();
+        cm.obtainDepositData(1, "");
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
+
+        assertEq(cm.getLastBalanceCheckpointSlot(noId, 0), 10);
+    }
+
+    function test_getLastBalanceCheckpointSlot_unchangedByTopUp() public {
+        uint256 noId = createNodeOperator();
+        cm.enableTopUpAllocation(noId);
+        cm.obtainDepositData(1, "");
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
+
+        cm.allocateDeposits({
+            maxDepositAmount: 5 ether,
+            keyIndices: UintArr(0),
+            operatorIds: UintArr(noId),
+            topUpLimits: UintArr(5 ether)
+        });
+
+        assertEq(cm.getLastBalanceCheckpointSlot(noId, 0), 10);
+    }
+
+    function test_getLastBalanceCheckpointSlot_RevertWhen_InvalidKeyIndex() public {
+        vm.expectRevert(IBaseModule.SigningKeysInvalidOffset.selector);
+        cm.getLastBalanceCheckpointSlot(0, 0);
+
+        uint256 emptyNoId = createNodeOperator(0);
+        vm.expectRevert(IBaseModule.SigningKeysInvalidOffset.selector);
+        cm.getLastBalanceCheckpointSlot(emptyNoId, 0);
+
+        uint256 noId = createNodeOperator(1);
+        vm.expectRevert(IBaseModule.SigningKeysInvalidOffset.selector);
+        cm.getLastBalanceCheckpointSlot(noId, 1);
     }
 
     function test_syncValidatorBalance_updatesTrackedBalance() public assertInvariants {
@@ -2738,7 +2782,7 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
         vm.expectEmit(address(cm));
         emit ICuratedModule.ValidatorBalanceSynced(noId, 0, 10, 10 ether);
 
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
 
         assertEq(cm.getKeyAllocatedBalances(noId, 0, 1), UintArr(10 ether));
         assertEq(cm.getNodeOperatorBalance(noId), 42 ether);
@@ -2750,21 +2794,21 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
     function test_syncValidatorBalance_revertWhen_BalanceUnchanged_DecreaseDisallowed() public {
         uint256 noId = createNodeOperator();
         cm.obtainDepositData(1, "");
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
 
         vm.expectRevert(IBaseModule.UnreportableBalance.selector);
-        cm.syncValidatorBalance(noId, 0, 42 ether, 11, 0);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 11, false);
     }
 
     function test_syncValidatorBalance_revertWhen_BalanceUnchanged_DecreaseAllowed() public {
         uint256 noId = createNodeOperator();
         cm.obtainDepositData(1, "");
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
 
         vm.expectRevert(IBaseModule.UnreportableBalance.selector);
-        cm.syncValidatorBalance(noId, 0, 42 ether, 12, 12);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 12, true);
 
-        cm.syncValidatorBalance(noId, 0, 41 ether, 12, 12);
+        cm.syncValidatorBalance(noId, 0, 41 ether, 12, true);
         assertEq(curatedHarness.exposedLastBalanceCheckpointSlot(noId, 0), 12);
     }
 
@@ -2772,7 +2816,7 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
         uint256 noId = createNodeOperator();
         cm.obtainDepositData(1, "");
 
-        cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE + 100 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE + 100 ether, 10, false);
 
         uint256 cap = ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE;
         assertEq(cm.getKeyAllocatedBalances(noId, 0, 1), UintArr(cap));
@@ -2783,70 +2827,16 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
     function test_syncValidatorBalance_revertWhen_DecreasingBalance() public {
         uint256 noId = createNodeOperator();
         cm.obtainDepositData(1, "");
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
 
         vm.expectRevert(ICuratedModule.BalanceDecreaseNotAllowed.selector);
-        cm.syncValidatorBalance(noId, 0, 41 ether, 11, 0);
-    }
-
-    function test_syncValidatorBalance_revertWhen_DecreasingBalance_WithdrawalSlotEqualsCheckpoint() public {
-        uint256 noId = createNodeOperator();
-        cm.obtainDepositData(1, "");
-        cm.syncValidatorBalance(noId, 0, 52 ether, 10, 0);
-
-        vm.expectRevert(ICuratedModule.BalanceDecreaseNotAllowed.selector);
-        cm.syncValidatorBalance(noId, 0, 42 ether, 11, 10);
-    }
-
-    function test_syncValidatorBalance_revertWhen_DecreasingBalance_WithdrawalSlotBelowCheckpoint() public {
-        uint256 noId = createNodeOperator();
-        cm.obtainDepositData(1, "");
-        cm.syncValidatorBalance(noId, 0, 52 ether, 10, 0);
-
-        vm.expectRevert(ICuratedModule.BalanceDecreaseNotAllowed.selector);
-        cm.syncValidatorBalance(noId, 0, 42 ether, 11, 9);
-    }
-
-    function test_syncValidatorBalance_revertWhen_DecreasingBalance_NoCheckpointAndNoWithdrawalSlot() public {
-        uint256 noId = createNodeOperator();
-        cm.enableTopUpAllocation(noId);
-        cm.obtainDepositData(1, "");
-
-        cm.allocateDeposits({
-            maxDepositAmount: 20 ether,
-            keyIndices: UintArr(0),
-            operatorIds: UintArr(noId),
-            topUpLimits: UintArr(20 ether)
-        });
-        assertEq(curatedHarness.exposedLastBalanceCheckpointSlot(noId, 0), 0);
-
-        vm.expectRevert(ICuratedModule.BalanceDecreaseNotAllowed.selector);
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 0);
-    }
-
-    function test_syncValidatorBalance_revertWhen_DecreasingBalance_StaleWithdrawalAfterTopUp() public {
-        uint256 noId = createNodeOperator();
-        cm.enableTopUpAllocation(noId);
-        cm.obtainDepositData(1, "");
-        cm.syncValidatorBalance(noId, 0, 52 ether, 10, 0);
-        cm.syncValidatorBalance(noId, 0, 42 ether, 1010, 1000);
-
-        cm.allocateDeposits({
-            maxDepositAmount: 5 ether,
-            keyIndices: UintArr(0),
-            operatorIds: UintArr(noId),
-            topUpLimits: UintArr(5 ether)
-        });
-        assertGt(cm.getKeyAllocatedBalances(noId, 0, 1)[0], 10 ether);
-
-        vm.expectRevert(ICuratedModule.BalanceDecreaseNotAllowed.selector);
-        cm.syncValidatorBalance(noId, 0, 42 ether, 5000, 1001);
+        cm.syncValidatorBalance(noId, 0, 41 ether, 11, false);
     }
 
     function test_syncValidatorBalance_decreasesTrackedBalance() public assertInvariants {
         uint256 noId = createNodeOperator();
         cm.obtainDepositData(1, "");
-        cm.syncValidatorBalance(noId, 0, 52 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, 52 ether, 10, false);
         uint256 nonceBefore = cm.getNonce();
 
         vm.expectEmit(address(cm));
@@ -2854,23 +2844,23 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
         vm.expectEmit(address(cm));
         emit IBaseModule.NodeOperatorBalanceUpdated(noId, 42 ether);
         vm.expectEmit(address(cm));
-        emit ICuratedModule.ValidatorBalanceSynced(noId, 0, 12, 10 ether);
+        emit ICuratedModule.ValidatorBalanceSynced(noId, 0, 11, 10 ether);
 
-        cm.syncValidatorBalance(noId, 0, 42 ether, 12, 11);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 11, true);
 
         assertEq(cm.getKeyAllocatedBalances(noId, 0, 1), UintArr(10 ether));
         assertEq(cm.getNodeOperatorBalance(noId), 42 ether);
         assertEq(cm.getTotalModuleStake(), 42 ether);
-        assertEq(curatedHarness.exposedLastBalanceCheckpointSlot(noId, 0), 12);
+        assertEq(curatedHarness.exposedLastBalanceCheckpointSlot(noId, 0), 11);
         assertEq(cm.getNonce(), nonceBefore);
     }
 
     function test_syncValidatorBalance_normalizesBelowBaseToZero() public assertInvariants {
         uint256 noId = createNodeOperator();
         cm.obtainDepositData(1, "");
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
 
-        cm.syncValidatorBalance(noId, 0, 1 ether, 11, 11);
+        cm.syncValidatorBalance(noId, 0, 1 ether, 11, true);
 
         assertEq(cm.getKeyAllocatedBalances(noId, 0, 1), UintArr(0));
         assertEq(cm.getNodeOperatorBalance(noId), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE);
@@ -2891,9 +2881,9 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
         assertEq(curatedHarness.exposedLastBalanceCheckpointSlot(noId, 0), 0);
 
         vm.expectRevert(ICuratedModule.BalanceDecreaseNotAllowed.selector);
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
 
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 10);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, true);
         assertEq(cm.getKeyAllocatedBalances(noId, 0, 1), UintArr(10 ether));
         assertEq(curatedHarness.exposedLastBalanceCheckpointSlot(noId, 0), 10);
     }
@@ -2902,7 +2892,7 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
         uint256 noId = createNodeOperator();
         cm.enableTopUpAllocation(noId);
         cm.obtainDepositData(1, "");
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
 
         cm.allocateDeposits({
             maxDepositAmount: 5 ether,
@@ -2914,7 +2904,7 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
         assertEq(curatedHarness.exposedLastBalanceCheckpointSlot(noId, 0), 10);
         assertGt(cm.getKeyAllocatedBalances(noId, 0, 1)[0], 10 ether);
 
-        cm.syncValidatorBalance(noId, 0, 42 ether, 11, 11);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 11, true);
         assertEq(cm.getKeyAllocatedBalances(noId, 0, 1), UintArr(10 ether));
         assertEq(curatedHarness.exposedLastBalanceCheckpointSlot(noId, 0), 11);
     }
@@ -2923,42 +2913,30 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
         uint256 noId = createNodeOperator();
         cm.obtainDepositData(1, "");
 
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 10);
-        cm.syncValidatorBalance(noId, 0, 52 ether, 11, 11);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, true);
+        cm.syncValidatorBalance(noId, 0, 52 ether, 11, true);
 
         assertEq(cm.getKeyAllocatedBalances(noId, 0, 1), UintArr(20 ether));
         assertEq(cm.getNodeOperatorBalance(noId), 52 ether);
         assertEq(cm.getTotalModuleStake(), 52 ether);
     }
 
-    function test_syncValidatorBalance_canIncreaseTrackedBalance_StaleWithdrawalSlot() public assertInvariants {
-        uint256 noId = createNodeOperator();
-        cm.obtainDepositData(1, "");
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 0);
-
-        cm.syncValidatorBalance(noId, 0, 52 ether, 11, 10);
-        cm.syncValidatorBalance(noId, 0, 62 ether, 12, 3);
-
-        assertEq(cm.getKeyAllocatedBalances(noId, 0, 1), UintArr(30 ether));
-        assertEq(cm.getNodeOperatorBalance(noId), 62 ether);
-    }
-
     function test_syncValidatorBalance_revertWhen_SameSlot() public {
         uint256 noId = createNodeOperator();
         cm.obtainDepositData(1, "");
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
 
         vm.expectRevert(ICuratedModule.StaleBalanceUpdate.selector);
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
     }
 
     function test_syncValidatorBalance_revertWhen_StaleSlot() public {
         uint256 noId = createNodeOperator();
         cm.obtainDepositData(1, "");
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
 
         vm.expectRevert(ICuratedModule.StaleBalanceUpdate.selector);
-        cm.syncValidatorBalance(noId, 0, 41 ether, 9, 9);
+        cm.syncValidatorBalance(noId, 0, 41 ether, 9, true);
     }
 
     function test_syncValidatorBalance_revertWhen_ValidatorWithdrawn() public {
@@ -2967,7 +2945,7 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
         withdrawKey(noId, 0);
 
         vm.expectRevert(IBaseModule.UnreportableBalance.selector);
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, false);
     }
 
     function test_syncValidatorBalance_revertWhen_ValidatorSlashed() public {
@@ -2976,7 +2954,7 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
         cm.reportValidatorSlashing(noId, 0, 0);
 
         vm.expectRevert(IBaseModule.UnreportableBalance.selector);
-        cm.syncValidatorBalance(noId, 0, 42 ether, 10, 10);
+        cm.syncValidatorBalance(noId, 0, 42 ether, 10, true);
     }
 
     function test_syncValidatorBalance_revertWhen_InvalidKeyIndex() public {
@@ -2984,24 +2962,24 @@ contract CuratedSyncValidatorBalance is CuratedCommon {
         cm.obtainDepositData(1, "");
 
         vm.expectRevert(IBaseModule.SigningKeysInvalidOffset.selector);
-        cm.syncValidatorBalance(noId, 1, 42 ether, 10, 0);
+        cm.syncValidatorBalance(noId, 1, 42 ether, 10, false);
     }
 
     function test_syncValidatorBalance_revertWhen_NoNodeOperator() public {
         vm.expectRevert(IBaseModule.NodeOperatorDoesNotExist.selector);
-        cm.syncValidatorBalance(0, 0, 42 ether, 10, 0);
+        cm.syncValidatorBalance(0, 0, 42 ether, 10, false);
     }
 
     function test_syncValidatorBalance_revertWhen_NoRole_DecreaseDisallowed() public {
         expectRoleRevert(stranger, cm.VERIFIER_ROLE());
         vm.prank(stranger);
-        cm.syncValidatorBalance(0, 0, 42 ether, 10, 0);
+        cm.syncValidatorBalance(0, 0, 42 ether, 10, false);
     }
 
     function test_syncValidatorBalance_revertWhen_NoRole_DecreaseAllowed() public {
         expectRoleRevert(stranger, cm.VERIFIER_ROLE());
         vm.prank(stranger);
-        cm.syncValidatorBalance(0, 0, 42 ether, 10, 10);
+        cm.syncValidatorBalance(0, 0, 42 ether, 10, true);
     }
 }
 
@@ -3027,7 +3005,7 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
         cm.enableTopUpAllocation(0);
         cm.obtainDepositData(1, "");
 
-        cm.syncValidatorBalance(0, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE, 1, 0);
+        cm.syncValidatorBalance(0, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE, 1, false);
 
         vm.recordLogs();
         cm.allocateDeposits({
@@ -3098,7 +3076,7 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
         cm.obtainDepositData(2, "");
 
         uint256 cap = ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE;
-        cm.syncValidatorBalance(0, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + cap - 10 ether, 1, 0);
+        cm.syncValidatorBalance(0, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + cap - 10 ether, 1, false);
 
         bytes memory key = cm.getSigningKeys(0, 0, 1);
         (bytes[] memory pubkeys, uint256[] memory allocations) = cm.allocateDeposits({
@@ -3128,7 +3106,7 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
         cm.obtainDepositData(1, "");
 
         uint256 cap = ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE;
-        cm.syncValidatorBalance(0, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + cap - 2 ether, 1, 0);
+        cm.syncValidatorBalance(0, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + cap - 2 ether, 1, false);
 
         vm.expectEmit(address(cm));
         emit IBaseModule.KeyAllocatedBalanceChanged(0, 0, cap);
@@ -3146,7 +3124,7 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
         cm.obtainDepositData(1, "");
 
         uint256 cap = ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE;
-        cm.syncValidatorBalance(0, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE, 1, 0);
+        cm.syncValidatorBalance(0, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE, 1, false);
 
         vm.recordLogs();
         // Current allocators cap per-key top-ups before they reach StakeTracker, so an over-cap allocation is
@@ -3220,7 +3198,7 @@ contract CuratedTotalModuleStake is CuratedCommon {
         });
 
         uint256 verifiedExtra = allocations[0] + 2 ether;
-        cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + verifiedExtra, 1, 0);
+        cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + verifiedExtra, 1, false);
 
         assertEq(module.getTotalModuleStake(), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + verifiedExtra);
         assertEq(cm.getNodeOperatorBalance(noId), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + verifiedExtra);

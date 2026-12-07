@@ -101,7 +101,7 @@ abstract contract ModuleFixtures is Test, Fixtures, Utilities, InvariantAsserts 
                 keyIndex: keyIndex,
                 currentBalanceWei: currentBalanceWei,
                 balanceSlot: balanceSlot,
-                withdrawalSlot: 0
+                allowDecrease: false
             });
             return;
         }

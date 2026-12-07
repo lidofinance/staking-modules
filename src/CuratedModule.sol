@@ -177,7 +177,7 @@ contract CuratedModule is ICuratedModule, BaseModule {
         uint256 keyIndex,
         uint256 currentBalanceWei,
         uint64 balanceSlot,
-        uint64 withdrawalSlot
+        bool allowDecrease
     ) external {
         _checkVerifierRole();
         CheckpointBalanceTracker.updateValidatorBalance({
@@ -187,7 +187,7 @@ contract CuratedModule is ICuratedModule, BaseModule {
             keyIndex: keyIndex,
             currentBalanceWei: currentBalanceWei,
             balanceSlot: balanceSlot,
-            withdrawalSlot: withdrawalSlot
+            allowDecrease: allowDecrease
         });
     }
 
@@ -212,6 +212,15 @@ contract CuratedModule is ICuratedModule, BaseModule {
     /// @inheritdoc ICuratedModule
     function isTopUpAllocationEnabled(uint256 nodeOperatorId) external view returns (bool enabled) {
         return TopUpAllocationLib.isEnabled(nodeOperatorId);
+    }
+
+    /// @inheritdoc ICuratedModule
+    function getLastBalanceCheckpointSlot(
+        uint256 nodeOperatorId,
+        uint256 keyIndex
+    ) external view returns (uint64 slot) {
+        _onlyValidKeyIndex(nodeOperatorId, keyIndex);
+        return _curatedStorage().lastBalanceCheckpointSlot[KeyPointerLib.keyPointer(nodeOperatorId, keyIndex)];
     }
 
     /// @inheritdoc ICuratedModule

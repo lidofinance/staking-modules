@@ -255,7 +255,7 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
             keyIndex: data.validator.keyIndex,
             currentBalanceWei: gweiToWei(balanceGwei),
             balanceSlot: data.balanceBlock.header.slot.unwrap(),
-            withdrawalSlot: 0
+            allowDecrease: false
         });
     }
 
@@ -277,14 +277,14 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
             gI: _getBlockRootsBlockGI(data.recentBlock.header.slot, data.withdrawalBlock.header.slot)
         });
 
-        uint256 balanceWei = _processPartialWithdrawalProof(data);
+        (uint256 balanceWei, bool allowDecrease) = _processPartialWithdrawalProof(data);
 
         ICuratedModule(address(MODULE)).syncValidatorBalance({
             nodeOperatorId: data.validator.nodeOperatorId,
             keyIndex: data.validator.keyIndex,
             currentBalanceWei: balanceWei,
             balanceSlot: data.recentBlock.header.slot.unwrap(),
-            withdrawalSlot: data.withdrawalBlock.header.slot.unwrap()
+            allowDecrease: allowDecrease
         });
     }
 
@@ -307,14 +307,14 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
             gI: _getHistoricalBlockRootGI(data.recentBlock.header.slot, data.withdrawalBlock.header.slot)
         });
 
-        uint256 balanceWei = _processPartialWithdrawalProof(data);
+        (uint256 balanceWei, bool allowDecrease) = _processPartialWithdrawalProof(data);
 
         ICuratedModule(address(MODULE)).syncValidatorBalance({
             nodeOperatorId: data.validator.nodeOperatorId,
             keyIndex: data.validator.keyIndex,
             currentBalanceWei: balanceWei,
             balanceSlot: data.recentBlock.header.slot.unwrap(),
-            withdrawalSlot: data.withdrawalBlock.header.slot.unwrap()
+            allowDecrease: allowDecrease
         });
     }
 
@@ -330,10 +330,7 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
     /// @return balanceWei Validator's balance in the recent block in wei.
     function _processPartialWithdrawalProof(
         ProcessPartialWithdrawalInput calldata data
-    ) internal view returns (uint256 balanceWei) {
-        if (data.validator.object.withdrawalCredentials != WITHDRAWAL_CREDENTIALS) {
-            revert InvalidWithdrawalCredentials();
-        }
+    ) internal view returns (uint256 balanceWei, bool allowDecrease) {
         if (data.withdrawal.object.withdrawalAddress != WITHDRAWAL_ADDRESS) {
             revert InvalidWithdrawalAddress();
         }
@@ -358,6 +355,13 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
         });
 
         if (balanceWei >= ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE) revert NotPartialWithdrawal();
+
+        allowDecrease =
+            data.withdrawalBlock.header.slot.unwrap() >
+            ICuratedModule(address(MODULE)).getLastBalanceCheckpointSlot(
+                data.validator.nodeOperatorId,
+                data.validator.keyIndex
+            );
     }
 
     function _processBalanceProof(

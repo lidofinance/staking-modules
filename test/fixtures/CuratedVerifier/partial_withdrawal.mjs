@@ -136,7 +136,7 @@ function main(opts) {
   let withdrawalBlockProof;
 
   if (opts.variant === "recent") {
-    recentState.slot = withdrawalBlock.slot + 1;
+    recentState.slot = withdrawalBlock.slot + 2;
     recentState.blockRoots.set(rootIndex, withdrawalBlock.hashTreeRoot());
 
     withdrawalBlockProof = createProof(recentState.node, {
