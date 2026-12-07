@@ -36,6 +36,22 @@ library StakeTracker {
         $.totalExtraStake -= decrementWei;
     }
 
+    /// @dev Removes stake once, when a key first enters EXITED or WITHDRAWN.
+    function recordValidatorExit(
+        ModuleLinearStorage.BaseModuleStorage storage $,
+        uint256 nodeOperatorId,
+        uint256 pointer
+    ) internal {
+        NodeOperator storage no = $.nodeOperators[nodeOperatorId];
+        uint32 exitedCount = no.totalExitedKeys + 1;
+        no.totalExitedKeys = exitedCount;
+        $.totalExitedValidators += 1;
+        emit IBaseModule.ExitedSigningKeysCountChanged(nodeOperatorId, exitedCount);
+
+        // Retain the per-key balance for withdrawal and slashing penalty calculation.
+        decreaseOperatorBalance($, nodeOperatorId, $.keyAllocatedBalance[pointer]);
+    }
+
     /// @dev Replaces a key's allocated balance and applies the same delta to operator and module aggregates.
     function setKeyAllocatedBalance(
         ModuleLinearStorage.BaseModuleStorage storage $,
@@ -79,21 +95,34 @@ library StakeTracker {
         }
     }
 
-    /// @dev Returns the total tracked stake for the given operator: base 32 ETH per active validator plus stored extra.
+    /// @dev Returns the operator's tracked stake: base 32 ETH per deposited key without a recorded exit plus stored extra.
     function getOperatorBalance(
         ModuleLinearStorage.BaseModuleStorage storage $,
         uint256 operatorId
     ) internal view returns (uint256) {
         return
-            _activeValidatorsCount($.nodeOperators[operatorId]) *
+            getOperatorNonExitedKeysCount($.nodeOperators[operatorId]) *
             ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE +
             $.operatorBalances[operatorId];
     }
 
-    /// @dev Returns the total tracked module stake: base 32 ETH per active validator plus stored extra.
     function getTotalModuleStake(ModuleLinearStorage.BaseModuleStorage storage $) internal view returns (uint256) {
         unchecked {
-            return _activeModuleValidatorsCount($) * ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + $.totalExtraStake;
+            return getModuleNonExitedKeysCount($) * ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + $.totalExtraStake;
+        }
+    }
+
+    function getOperatorNonExitedKeysCount(NodeOperator storage no) internal view returns (uint256) {
+        unchecked {
+            return no.totalDepositedKeys - no.totalExitedKeys;
+        }
+    }
+
+    function getModuleNonExitedKeysCount(
+        ModuleLinearStorage.BaseModuleStorage storage $
+    ) internal view returns (uint256) {
+        unchecked {
+            return uint256($.totalDepositedValidators) - $.totalExitedValidators;
         }
     }
 
@@ -105,19 +134,5 @@ library StakeTracker {
         if ($.operatorBalances[operatorId] == balanceWei) return;
         $.operatorBalances[operatorId] = balanceWei;
         emit IBaseModule.NodeOperatorBalanceUpdated(operatorId, getOperatorBalance($, operatorId));
-    }
-
-    function _activeValidatorsCount(NodeOperator storage no) private view returns (uint256) {
-        unchecked {
-            return no.totalDepositedKeys - no.totalWithdrawnKeys;
-        }
-    }
-
-    function _activeModuleValidatorsCount(
-        ModuleLinearStorage.BaseModuleStorage storage $
-    ) private view returns (uint256) {
-        unchecked {
-            return uint256($.totalDepositedValidators) - $.totalWithdrawnValidators;
-        }
     }
 }

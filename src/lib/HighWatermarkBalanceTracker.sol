@@ -3,7 +3,7 @@
 
 pragma solidity 0.8.33;
 
-import { IBaseModule } from "../interfaces/IBaseModule.sol";
+import { IBaseModule, ExitStatus } from "../interfaces/IBaseModule.sol";
 import { ModuleLinearStorage } from "../abstract/ModuleLinearStorage.sol";
 
 import { KeyPointerLib } from "./KeyPointerLib.sol";
@@ -25,7 +25,7 @@ library HighWatermarkBalanceTracker {
         }
 
         uint256 pointer = KeyPointerLib.keyPointer(nodeOperatorId, keyIndex);
-        if ($.isValidatorWithdrawn[pointer]) revert IBaseModule.UnreportableBalance();
+        if ($.keyStatus[pointer] != ExitStatus.NONE) revert IBaseModule.UnreportableBalance();
 
         uint256 oldConfirmed = $.keyConfirmedBalance[pointer];
         uint256 newConfirmed = ValidatorBalanceLimits.normalizeExtraBalance(currentBalanceWei);

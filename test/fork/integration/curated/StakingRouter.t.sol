@@ -4,9 +4,9 @@
 pragma solidity 0.8.33;
 
 import { IStakingModuleV2 } from "src/interfaces/IStakingModule.sol";
+import { IBaseModule } from "src/interfaces/IBaseModule.sol";
 import { ICuratedModule } from "src/interfaces/ICuratedModule.sol";
 import { IMetaRegistry } from "src/interfaces/IMetaRegistry.sol";
-import { SigningKeys } from "src/lib/SigningKeys.sol";
 import { ValidatorBalanceLimits } from "src/lib/ValidatorBalanceLimits.sol";
 import { CuratedDepositAllocator } from "src/lib/allocator/CuratedDepositAllocator.sol";
 import { CuratedVerifier } from "src/CuratedVerifier.sol";
@@ -20,8 +20,6 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
     /// @dev Mirrors the internal `CuratedModule.INITIALIZED_VERSION`.
     uint64 internal constant CURATED_V2_VERSION = 2;
 
-    address internal topUpGateway;
-
     modifier whenUpgradedToV2() {
         if (module.getInitializedVersion() < CURATED_V2_VERSION) {
             vm.skip(true, "Curated v2 upgrade is not executed");
@@ -31,8 +29,6 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
 
     function setUp() public override {
         super.setUp();
-
-        topUpGateway = locator.topUpGateway();
 
         address metaRegistryAdmin = metaRegistry.getRoleMember(metaRegistry.DEFAULT_ADMIN_ROLE(), 0);
         bytes32 manageOperatorGroupsRole = metaRegistry.MANAGE_OPERATOR_GROUPS_ROLE();
@@ -95,98 +91,59 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         assertLt(actualDeposits, requestedDeposits);
     }
 
-    function test_routerTopUp_callsAllocateDeposits() public whenUpgradedToV2 assertInvariants {
+    function test_allocateDeposits_returnsKeyAndAllocation() public whenUpgradedToV2 assertInvariants {
         (uint256 noId, uint256 keyIndex, bytes memory pubkey) = integrationHelpers.getDepositableTopUpNodeOperator(
             nextAddress()
         );
-
-        (
-            uint256[] memory keyIndices,
-            uint256[] memory operatorIds,
-            bytes[] memory pubkeys,
-            uint256[] memory topUpLimits
-        ) = _singleTopUpArrays(noId, keyIndex, pubkey, 1 ether);
-
-        uint256 expectedMaxDepositAmount = _getExpectedRouterTopUpAmount();
+        uint256 topUpLimit = CuratedDepositAllocator.TOP_UP_STEP;
         uint256 keyAllocatedBalanceBefore = module.getKeyAllocatedBalances(noId, keyIndex, 1)[0];
-        ICuratedModule curatedModule = ICuratedModule(address(module));
         uint256 operatorBalanceBefore = curatedModule.getNodeOperatorBalance(noId);
 
-        vm.expectCall(
-            address(module),
-            abi.encodeWithSelector(
-                IStakingModuleV2.allocateDeposits.selector,
-                expectedMaxDepositAmount,
-                pubkeys,
-                keyIndices,
-                operatorIds,
-                topUpLimits
-            )
+        vm.prank(address(stakingRouter));
+        (bytes[] memory pubkeys, uint256[] memory allocations) = module.allocateDeposits(
+            topUpLimit,
+            UintArr(keyIndex),
+            UintArr(noId),
+            UintArr(topUpLimit)
         );
 
-        vm.prank(topUpGateway);
-        stakingRouter.topUp(moduleId, keyIndices, operatorIds, pubkeys, topUpLimits);
-
-        uint256 keyAllocatedBalanceAfter = module.getKeyAllocatedBalances(noId, keyIndex, 1)[0];
-        uint256 operatorBalanceAfter = curatedModule.getNodeOperatorBalance(noId);
-        uint256 keyDelta = keyAllocatedBalanceAfter - keyAllocatedBalanceBefore;
-        uint256 operatorDelta = operatorBalanceAfter - operatorBalanceBefore;
-
-        assertEq(operatorDelta, keyDelta);
-        assertLe(keyDelta, topUpLimits[0]);
-        assertLe(keyDelta, expectedMaxDepositAmount);
-        assertEq(keyDelta % 1 ether, 0);
+        assertEq(pubkeys.length, 1);
+        assertEq(pubkeys[0], pubkey);
+        assertEq(allocations, UintArr(topUpLimit));
+        assertEq(module.getKeyAllocatedBalances(noId, keyIndex, 1)[0] - keyAllocatedBalanceBefore, topUpLimit);
+        assertEq(curatedModule.getNodeOperatorBalance(noId) - operatorBalanceBefore, topUpLimit);
     }
 
-    function test_routerTopUp_subEtherLimitDoesNotAllocate() public whenUpgradedToV2 assertInvariants {
-        (uint256 noId, uint256 keyIndex, bytes memory pubkey) = integrationHelpers.getDepositableTopUpNodeOperator(
-            nextAddress()
-        );
-
-        (
-            uint256[] memory keyIndices,
-            uint256[] memory operatorIds,
-            bytes[] memory pubkeys,
-            uint256[] memory topUpLimits
-        ) = _singleTopUpArrays(noId, keyIndex, pubkey, 0.5 ether);
+    function test_allocateDeposits_subEtherLimitDoesNotAllocate() public whenUpgradedToV2 assertInvariants {
+        (uint256 noId, uint256 keyIndex, ) = integrationHelpers.getDepositableTopUpNodeOperator(nextAddress());
 
         ICuratedModule curatedModule = ICuratedModule(address(module));
         uint256 keyAllocatedBalanceBefore = module.getKeyAllocatedBalances(noId, keyIndex, 1)[0];
         uint256 operatorBalanceBefore = curatedModule.getNodeOperatorBalance(noId);
 
-        vm.prank(topUpGateway);
-        stakingRouter.topUp(moduleId, keyIndices, operatorIds, pubkeys, topUpLimits);
+        vm.prank(address(stakingRouter));
+        module.allocateDeposits(2 ether, UintArr(keyIndex), UintArr(noId), UintArr(0.5 ether));
 
         assertEq(module.getKeyAllocatedBalances(noId, keyIndex, 1)[0], keyAllocatedBalanceBefore);
         assertEq(curatedModule.getNodeOperatorBalance(noId), operatorBalanceBefore);
     }
 
-    function test_routerTopUp_repeatedZeroLimitsDoNotChangeNonce() public whenUpgradedToV2 assertInvariants {
-        (uint256 noId, uint256 keyIndex, bytes memory pubkey) = integrationHelpers.getDepositableTopUpNodeOperator(
-            nextAddress()
-        );
+    function test_allocateDeposits_repeatedZeroLimitsDoNotChangeNonce() public whenUpgradedToV2 assertInvariants {
+        (uint256 noId, uint256 keyIndex, ) = integrationHelpers.getDepositableTopUpNodeOperator(nextAddress());
 
-        (
-            uint256[] memory keyIndices,
-            uint256[] memory operatorIds,
-            bytes[] memory pubkeys,
-            uint256[] memory topUpLimits
-        ) = _singleTopUpArrays(noId, keyIndex, pubkey, 0);
-
-        assertGe(_getExpectedRouterTopUpAmount(), 2 ether);
         uint256 nonce = stakingRouter.getStakingModuleNonce(moduleId);
         uint256 stake = module.getTotalModuleStake();
 
         for (uint256 i; i < 2; ++i) {
-            vm.prank(topUpGateway);
-            stakingRouter.topUp(moduleId, keyIndices, operatorIds, pubkeys, topUpLimits);
+            vm.prank(address(stakingRouter));
+            module.allocateDeposits(2 ether, UintArr(keyIndex), UintArr(noId), UintArr(0));
 
             assertEq(stakingRouter.getStakingModuleNonce(moduleId), nonce);
             assertEq(module.getTotalModuleStake(), stake);
         }
     }
 
-    function test_routerTopUp_followsTopUpAllocationFlag() public whenUpgradedToV2 assertInvariants {
+    function test_allocateDeposits_followsTopUpAllocationFlag() public whenUpgradedToV2 assertInvariants {
         (uint256 noId, address owner) = _addDepositedNodeOperator();
 
         // The first deposit leaves top-up allocation disabled.
@@ -211,7 +168,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         );
     }
 
-    function test_routerTopUp_balanceProofRaisesAllocatedBalance()
+    function test_allocateDeposits_balanceProofRaisesAllocatedBalance()
         public
         whenUpgradedToV2
         whenGloasVerifier
@@ -237,8 +194,14 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         );
     }
 
-    function test_routerTopUp_slashedKeyIsNotAllocated() public whenUpgradedToV2 whenGloasVerifier assertInvariants {
-        (uint256 noId, ) = _addDepositedNodeOperator();
+    function test_allocateDeposits_slashedKeyIsNotAllocated()
+        public
+        whenUpgradedToV2
+        whenGloasVerifier
+        assertInvariants
+    {
+        // The second key keeps the module eligible for a router allocation after the first key exits.
+        uint256 noId = integrationHelpers.addDepositedNodeOperator(nextAddress(), 2);
         _enableTopUpAllocation(noId);
         assertEq(
             _topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP),
@@ -252,7 +215,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "slashed");
     }
 
-    function test_routerTopUp_slashedOperatorIsNotAllocatedUntilSettleDeadline()
+    function test_allocateDeposits_slashedOperatorIsNotAllocatedUntilSettleDeadline()
         public
         whenUpgradedToV2
         whenGloasVerifier
@@ -274,8 +237,13 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         );
     }
 
-    function test_routerTopUp_withdrawnKeyIsNotAllocated() public whenUpgradedToV2 whenGloasVerifier assertInvariants {
-        (uint256 noId, ) = _addDepositedNodeOperator();
+    function test_allocateDeposits_withdrawnKeyIsNotAllocated()
+        public
+        whenUpgradedToV2
+        whenGloasVerifier
+        assertInvariants
+    {
+        uint256 noId = integrationHelpers.addDepositedNodeOperator(nextAddress(), 2);
         _enableTopUpAllocation(noId);
         assertEq(
             _topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP),
@@ -289,69 +257,30 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "withdrawn");
     }
 
-    function test_routerTopUp_revertsOnInvalidSigningKey() public whenUpgradedToV2 {
-        (uint256 noId, uint256 keyIndex, ) = integrationHelpers.getDepositableTopUpNodeOperator(nextAddress());
-        bytes memory invalidPubkey = new bytes(48);
-        (
-            uint256[] memory keyIndices,
-            uint256[] memory operatorIds,
-            bytes[] memory pubkeys,
-            uint256[] memory topUpLimits
-        ) = _singleTopUpArrays(noId, keyIndex, invalidPubkey, 1 ether);
+    function test_allocateDeposits_revertsOnUndepositedKey() public whenUpgradedToV2 {
+        (uint256 noId, , ) = integrationHelpers.getDepositableTopUpNodeOperator(nextAddress());
+        uint256 undepositedKeyIndex = module.getNodeOperator(noId).totalDepositedKeys;
 
-        vm.expectRevert(SigningKeys.InvalidSigningKey.selector);
-        vm.prank(topUpGateway);
-        stakingRouter.topUp(moduleId, keyIndices, operatorIds, pubkeys, topUpLimits);
+        vm.expectRevert(IBaseModule.SigningKeysInvalidOffset.selector);
+        vm.prank(address(stakingRouter));
+        module.allocateDeposits(0, UintArr(undepositedKeyIndex), UintArr(noId), UintArr(0));
     }
 
-    function _singleTopUpArrays(
-        uint256 noId,
-        uint256 keyIndex,
-        bytes memory pubkey,
-        uint256 topUpLimit
-    )
-        internal
-        pure
-        returns (
-            uint256[] memory keyIndices,
-            uint256[] memory operatorIds,
-            bytes[] memory pubkeys,
-            uint256[] memory topUpLimits
-        )
-    {
-        keyIndices = new uint256[](1);
-        keyIndices[0] = keyIndex;
-
-        operatorIds = new uint256[](1);
-        operatorIds[0] = noId;
-
-        pubkeys = new bytes[](1);
-        pubkeys[0] = pubkey;
-
-        topUpLimits = new uint256[](1);
-        topUpLimits[0] = topUpLimit;
-    }
-
-    /// @dev Tops up the first key of `noId` through the router by up to `topUpLimit` and returns the amount allocated
-    ///      to it.
+    /// @dev Tops up the first key of `noId` by up to `topUpLimit` and returns the amount allocated to it.
     function _topUpFirstKey(uint256 noId, uint256 topUpLimit) internal returns (uint256 allocated) {
-        // The router passes enough to top up the key, so a zero allocation comes from the module.
-        assertGe(_getExpectedRouterTopUpAmount(), topUpLimit, "router top-up amount");
-
-        (
-            uint256[] memory keyIndices,
-            uint256[] memory operatorIds,
-            bytes[] memory pubkeys,
-            uint256[] memory topUpLimits
-        ) = _singleTopUpArrays(noId, 0, module.getSigningKeys(noId, 0, 1), topUpLimit);
-
         uint256 keyBalanceBefore = module.getKeyAllocatedBalances(noId, 0, 1)[0];
         uint256 operatorBalanceBefore = curatedModule.getNodeOperatorBalance(noId);
 
-        vm.prank(topUpGateway);
-        stakingRouter.topUp(moduleId, keyIndices, operatorIds, pubkeys, topUpLimits);
+        vm.prank(address(stakingRouter));
+        (, uint256[] memory allocations) = module.allocateDeposits(
+            topUpLimit,
+            UintArr(0),
+            UintArr(noId),
+            UintArr(topUpLimit)
+        );
 
-        allocated = module.getKeyAllocatedBalances(noId, 0, 1)[0] - keyBalanceBefore;
+        allocated = allocations[0];
+        assertEq(module.getKeyAllocatedBalances(noId, 0, 1)[0] - keyBalanceBefore, allocated, "key balance");
         assertEq(curatedModule.getNodeOperatorBalance(noId) - operatorBalanceBefore, allocated, "operator balance");
     }
 

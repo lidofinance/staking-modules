@@ -5,7 +5,7 @@ pragma solidity 0.8.33;
 
 import { AccessControlEnumerable } from "@openzeppelin/contracts/access/extensions/AccessControlEnumerable.sol";
 
-import { BeaconBlockHeader, Slot, Validator, Withdrawal, gweiToWei, timeToWithdrawable } from "./lib/Types.sol";
+import { BeaconBlockHeader, Slot, Validator, Withdrawal, gweiToWei, timeToWithdrawable, FAR_FUTURE_EPOCH } from "./lib/Types.sol";
 import { PausableWithRoles } from "./abstract/PausableWithRoles.sol";
 import { GIndex, staticListNodeGIndex, vectorNodeGIndex, progressiveListNodeGIndex } from "./lib/GIndex.sol";
 import { GIndices } from "./lib/GIndices.sol";
@@ -161,6 +161,33 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
                 SECONDS_PER_SLOT
             )
         );
+    }
+
+    /// @inheritdoc IVerifier
+    function processExitProof(ProcessExitInput calldata data) external whenResumed {
+        if (data.recentBlock.header.slot < FIRST_SUPPORTED_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
+
+        {
+            bytes32 trustedHeaderRoot = _getParentBlockRoot(data.recentBlock.rootsTimestamp);
+            if (trustedHeaderRoot != data.recentBlock.header.hashTreeRoot()) revert InvalidBlockHeader();
+        }
+
+        if (data.validator.object.exitEpoch == FAR_FUTURE_EPOCH) revert ValidatorIsNotExiting();
+
+        {
+            bytes memory pubkey = MODULE.getSigningKeys(data.validator.nodeOperatorId, data.validator.keyIndex, 1);
+
+            if (keccak256(pubkey) != keccak256(data.validator.object.pubkey)) revert InvalidPublicKey();
+        }
+
+        SSZ.verifyProof({
+            proof: data.validator.proof,
+            root: data.recentBlock.header.stateRoot,
+            leaf: data.validator.object.hashTreeRoot(),
+            gI: _getValidatorGI(data.validator.index, data.recentBlock.header.slot)
+        });
+
+        MODULE.reportValidatorExited(data.validator.nodeOperatorId, data.validator.keyIndex);
     }
 
     /// @inheritdoc IVerifier

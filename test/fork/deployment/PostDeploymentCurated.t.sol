@@ -79,7 +79,7 @@ contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
 
 contract ModuleDeploymentTest is DeploymentBaseTest {
     function test_state_onlyFull() public view {
-        assertEq(module.getInitializedVersion(), 2);
+        assertEq(module.getInitializedVersion(), 3);
     }
 
     function test_roles_onlyFull() public view {
@@ -110,10 +110,10 @@ contract ModuleDeploymentTest is DeploymentBaseTest {
         ICuratedModule(address(moduleImpl)).initialize({ admin: deployParams.aragonAgent });
 
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        curatedModule.finalizeUpgradeV2();
+        curatedModule.finalizeUpgradeV3();
 
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        ICuratedModule(address(moduleImpl)).finalizeUpgradeV2();
+        ICuratedModule(address(moduleImpl)).finalizeUpgradeV3();
     }
 
     function test_proxy_onlyFull() public view {

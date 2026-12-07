@@ -642,7 +642,12 @@ contract ERC20LockBoostProviderWithdrawTest is ERC20LockBoostProviderBaseTest {
         provider.withdraw(NODE_OPERATOR_ID, 1 ether, receiver);
     }
 
-    function test_withdraw_AllowsEarlyWithdrawalWhenOperatorRemovedAndInactive() public {
+    function test_withdraw_AllowsEarlyWithdrawalAfterLastExit() public {
+        NodeOperator memory no;
+        no.totalDepositedKeys = 2;
+        no.totalExitedKeys = 1;
+        no.totalWithdrawnKeys = 1;
+        module.mock_setNodeOperator(no);
         _lock(10 ether);
 
         vm.prank(groupManager);
@@ -654,6 +659,13 @@ contract ERC20LockBoostProviderWithdrawTest is ERC20LockBoostProviderBaseTest {
                 externalOperators: _extOperatorsArr0()
             })
         );
+
+        vm.prank(nodeOperatorOwner);
+        vm.expectRevert(IERC20LockBoostProvider.LockPeriodNotEnded.selector);
+        provider.withdraw(NODE_OPERATOR_ID, 10 ether, receiver);
+
+        no.totalExitedKeys = 2;
+        module.mock_setNodeOperator(no);
 
         vm.prank(nodeOperatorOwner);
         provider.withdraw(NODE_OPERATOR_ID, 10 ether, receiver);

@@ -1,4 +1,4 @@
-// Usage: node validator.mjs <pubkey> <withdrawal_credentials> <slot> <balance_gwei> <active|slashed|withdrawn> <fulu|gloas>
+// Usage: node validator.mjs <pubkey> <withdrawal_credentials> <slot> <balance_gwei> <active|slashed|withdrawn|exiting> <fulu|gloas>
 //
 // Builds a beacon state with a single validator and provides proofs of the validator and its balance. A withdrawn
 // validator has its balance swept by a full withdrawal in the block, with a proof of the withdrawal. The state of the
@@ -34,12 +34,12 @@ const WITHDRAWAL_OFFSET = 0;
  * @param {string} opts.withdrawalCredentials - Validator's withdrawal credentials, 0x-prefixed.
  * @param {number} opts.slot - Slot of the state.
  * @param {number} opts.balanceGwei - The validator's balance in gwei.
- * @param {"active"|"slashed"|"withdrawn"} opts.status - Status of the validator.
+ * @param {"active"|"slashed"|"withdrawn"|"exiting"} opts.status - Status of the validator.
  * @param {"fulu"|"gloas"} opts.fork - Fork from the `ssz` library defining the state layout.
  */
 function main(opts) {
   assert(opts);
-  assert(["active", "slashed", "withdrawn"].includes(opts.status));
+  assert(["active", "slashed", "withdrawn", "exiting"].includes(opts.status));
   assert(["fulu", "gloas"].includes(opts.fork));
 
   const faker = new Faker("seed sEed seEd");
@@ -61,12 +61,16 @@ function main(opts) {
   validator.withdrawalCredentials = hexStrToBytesArr(opts.withdrawalCredentials);
   validator.activationEligibilityEpoch = 1;
   validator.activationEpoch = 2;
-  validator.exitEpoch = Number.MAX_SAFE_INTEGER;
-  validator.withdrawableEpoch = Number.MAX_SAFE_INTEGER;
+  validator.exitEpoch = Infinity;
+  validator.withdrawableEpoch = Infinity;
   if (opts.status == "slashed") {
     // A slashed validator is exited and becomes withdrawable after the slashings vector.
     validator.exitEpoch = stateEpoch;
     validator.withdrawableEpoch = stateEpoch + EPOCHS_PER_SLASHINGS_VECTOR;
+  }
+  if (opts.status == "exiting") {
+    validator.exitEpoch = stateEpoch + 5;
+    validator.withdrawableEpoch = validator.exitEpoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY;
   }
   if (opts.status == "withdrawn") {
     // The validator becomes withdrawable exactly at the epoch of the state.
@@ -168,8 +172,8 @@ function main(opts) {
       slashed: validator.slashed,
       activationEligibilityEpoch: validator.activationEligibilityEpoch,
       activationEpoch: validator.activationEpoch,
-      exitEpoch: validator.exitEpoch,
-      withdrawableEpoch: validator.withdrawableEpoch,
+      exitEpoch: Validator.fields.exitEpoch.toJson(validator.exitEpoch),
+      withdrawableEpoch: Validator.fields.withdrawableEpoch.toJson(validator.withdrawableEpoch),
     },
     validatorProof: validatorProof.witnesses,
     balanceNode: balanceProof.leaf,

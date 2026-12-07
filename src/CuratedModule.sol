@@ -30,7 +30,7 @@ contract CuratedModule is ICuratedModule, BaseModule {
     /// @inheritdoc ICuratedModule
     bytes32 public constant ENABLE_TOP_UP_ALLOCATION_ROLE = keccak256("ENABLE_TOP_UP_ALLOCATION_ROLE");
 
-    uint64 internal constant INITIALIZED_VERSION = 2;
+    uint64 internal constant INITIALIZED_VERSION = 3;
 
     IMetaRegistry public immutable META_REGISTRY;
 
@@ -59,16 +59,8 @@ contract CuratedModule is ICuratedModule, BaseModule {
     }
 
     /// @inheritdoc ICuratedModule
-    function finalizeUpgradeV2() external reinitializer(INITIALIZED_VERSION) {
-        BaseModuleStorage storage $ = _baseStorage();
-        // Operators without non-withdrawn deposited keys stay disabled, even after new initial deposits.
-        for (uint256 i; i < $.nodeOperatorsCount; ++i) {
-            NodeOperator storage no = $.nodeOperators[i];
-            if (no.totalDepositedKeys == no.totalWithdrawnKeys) continue;
-            TopUpAllocationLib.setState(i, true);
-            emit TopUpAllocationEnabled(i);
-        }
-
+    function finalizeUpgradeV3() external reinitializer(INITIALIZED_VERSION) {
+        NodeOperatorOps.migrateExitedValidatorsCount(_baseStorage());
         _incrementModuleNonce();
     }
 
@@ -151,29 +143,21 @@ contract CuratedModule is ICuratedModule, BaseModule {
     /// @inheritdoc IStakingModuleV2
     function allocateDeposits(
         uint256 maxDepositAmount,
-        bytes[] calldata pubkeys,
         uint256[] calldata keyIndices,
         uint256[] calldata operatorIds,
         uint256[] calldata topUpLimits
-    ) external returns (uint256[] memory allocations) {
+    ) external returns (bytes[] memory pubkeys, uint256[] memory allocations) {
         _checkStakingRouterRole();
         _requireDepositInfoUpToDate();
 
-        if (maxDepositAmount == 0) return new uint256[](0);
-        if (
-            pubkeys.length != keyIndices.length ||
-            pubkeys.length != topUpLimits.length ||
-            pubkeys.length != operatorIds.length
-        ) {
-            revert InvalidInput();
-        }
+        if (keyIndices.length != operatorIds.length || keyIndices.length != topUpLimits.length) revert InvalidInput();
 
-        // NOTE: StakingRouter is expected to avoid duplicate (operatorId, keyIndex)
-        // entries in a single request.
-
-        _validateTopUpPublicKeys(pubkeys, keyIndices, operatorIds);
+        pubkeys = _loadTopUpPublicKeys(keyIndices, operatorIds);
+        if (maxDepositAmount == 0) return (pubkeys, new uint256[](keyIndices.length));
 
         // Cap top-ups so we don't over-allocate to keys that lost balance due to CL penalties.
+        // Repeated (operatorId, keyIndex) pairs share the key's remaining headroom and the operator's allocation.
+        // The depositor can request the same total for the key in a single entry.
         uint256[] memory cappedTopUpLimits = NodeOperatorOps.capTopUpLimitsByKeyBalance(
             _baseStorage(),
             operatorIds,
@@ -349,17 +333,17 @@ contract CuratedModule is ICuratedModule, BaseModule {
             });
     }
 
-    function _validateTopUpPublicKeys(
-        bytes[] calldata pubkeys,
+    function _loadTopUpPublicKeys(
         uint256[] calldata keyIndices,
         uint256[] calldata operatorIds
-    ) internal view {
-        for (uint256 i; i < pubkeys.length; ++i) {
+    ) internal view returns (bytes[] memory pubkeys) {
+        BaseModuleStorage storage $ = _baseStorage();
+        pubkeys = new bytes[](keyIndices.length);
+        for (uint256 i; i < keyIndices.length; ++i) {
             uint256 operatorId = operatorIds[i];
             uint256 keyIndex = keyIndices[i];
-            if (keyIndex >= _baseStorage().nodeOperators[operatorId].totalDepositedKeys)
-                revert SigningKeysInvalidOffset();
-            SigningKeys.verifySigningKey(operatorId, keyIndex, pubkeys[i]);
+            if (keyIndex >= $.nodeOperators[operatorId].totalDepositedKeys) revert SigningKeysInvalidOffset();
+            pubkeys[i] = SigningKeys.loadKeys(operatorId, keyIndex, 1);
         }
     }
 

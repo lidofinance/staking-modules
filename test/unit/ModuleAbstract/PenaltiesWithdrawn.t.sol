@@ -4,13 +4,159 @@
 pragma solidity 0.8.33;
 
 import { ExitPenaltyInfo, MarkedUint248 } from "src/interfaces/IExitPenalties.sol";
-import { IBaseModule, NodeOperator, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
+import { IBaseModule, ExitStatus, NodeOperator, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
 import { ValidatorBalanceLimits } from "src/lib/ValidatorBalanceLimits.sol";
 import { KeyPointerLib } from "src/lib/KeyPointerLib.sol";
+import { BaseModule } from "src/abstract/BaseModule.sol";
+import { OssifiableProxy } from "src/lib/proxy/OssifiableProxy.sol";
 
 import { VmSafe } from "forge-std/Vm.sol";
 
+import { Initializable } from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+import { ICSModule } from "src/interfaces/ICSModule.sol";
+import { ICuratedModule } from "src/interfaces/ICuratedModule.sol";
 import { ModuleFixtures } from "./_Base.t.sol";
+
+abstract contract ModuleProofBasedExitAccounting is ModuleFixtures {
+    function test_finalizeUpgrade_SeedsCountersFromWithdrawals() public assertInvariants {
+        uint256 noId = createNodeOperator(3);
+        module.obtainDepositData(3, "");
+        module.reportRegularWithdrawnValidator(WithdrawnValidatorInfo(noId, 0, 32 ether));
+        // Simulate an old oracle counter of two exits, where only one key is withdrawn.
+        bytes32 operatorCounts = bytes32(uint256(keccak256(abi.encode(noId, uint256(6)))) + 2);
+        uint256 packedOperator = uint256(vm.load(address(module), operatorCounts));
+        vm.store(address(module), operatorCounts, bytes32(packedOperator + 1));
+        bytes32 moduleCounts = bytes32(uint256(9));
+        uint256 packedModule = uint256(vm.load(address(module), moduleCounts));
+        vm.store(address(module), moduleCounts, bytes32(packedModule + (1 << 64)));
+        vm.store(address(module), INITIALIZABLE_STORAGE, bytes32(uint256(module.getInitializedVersion() - 1)));
+
+        // The legacy bool value in mapping slot 7 must still decode as WITHDRAWN.
+        bytes32 statusSlot = keccak256(abi.encode(KeyPointerLib.keyPointer(noId, 0), uint256(7)));
+        assertEq(uint256(vm.load(address(module), statusSlot)), 1);
+
+        _finalizeExitAccountingUpgrade();
+        module.updateExitedValidatorsCount(_encodeNodeOperatorId(noId), _encodeUint128Value(3));
+
+        assertEq(uint256(module.getKeyExitStatus(noId, 0)), uint256(ExitStatus.WITHDRAWN));
+        assertTrue(module.isValidatorWithdrawn(noId, 0));
+        assertEq(module.getNodeOperator(noId).totalExitedKeys, 1);
+        (uint256 totalExited, , ) = module.getStakingModuleSummary();
+        assertEq(totalExited, 1);
+        assertEq(module.getTopUpCapacity(), 2);
+        assertEq(module.getTotalModuleStake(), 64 ether);
+    }
+
+    function test_reportValidatorExited_ThenWithdrawnAccountsForExitOnce() public assertInvariants {
+        uint256 noId = createNodeOperator(2);
+        module.obtainDepositData(2, "");
+        bytes32 withdrawnCountSlot = bytes32(uint256(1));
+        uint256 nonce = module.getNonce();
+
+        bytes memory pubkey = module.getSigningKeys(noId, 0, 1);
+        vm.expectEmit(address(module));
+        emit IBaseModule.ValidatorExited(noId, 0, pubkey);
+        module.reportValidatorExited(noId, 0);
+
+        assertEq(module.getNonce(), nonce);
+        assertEq(uint256(module.getKeyExitStatus(noId, 0)), uint256(ExitStatus.EXITED));
+        assertFalse(module.isValidatorWithdrawn(noId, 0));
+        assertEq(uint256(vm.load(address(module), withdrawnCountSlot)), 0);
+        assertEq(module.getNodeOperatorNonWithdrawnKeys(noId), 2);
+        assertEq(module.getTopUpCapacity(), 1);
+        assertEq(module.getNodeOperatorBalance(noId), 32 ether);
+        assertEq(module.getTotalModuleStake(), 32 ether);
+
+        module.reportRegularWithdrawnValidator(WithdrawnValidatorInfo(noId, 0, 32 ether));
+
+        assertTrue(module.isValidatorWithdrawn(noId, 0));
+        assertEq(module.getNodeOperator(noId).totalExitedKeys, 1);
+        assertEq(module.getNodeOperator(noId).totalWithdrawnKeys, 1);
+        assertEq(uint256(vm.load(address(module), withdrawnCountSlot)), 1);
+        assertEq(module.getTopUpCapacity(), 1);
+        assertEq(module.getTotalModuleStake(), 32 ether);
+    }
+
+    function test_reportRegularWithdrawnValidator_AccountsForExitWithoutExitReport() public assertInvariants {
+        uint256 noId = createNodeOperator(1);
+        module.obtainDepositData(1, "");
+
+        module.reportRegularWithdrawnValidator(WithdrawnValidatorInfo(noId, 0, 32 ether));
+
+        assertTrue(module.isValidatorWithdrawn(noId, 0));
+        assertEq(module.getNodeOperator(noId).totalExitedKeys, 1);
+        assertEq(module.getTopUpCapacity(), 0);
+        assertEq(module.getTotalModuleStake(), 0);
+    }
+
+    function test_finalizeUpgrade_RejectsSecondCall() public {
+        vm.store(address(module), INITIALIZABLE_STORAGE, bytes32(uint256(module.getInitializedVersion() - 1)));
+        _finalizeExitAccountingUpgrade();
+
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        _finalizeExitAccountingUpgrade();
+    }
+
+    function test_finalizeUpgrade_AtomicallyConsumesVersionForProxyAdminWithoutModuleAdminRole() public {
+        bool curated = moduleType() == ModuleType.Curated;
+        bytes memory initialize = curated
+            ? abi.encodeCall(ICuratedModule.initialize, (admin))
+            : abi.encodeCall(ICSModule.initialize, (admin, 3));
+        bytes memory finalize = curated
+            ? abi.encodeCall(ICuratedModule.finalizeUpgradeV3, ())
+            : abi.encodeCall(ICSModule.finalizeUpgradeV4, ());
+
+        OssifiableProxy proxy = new OssifiableProxy(address(module), actor, initialize);
+        BaseModule upgraded = BaseModule(payable(address(proxy)));
+        uint64 version = upgraded.getInitializedVersion();
+        vm.store(address(proxy), INITIALIZABLE_STORAGE, bytes32(uint256(version - 1)));
+        assertFalse(upgraded.hasRole(upgraded.DEFAULT_ADMIN_ROLE(), actor));
+
+        vm.prank(actor);
+        proxy.proxy__upgradeToAndCall(address(module), finalize);
+
+        assertEq(upgraded.getInitializedVersion(), version);
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        if (curated) ICuratedModule(address(proxy)).initialize(actor);
+        else ICSModule(address(proxy)).initialize(actor, 3);
+    }
+
+    function test_reportValidatorExited_RejectsAlreadyAccountedExit() public {
+        uint256 noId = createNodeOperator(2);
+        module.obtainDepositData(2, "");
+        module.reportValidatorExited(noId, 0);
+        module.reportRegularWithdrawnValidator(WithdrawnValidatorInfo(noId, 1, 32 ether));
+
+        vm.expectRevert(IBaseModule.ValidatorAlreadyExited.selector);
+        module.reportValidatorExited(noId, 0);
+
+        vm.expectRevert(IBaseModule.ValidatorAlreadyExited.selector);
+        module.reportValidatorExited(noId, 1);
+    }
+
+    function test_reportValidatorExited_RejectsUnusedKey() public {
+        uint256 noId = createNodeOperator(1);
+
+        vm.expectRevert(IBaseModule.SigningKeysInvalidOffset.selector);
+        module.reportValidatorExited(noId, 0);
+    }
+
+    function test_reportValidatorExited_RejectsNonVerifier() public {
+        bytes32 role = module.VERIFIER_ROLE();
+
+        vm.prank(stranger);
+        expectRoleRevert(stranger, role);
+        module.reportValidatorExited(0, 0);
+    }
+
+    function _finalizeExitAccountingUpgrade() internal {
+        if (moduleType() == ModuleType.Curated) {
+            ICuratedModule(address(module)).finalizeUpgradeV3();
+        } else {
+            ICSModule(address(module)).finalizeUpgradeV4();
+        }
+    }
+}
 
 abstract contract ModuleReportValidatorSlashing is ModuleFixtures {
     function test_reportValidatorSlashing_HappyPath() public assertInvariants {
@@ -99,7 +245,6 @@ abstract contract ModuleReportValidatorSlashing is ModuleFixtures {
         bytes memory pubkey = module.getSigningKeys(noId, 0, 1);
         module.allocateDeposits({
             maxDepositAmount: topUp,
-            pubkeys: BytesArr(pubkey),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(topUp)
@@ -420,10 +565,8 @@ abstract contract ModuleReportWithdrawnValidator is ModuleReportValidatorSlashin
         uint256 noId = createNodeOperator();
         module.obtainDepositData(1, "");
 
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
         module.allocateDeposits({
             maxDepositAmount: 10 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(10 ether)
@@ -449,10 +592,8 @@ abstract contract ModuleReportWithdrawnValidator is ModuleReportValidatorSlashin
         uint256 noId = createNodeOperator(2);
         module.obtainDepositData(2, "");
 
-        bytes memory key = module.getSigningKeys(noId, 0, 1);
         module.allocateDeposits({
             maxDepositAmount: 10 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(10 ether)

@@ -8,7 +8,7 @@ import { ITriggerableWithdrawalsGateway } from "./ITriggerableWithdrawalsGateway
 
 interface IEjector {
     error SigningKeysInvalidOffset();
-    error AlreadyWithdrawn();
+    error AlreadyExited();
     error ZeroAdminAddress();
     error ZeroModuleAddress();
     error ZeroStrikesAddress();

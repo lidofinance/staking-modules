@@ -38,6 +38,11 @@ interface ICuratedVerifier {
         RecentHeaderWitness recentBlock;
     }
 
+    struct ProcessExitInput {
+        ValidatorWitness validator;
+        RecentHeaderWitness recentBlock;
+    }
+
     struct ProcessWithdrawnInput {
         ValidatorWitness validator;
         RecentHeaderWitness recentBlock;
@@ -63,6 +68,7 @@ interface ICuratedVerifier {
     error InvalidChainConfig();
     error ValidatorIsSlashed();
     error ValidatorIsNotSlashed();
+    error ValidatorIsNotExiting();
     error ValidatorIsNotWithdrawable();
     error ValidatorIsWithdrawable();
     error InvalidWithdrawalCredentials();
@@ -118,6 +124,11 @@ interface ICuratedVerifier {
     /// @notice Verify proof of a slashed validator and report it to the module
     /// @param data @see ProcessSlashedInput
     function processSlashedProof(ProcessSlashedInput calldata data) external;
+
+    /// @notice Verify a validator's scheduled exit and report it to the module.
+    /// @dev The proven `exitEpoch` must differ from `FAR_FUTURE_EPOCH` and may still be in the future.
+    /// @param data Validator proof and its recent beacon block header.
+    function processExitProof(ProcessExitInput calldata data) external;
 
     /// @notice Verify that a non-slashed validator has reached its withdrawable epoch and report it to the module as
     ///         withdrawn. Covers both regular exits and outgoing consolidations.

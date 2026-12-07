@@ -7,7 +7,7 @@ import { PausableUntil } from "src/lib/utils/PausableUntil.sol";
 import { Ejector } from "src/Ejector.sol";
 import { IEjector } from "src/interfaces/IEjector.sol";
 import { ITriggerableWithdrawalsGateway, WithdrawalIntent } from "src/interfaces/ITriggerableWithdrawalsGateway.sol";
-import { NodeOperatorManagementProperties } from "src/interfaces/IBaseModule.sol";
+import { ExitStatus, NodeOperatorManagementProperties } from "src/interfaces/IBaseModule.sol";
 import { IAccounting } from "src/interfaces/IAccounting.sol";
 import { Utilities } from "../helpers/Utilities.sol";
 import { CSMMock } from "../helpers/mocks/CSMMock.sol";
@@ -445,14 +445,30 @@ contract EjectorTestVoluntaryEject is EjectorTestBase {
 
         csm.mock_setNodeOperatorTotalDepositedKeys(1);
         csm.mock_setNodeOperatorsCount(1);
-        csm.mock_setIsValidatorWithdrawn(NO_ID, keyIndex, true);
+        csm.mock_setKeyStatus(NO_ID, keyIndex, ExitStatus.WITHDRAWN);
         csm.mock_setNodeOperatorManagementProperties(
             NodeOperatorManagementProperties(address(this), address(this), false)
         );
         uint256[] memory indices = new uint256[](1);
         indices[0] = keyIndex;
 
-        vm.expectRevert(IEjector.AlreadyWithdrawn.selector);
+        vm.expectRevert(IEjector.AlreadyExited.selector);
+        ejector.voluntaryEject(NO_ID, indices, address(0));
+    }
+
+    function test_voluntaryEjectByArray_revertWhen_alreadyExited() public {
+        uint256 keyIndex = 0;
+
+        csm.mock_setNodeOperatorTotalDepositedKeys(1);
+        csm.mock_setNodeOperatorsCount(1);
+        csm.mock_setKeyStatus(NO_ID, keyIndex, ExitStatus.EXITED);
+        csm.mock_setNodeOperatorManagementProperties(
+            NodeOperatorManagementProperties(address(this), address(this), false)
+        );
+        uint256[] memory indices = new uint256[](1);
+        indices[0] = keyIndex;
+
+        vm.expectRevert(IEjector.AlreadyExited.selector);
         ejector.voluntaryEject(NO_ID, indices, address(0));
     }
 }
@@ -527,10 +543,21 @@ contract EjectorTestEjectBadPerformer is EjectorTestBase {
         uint256 keyIndex = 0;
 
         csm.mock_setNodeOperatorTotalDepositedKeys(1);
-        csm.mock_setIsValidatorWithdrawn(NO_ID, keyIndex, true);
+        csm.mock_setKeyStatus(NO_ID, keyIndex, ExitStatus.WITHDRAWN);
 
         vm.prank(address(strikes));
-        vm.expectRevert(IEjector.AlreadyWithdrawn.selector);
+        vm.expectRevert(IEjector.AlreadyExited.selector);
+        ejector.ejectBadPerformer(NO_ID, keyIndex, refundRecipient);
+    }
+
+    function test_ejectBadPerformer_revertWhen_alreadyExited() public {
+        uint256 keyIndex = 0;
+
+        csm.mock_setNodeOperatorTotalDepositedKeys(1);
+        csm.mock_setKeyStatus(NO_ID, keyIndex, ExitStatus.EXITED);
+
+        vm.prank(address(strikes));
+        vm.expectRevert(IEjector.AlreadyExited.selector);
         ejector.ejectBadPerformer(NO_ID, keyIndex, refundRecipient);
     }
 

@@ -44,10 +44,9 @@ interface ICuratedModule is IBaseModule, IStakingModuleV2 {
         bool allowDecrease
     ) external;
 
-    /// @notice Finalizes the upgrade from version 1 to version 2.
-    /// @dev Must be called atomically with the proxy upgrade. Fresh deployments use initialize instead.
-    ///      Enables top-up allocation for existing operators with totalDepositedKeys > totalWithdrawnKeys.
-    function finalizeUpgradeV2() external;
+    /// @notice Migrates a V2 proxy to proof-based exit accounting.
+    /// @dev Must be called atomically with the proxy upgrade.
+    function finalizeUpgradeV3() external;
 
     /// @notice Enables top-up allocation for a node operator.
     /// @param nodeOperatorId ID of the node operator.
