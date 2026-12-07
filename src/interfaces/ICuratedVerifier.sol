@@ -84,6 +84,7 @@ interface ICuratedVerifier {
     error InvalidPublicKey();
     error InvalidValidatorIndex();
     error NotPartialWithdrawal();
+    error StaleWithdrawal();
     error UnsupportedSlot(Slot slot);
     error ZeroModuleAddress();
     error ZeroWithdrawalCredentials();

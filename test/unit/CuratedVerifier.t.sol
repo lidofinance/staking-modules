@@ -712,7 +712,7 @@ contract CuratedVerifierPartialWithdrawalBase is CuratedVerifierTestBase {
         vm.expectCall(address(module), callData);
     }
 
-    function _expectSync(uint256 balanceGwei, bool allowDecrease) internal {
+    function _expectSync(uint256 balanceGwei) internal {
         vm.expectCall(
             address(module),
             abi.encodeCall(
@@ -722,7 +722,7 @@ contract CuratedVerifierPartialWithdrawalBase is CuratedVerifierTestBase {
                     fixture.data.validator.keyIndex,
                     balanceGwei * 1 gwei,
                     fixture.data.recentBlock.header.slot.unwrap(),
-                    allowDecrease
+                    true
                 )
             )
         );
@@ -783,7 +783,7 @@ contract CuratedVerifierPartialWithdrawalTest is CuratedVerifierPartialWithdrawa
     }
 
     function test_processPartialWithdrawalProof_HappyPath() public {
-        _expectSync(BALANCE_GWEI, true);
+        _expectSync(BALANCE_GWEI);
 
         verifier.processPartialWithdrawalProof(fixture.data);
     }
@@ -827,30 +827,14 @@ contract CuratedVerifierPartialWithdrawalTest is CuratedVerifierPartialWithdrawa
         _loadFixture("recent", "gloas", "gloas", balanceGwei);
         _setMocks();
 
-        _expectSync(balanceGwei, true);
+        _expectSync(balanceGwei);
 
         verifier.processPartialWithdrawalProof(fixture.data);
     }
 
     function test_processPartialWithdrawalProof_HappyPath_CheckpointBelowWithdrawalSlot() public {
         _setCheckpoint(fixture.data.withdrawalBlock.header.slot.unwrap() - 1);
-        _expectSync(BALANCE_GWEI, true);
-
-        verifier.processPartialWithdrawalProof(fixture.data);
-    }
-
-    function test_processPartialWithdrawalProof_HappyPath_CheckpointAtWithdrawalSlot() public {
-        _setCheckpoint(fixture.data.withdrawalBlock.header.slot.unwrap());
-        _expectSync(BALANCE_GWEI, false);
-
-        verifier.processPartialWithdrawalProof(fixture.data);
-    }
-
-    function test_processPartialWithdrawalProof_HappyPath_CheckpointAboveWithdrawalSlot() public {
-        uint64 checkpoint = fixture.data.withdrawalBlock.header.slot.unwrap() + 1;
-        assertLt(checkpoint, fixture.data.recentBlock.header.slot.unwrap());
-        _setCheckpoint(checkpoint);
-        _expectSync(BALANCE_GWEI, false);
+        _expectSync(BALANCE_GWEI);
 
         verifier.processPartialWithdrawalProof(fixture.data);
     }
@@ -999,6 +983,22 @@ contract CuratedVerifierPartialWithdrawalTest is CuratedVerifierPartialWithdrawa
         verifier.processPartialWithdrawalProof(fixture.data);
     }
 
+    function test_processPartialWithdrawalProof_RevertWhen_StaleWithdrawal_CheckpointAtWithdrawalSlot() public {
+        _setCheckpoint(fixture.data.withdrawalBlock.header.slot.unwrap());
+
+        vm.expectRevert(ICuratedVerifier.StaleWithdrawal.selector);
+        verifier.processPartialWithdrawalProof(fixture.data);
+    }
+
+    function test_processPartialWithdrawalProof_RevertWhen_StaleWithdrawal_CheckpointAboveWithdrawalSlot() public {
+        uint64 checkpoint = fixture.data.withdrawalBlock.header.slot.unwrap() + 1;
+        assertLt(checkpoint, fixture.data.recentBlock.header.slot.unwrap());
+        _setCheckpoint(checkpoint);
+
+        vm.expectRevert(ICuratedVerifier.StaleWithdrawal.selector);
+        verifier.processPartialWithdrawalProof(fixture.data);
+    }
+
     function test_processPartialWithdrawalProof_RevertWhen_Paused() public {
         _pause();
 
@@ -1021,7 +1021,7 @@ contract CuratedVerifierHistoricalPartialWithdrawalTest is CuratedVerifierPartia
     }
 
     function test_processHistoricalPartialWithdrawalProof_HappyPath() public {
-        _expectSync(BALANCE_GWEI, true);
+        _expectSync(BALANCE_GWEI);
 
         verifier.processHistoricalPartialWithdrawalProof(fixture.data);
     }
