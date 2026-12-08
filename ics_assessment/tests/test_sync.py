@@ -474,6 +474,32 @@ def _v2_validator(performance, threshold, assigned=10):
     }
 
 
+def test_mainnet_performance_accepts_strict_majority_of_validators():
+    mod = _load_module()
+    report = [
+        {
+            "frame": [0, 9],
+            "operators": {
+                "42": {
+                    "validators": {
+                        "v1": _v2_validator(0.95, 0.9),
+                        "v2": _v2_validator(0.95, 0.9),
+                        "v3": _v2_validator(0.5, 0.9),
+                    }
+                },
+                "43": {
+                    "validators": {
+                        "v1": _v2_validator(0.95, 0.9),
+                        "v2": _v2_validator(0.5, 0.9),
+                    }
+                },
+            },
+        }
+    ]
+
+    assert mod.experience_jobs._eligible_operator_ids_from_report(report) == {"42"}
+
+
 def test_mainnet_performance_supports_v2_validator_thresholds():
     mod = _load_module()
     report = [
