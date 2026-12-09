@@ -11,7 +11,6 @@ import { GIndices } from "src/lib/GIndices.sol";
 import { Slot } from "src/lib/Types.sol";
 import { SSZ } from "src/lib/SSZ.sol";
 import { ValidatorBalanceLimits } from "src/lib/ValidatorBalanceLimits.sol";
-import { WCType, toWC } from "script/utils/WithdrawalCredentials.sol";
 
 import { ICuratedVerifier } from "src/interfaces/ICuratedVerifier.sol";
 import { ICuratedModule } from "src/interfaces/ICuratedModule.sol";
@@ -42,9 +41,9 @@ contract CuratedVerifierTestBase is Test, Utilities {
     Stub public module;
     address public admin;
 
-    function _deployVerifier(bytes32 withdrawalCredentials, Slot firstSupportedSlot, Slot gloasSlot) internal {
+    function _deployVerifier(address withdrawalAddress, Slot firstSupportedSlot, Slot gloasSlot) internal {
         verifier = new CuratedVerifier({
-            withdrawalCredentials: withdrawalCredentials,
+            withdrawalAddress: withdrawalAddress,
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -74,10 +73,9 @@ contract CuratedVerifierConstructorTest is CuratedVerifierTestBase {
 
     function test_constructor_HappyPath() public {
         address withdrawalAddress = nextAddress("WITHDRAWAL_ADDRESS");
-        bytes32 withdrawalCredentials = toWC(withdrawalAddress, WCType.Compounding);
 
         verifier = new CuratedVerifier({
-            withdrawalCredentials: withdrawalCredentials,
+            withdrawalAddress: withdrawalAddress,
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -87,7 +85,6 @@ contract CuratedVerifierConstructorTest is CuratedVerifierTestBase {
             admin: admin
         });
 
-        assertEq(verifier.WITHDRAWAL_CREDENTIALS(), withdrawalCredentials);
         assertEq(verifier.WITHDRAWAL_ADDRESS(), withdrawalAddress);
         assertEq(address(verifier.MODULE()), address(module));
         assertEq(verifier.SLOTS_PER_EPOCH(), 32);
@@ -112,41 +109,41 @@ contract CuratedVerifierConstructorTest is CuratedVerifierTestBase {
 
     function test_constructor_RevertWhen_InvalidChainConfig_SlotsPerEpoch() public {
         vm.expectRevert(ICuratedVerifier.InvalidChainConfig.selector);
-        _newVerifier(someBytes32(), address(module), 0, Slot.wrap(100), Slot.wrap(100), Slot.wrap(0), admin);
+        _newVerifier(nextAddress(), address(module), 0, Slot.wrap(100), Slot.wrap(100), Slot.wrap(0), admin);
     }
 
     function test_constructor_RevertWhen_InvalidGloasSlot() public {
         vm.expectRevert(ICuratedVerifier.InvalidGloasSlot.selector);
-        _newVerifier(someBytes32(), address(module), 32, Slot.wrap(100), Slot.wrap(99), Slot.wrap(0), admin);
+        _newVerifier(nextAddress(), address(module), 32, Slot.wrap(100), Slot.wrap(99), Slot.wrap(0), admin);
     }
 
     function test_constructor_RevertWhen_InvalidCapellaSlot() public {
         vm.expectRevert(ICuratedVerifier.InvalidCapellaSlot.selector);
-        _newVerifier(someBytes32(), address(module), 32, Slot.wrap(100), Slot.wrap(100), Slot.wrap(8192), admin);
+        _newVerifier(nextAddress(), address(module), 32, Slot.wrap(100), Slot.wrap(100), Slot.wrap(8192), admin);
     }
 
     function test_constructor_RevertWhen_UnalignedCapellaSlot() public {
         vm.expectRevert(ICuratedVerifier.InvalidCapellaSlot.selector);
-        _newVerifier(someBytes32(), address(module), 32, Slot.wrap(100), Slot.wrap(100), Slot.wrap(1), admin);
+        _newVerifier(nextAddress(), address(module), 32, Slot.wrap(100), Slot.wrap(100), Slot.wrap(1), admin);
     }
 
     function test_constructor_RevertWhen_ZeroModuleAddress() public {
         vm.expectRevert(ICuratedVerifier.ZeroModuleAddress.selector);
-        _newVerifier(someBytes32(), address(0), 32, Slot.wrap(100), Slot.wrap(100), Slot.wrap(0), admin);
+        _newVerifier(nextAddress(), address(0), 32, Slot.wrap(100), Slot.wrap(100), Slot.wrap(0), admin);
     }
 
-    function test_constructor_RevertWhen_ZeroWithdrawalCredentials() public {
-        vm.expectRevert(ICuratedVerifier.ZeroWithdrawalCredentials.selector);
-        _newVerifier(bytes32(0), address(module), 32, Slot.wrap(100), Slot.wrap(100), Slot.wrap(0), admin);
+    function test_constructor_RevertWhen_ZeroWithdrawalAddress() public {
+        vm.expectRevert(ICuratedVerifier.ZeroWithdrawalAddress.selector);
+        _newVerifier(address(0), address(module), 32, Slot.wrap(100), Slot.wrap(100), Slot.wrap(0), admin);
     }
 
     function test_constructor_RevertWhen_ZeroAdminAddress() public {
         vm.expectRevert(ICuratedVerifier.ZeroAdminAddress.selector);
-        _newVerifier(someBytes32(), address(module), 32, Slot.wrap(100), Slot.wrap(100), Slot.wrap(0), address(0));
+        _newVerifier(nextAddress(), address(module), 32, Slot.wrap(100), Slot.wrap(100), Slot.wrap(0), address(0));
     }
 
     function _newVerifier(
-        bytes32 withdrawalCredentials,
+        address withdrawalAddress,
         address moduleAddress,
         uint64 slotsPerEpoch,
         Slot firstSupportedSlot,
@@ -156,7 +153,7 @@ contract CuratedVerifierConstructorTest is CuratedVerifierTestBase {
     ) internal returns (CuratedVerifier) {
         return
             new CuratedVerifier({
-                withdrawalCredentials: withdrawalCredentials,
+                withdrawalAddress: withdrawalAddress,
                 module: moduleAddress,
                 slotsPerEpoch: slotsPerEpoch,
                 secondsPerSlot: 12,
@@ -192,7 +189,7 @@ contract CuratedVerifierWithdrawnTest is CuratedVerifierTestBase {
         admin = nextAddress("ADMIN");
 
         Slot slot = fixture.data.recentBlock.header.slot;
-        _deployVerifier(toWC(FIXTURE_WITHDRAWAL_ADDRESS, WCType.Compounding), slot, slot);
+        _deployVerifier(FIXTURE_WITHDRAWAL_ADDRESS, slot, slot);
 
         _setMocks();
     }
@@ -231,21 +228,21 @@ contract CuratedVerifierWithdrawnTest is CuratedVerifierTestBase {
         _setMocks();
 
         Slot slot = fixture.data.recentBlock.header.slot;
-        _deployVerifier(toWC(FIXTURE_WITHDRAWAL_ADDRESS, WCType.Compounding), slot, slot.inc());
+        _deployVerifier(FIXTURE_WITHDRAWAL_ADDRESS, slot, slot.inc());
 
         test_processWithdrawnProof_HappyPath();
     }
 
     function test_processWithdrawnProof_HappyPath_ForkAtGloas() public {
         Slot slot = fixture.data.recentBlock.header.slot;
-        _deployVerifier(toWC(FIXTURE_WITHDRAWAL_ADDRESS, WCType.Compounding), slot.dec(), slot);
+        _deployVerifier(FIXTURE_WITHDRAWAL_ADDRESS, slot.dec(), slot);
 
         test_processWithdrawnProof_HappyPath();
     }
 
     function test_processWithdrawnProof_HappyPath_ForkAfterGloas() public {
         Slot slot = fixture.data.recentBlock.header.slot;
-        _deployVerifier(toWC(FIXTURE_WITHDRAWAL_ADDRESS, WCType.Compounding), slot.dec(), slot.dec());
+        _deployVerifier(FIXTURE_WITHDRAWAL_ADDRESS, slot.dec(), slot.dec());
 
         test_processWithdrawnProof_HappyPath();
     }
@@ -274,20 +271,6 @@ contract CuratedVerifierWithdrawnTest is CuratedVerifierTestBase {
         vm.mockCallRevert(verifier.BEACON_ROOTS(), abi.encode(fixture.data.recentBlock.rootsTimestamp), "");
 
         vm.expectRevert(ICuratedVerifier.RootNotFound.selector);
-        verifier.processWithdrawnProof(fixture.data);
-    }
-
-    function test_processWithdrawnProof_RevertWhen_InvalidWithdrawalCredentials() public {
-        fixture.data.validator.object.withdrawalCredentials = someBytes32();
-
-        vm.expectRevert(ICuratedVerifier.InvalidWithdrawalCredentials.selector);
-        verifier.processWithdrawnProof(fixture.data);
-    }
-
-    function test_processWithdrawnProof_RevertWhen_InvalidWithdrawalCredentials_Eth1() public {
-        fixture.data.validator.object.withdrawalCredentials = toWC(FIXTURE_WITHDRAWAL_ADDRESS, WCType.Eth1);
-
-        vm.expectRevert(ICuratedVerifier.InvalidWithdrawalCredentials.selector);
         verifier.processWithdrawnProof(fixture.data);
     }
 
@@ -415,7 +398,7 @@ contract CuratedVerifierSlashingTest is CuratedVerifierTestBase {
         admin = nextAddress("ADMIN");
 
         // The fixture is an Electra one, route through the pre-Gloas branch.
-        _deployVerifier(someBytes32(), Slot.wrap(8192), fixture.data.recentBlock.header.slot.inc());
+        _deployVerifier(nextAddress(), Slot.wrap(8192), fixture.data.recentBlock.header.slot.inc());
 
         vm.mockCall(
             verifier.BEACON_ROOTS(),
@@ -525,7 +508,7 @@ contract CuratedVerifierBalanceProofTest is CuratedVerifierTestBase {
         admin = nextAddress("ADMIN");
 
         Slot slot = fixture.data.balanceBlock.header.slot;
-        _deployVerifier(someBytes32(), slot.dec(), slot.dec());
+        _deployVerifier(nextAddress(), slot.dec(), slot.dec());
 
         _setMocks();
     }
@@ -550,7 +533,7 @@ contract CuratedVerifierBalanceProofTest is CuratedVerifierTestBase {
     function test_processBalanceProof_HappyPath_ForkBeforeGloas() public {
         _loadFixture("electra");
         _deployVerifier(
-            someBytes32(),
+            nextAddress(),
             fixture.data.balanceBlock.header.slot.dec(),
             fixture.data.recentBlock.header.slot.inc()
         );
@@ -561,7 +544,7 @@ contract CuratedVerifierBalanceProofTest is CuratedVerifierTestBase {
 
     function test_processBalanceProof_HappyPath_ForkAtGloas() public {
         Slot slot = fixture.data.balanceBlock.header.slot;
-        _deployVerifier(someBytes32(), slot.dec(), slot);
+        _deployVerifier(nextAddress(), slot.dec(), slot);
         _setMocks();
 
         test_processBalanceProof_HappyPath();
@@ -595,7 +578,7 @@ contract CuratedVerifierBalanceProofTest is CuratedVerifierTestBase {
     }
 
     function test_processBalanceProof_RevertWhen_BlockRootNotInRange() public {
-        _deployVerifier(someBytes32(), Slot.wrap(0), Slot.wrap(0));
+        _deployVerifier(nextAddress(), Slot.wrap(0), Slot.wrap(0));
         _setMocks();
 
         fixture.data.balanceBlock.header.slot = fixture.data.recentBlock.header.slot;
@@ -763,7 +746,7 @@ contract CuratedVerifierPartialWithdrawalTest is CuratedVerifierPartialWithdrawa
         admin = nextAddress("ADMIN");
 
         Slot slot = fixture.data.withdrawalBlock.header.slot;
-        _deployVerifier(toWC(FIXTURE_WITHDRAWAL_ADDRESS, WCType.Compounding), slot, slot);
+        _deployVerifier(FIXTURE_WITHDRAWAL_ADDRESS, slot, slot);
 
         _setMocks();
     }
@@ -777,7 +760,7 @@ contract CuratedVerifierPartialWithdrawalTest is CuratedVerifierPartialWithdrawa
     function test_processPartialWithdrawalProof_HappyPath_ForkBeforeGloas() public {
         _loadFixture("recent", "electra", "electra", BALANCE_GWEI);
         _deployVerifier(
-            toWC(FIXTURE_WITHDRAWAL_ADDRESS, WCType.Compounding),
+            FIXTURE_WITHDRAWAL_ADDRESS,
             fixture.data.withdrawalBlock.header.slot,
             fixture.data.recentBlock.header.slot.inc()
         );
@@ -790,7 +773,7 @@ contract CuratedVerifierPartialWithdrawalTest is CuratedVerifierPartialWithdrawa
         // The withdrawal state is an Electra one, while the recent state is a Gloas one.
         _loadFixture("recent", "electra", "gloas", BALANCE_GWEI);
         _deployVerifier(
-            toWC(FIXTURE_WITHDRAWAL_ADDRESS, WCType.Compounding),
+            FIXTURE_WITHDRAWAL_ADDRESS,
             fixture.data.withdrawalBlock.header.slot,
             fixture.data.recentBlock.header.slot
         );
@@ -853,7 +836,7 @@ contract CuratedVerifierPartialWithdrawalTest is CuratedVerifierPartialWithdrawa
     }
 
     function test_processPartialWithdrawalProof_RevertWhen_BlockRootNotInRange() public {
-        _deployVerifier(toWC(FIXTURE_WITHDRAWAL_ADDRESS, WCType.Compounding), Slot.wrap(0), Slot.wrap(0));
+        _deployVerifier(FIXTURE_WITHDRAWAL_ADDRESS, Slot.wrap(0), Slot.wrap(0));
 
         fixture.data.withdrawalBlock.header.slot = fixture.data.recentBlock.header.slot;
         vm.expectRevert(ICuratedVerifier.BlockRootNotInRange.selector);
@@ -978,7 +961,7 @@ contract CuratedVerifierHistoricalPartialWithdrawalTest is CuratedVerifierPartia
         admin = nextAddress("ADMIN");
 
         Slot slot = fixture.data.withdrawalBlock.header.slot;
-        _deployVerifier(toWC(FIXTURE_WITHDRAWAL_ADDRESS, WCType.Compounding), slot, slot);
+        _deployVerifier(FIXTURE_WITHDRAWAL_ADDRESS, slot, slot);
 
         _setMocks();
     }
@@ -992,7 +975,7 @@ contract CuratedVerifierHistoricalPartialWithdrawalTest is CuratedVerifierPartia
     function test_processHistoricalPartialWithdrawalProof_HappyPath_ForkBeforeGloas() public {
         _loadFixture("historical", "electra", "electra", BALANCE_GWEI);
         _deployVerifier(
-            toWC(FIXTURE_WITHDRAWAL_ADDRESS, WCType.Compounding),
+            FIXTURE_WITHDRAWAL_ADDRESS,
             fixture.data.withdrawalBlock.header.slot,
             fixture.data.recentBlock.header.slot.inc()
         );
@@ -1005,7 +988,7 @@ contract CuratedVerifierHistoricalPartialWithdrawalTest is CuratedVerifierPartia
         // The withdrawal state is an Electra one, while the recent state is a Gloas one.
         _loadFixture("historical", "electra", "gloas", BALANCE_GWEI);
         _deployVerifier(
-            toWC(FIXTURE_WITHDRAWAL_ADDRESS, WCType.Compounding),
+            FIXTURE_WITHDRAWAL_ADDRESS,
             fixture.data.withdrawalBlock.header.slot,
             fixture.data.recentBlock.header.slot
         );

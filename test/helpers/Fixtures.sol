@@ -45,7 +45,6 @@ import { DeployCSM0x02Params } from "script/csm0x02/DeployCSM0x02Base.s.sol";
 import { CuratedDeployParams } from "script/curated/DeployBase.s.sol";
 import { CommonDeployParams } from "script/utils/CommonDeployParams.sol";
 import { JsonBindings } from "script/utils/JsonBindings.sol";
-import { WCType } from "script/utils/WithdrawalCredentials.sol";
 import { GIndex } from "src/lib/GIndex.sol";
 import { Strings } from "@openzeppelin/contracts/utils/Strings.sol";
 import { IACL } from "src/interfaces/IACL.sol";
@@ -450,7 +449,6 @@ contract DeploymentHelpers is Asserts {
         // Verifier
         dst.verifierFirstSupportedSlot = src.verifierFirstSupportedSlot;
         dst.verifierGloasSlot = src.verifierGloasSlot;
-        dst.verifierWcType = src.verifierWcType;
         dst.capellaSlot = src.capellaSlot;
         dst.minWithdrawalRatio = src.minWithdrawalRatio;
 

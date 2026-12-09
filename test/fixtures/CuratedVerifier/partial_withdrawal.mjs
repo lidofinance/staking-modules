@@ -33,7 +33,6 @@ const MAX_WITHDRAWALS = 16;
  * @param {number} opts.nodeOperatorId
  * @param {number} opts.keyIndex
  * @param {string} opts.address - Ethereum address for the withdrawal credentials.
- * @param {number} opts.credentialsPrefix - Withdrawal credentials type.
  * @param {number} opts.amount - Amount in gwei for the withdrawal.
  * @param {number} opts.balanceGwei - The validator's balance in the recent state in gwei.
  * @param {number} opts.stateEpoch - Epoch of the withdrawal block's state.
@@ -67,7 +66,7 @@ function main(opts) {
   validator.exitEpoch = Number.MAX_SAFE_INTEGER;
   validator.withdrawableEpoch = Number.MAX_SAFE_INTEGER;
   validator.withdrawalCredentials = new Uint8Array([
-    ...new Uint8Array([opts.credentialsPrefix]),
+    ...new Uint8Array([0x02]),
     ...new Uint8Array(11), // gap
     ...hexStrToBytesArr(opts.address),
   ]);
@@ -303,7 +302,6 @@ main({
   nodeOperatorId: 1,
   keyIndex: 3,
   address: "b3e29c46ee1745724417c0c51eb2351a1c01cf36",
-  credentialsPrefix: 0x02,
   amount: 1e9,
   balanceGwei: Number(process.argv[5] || "100e9"),
   stateEpoch: 100_500,

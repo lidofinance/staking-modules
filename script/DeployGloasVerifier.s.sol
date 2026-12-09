@@ -10,7 +10,6 @@ import { CuratedVerifier } from "../src/CuratedVerifier.sol";
 import { ICircuitBreaker } from "../src/interfaces/ICircuitBreaker.sol";
 import { ILidoLocator } from "../src/interfaces/ILidoLocator.sol";
 import { Slot } from "../src/lib/Types.sol";
-import { WCType, toWC } from "./utils/WithdrawalCredentials.sol";
 import { DualGovernance } from "./utils/DualGovernance.sol";
 import { Votes } from "./votes/Votes.sol";
 import { GloasVerifiers, VerifierSwap } from "./votes/GloasVerifiers.sol";
@@ -24,7 +23,6 @@ struct GloasVerifierParams {
     uint64 capellaSlot;
     /// @dev Unused by `CuratedVerifier`.
     uint256 minWithdrawalRatio;
-    WCType verifierWcType;
     address circuitBreaker;
     address resealManager;
     address secondAdminAddress;
@@ -89,15 +87,12 @@ abstract contract DeployGloasVerifierBase is Script {
     }
 
     function _deployVerifier() internal returns (address addr) {
-        bytes32 withdrawalCredentials = toWC(
-            ILidoLocator(config.lidoLocatorAddress).withdrawalVault(),
-            config.verifierWcType
-        );
+        address withdrawalAddress = ILidoLocator(config.lidoLocatorAddress).withdrawalVault();
 
         if (curated) {
             addr = address(
                 new CuratedVerifier({
-                    withdrawalCredentials: withdrawalCredentials,
+                    withdrawalAddress: withdrawalAddress,
                     module: module,
                     slotsPerEpoch: config.slotsPerEpoch,
                     secondsPerSlot: config.secondsPerSlot,
@@ -110,7 +105,7 @@ abstract contract DeployGloasVerifierBase is Script {
         } else {
             addr = address(
                 new Verifier({
-                    withdrawalCredentials: withdrawalCredentials,
+                    withdrawalAddress: withdrawalAddress,
                     module: module,
                     slotsPerEpoch: config.slotsPerEpoch,
                     secondsPerSlot: config.secondsPerSlot,

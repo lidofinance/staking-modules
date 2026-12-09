@@ -87,7 +87,7 @@ library CuratedVerifierProofs {
         return
             BeaconProofs.getValidatorProof({
                 pubkey: verifier.MODULE().getSigningKeys(noId, keyIndex, 1),
-                withdrawalCredentials: verifier.WITHDRAWAL_CREDENTIALS(),
+                withdrawalAddress: verifier.WITHDRAWAL_ADDRESS(),
                 firstSupportedSlot: verifier.FIRST_SUPPORTED_SLOT(),
                 gloasSlot: verifier.GLOAS_SLOT(),
                 balance: balance,

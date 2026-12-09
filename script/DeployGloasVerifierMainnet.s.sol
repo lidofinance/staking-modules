@@ -4,7 +4,6 @@
 pragma solidity 0.8.33;
 
 import { DeployGloasVerifierBase } from "./DeployGloasVerifier.s.sol";
-import { WCType } from "./utils/WithdrawalCredentials.sol";
 
 abstract contract DeployGloasVerifierMainnet is DeployGloasVerifierBase {
     constructor() DeployGloasVerifierBase("mainnet", 1) {
@@ -35,7 +34,6 @@ contract DeployGloasVerifierMainnetCSM is DeployGloasVerifierMainnet {
     constructor() {
         module = 0xdA7dE2ECdDfccC6c3AF10108Db212ACBBf9EA83F;
 
-        config.verifierWcType = WCType.Eth1;
         config.minWithdrawalRatio = 9900;
     }
 }
@@ -44,7 +42,6 @@ contract DeployGloasVerifierMainnetCSM0x02 is DeployGloasVerifierMainnet {
     constructor() {
         module = 0x792Cd25e4aE3578375031FB55e048E163A804F7B;
 
-        config.verifierWcType = WCType.Compounding;
         config.minWithdrawalRatio = 9900;
     }
 }
@@ -54,7 +51,5 @@ contract DeployGloasVerifierMainnetCurated is DeployGloasVerifierMainnet {
         module = 0xDa5F930cE326EB5205085D66c72A4E79d60cB8C1;
 
         curated = true;
-
-        config.verifierWcType = WCType.Compounding;
     }
 }
