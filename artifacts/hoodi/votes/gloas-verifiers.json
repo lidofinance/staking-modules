@@ -1,0 +1,31 @@
+{
+  "dgTimelock": "0x0A5E22782C0Bd4AddF10D771f0bF0406B038282d",
+  "dgProposalId": 0,
+  "csm": {
+    "verifier": {
+      "module": "0x79CEf36D84743222f37765204Bec41E92a93E59d",
+      "circuitBreaker": "0x44a5789dFeDa59cD176Ab5709ec2F4829dE4d555",
+      "oldVerifier": "0xC96406b0eADdAC5708aFCa04DcCA67BAdC9642Fd",
+      "newVerifier": "0xb1b29141d3D9e30F06980ed594Af06C4D9382A52",
+      "pauser": "0x4AF43Ee34a6fcD1fEcA1e1F832124C763561dA53"
+    }
+  },
+  "csm0x02": {
+    "verifier": {
+      "module": "0xbb7dd81FAC80f3Effa10eA8b973c15AE65a4CAf9",
+      "circuitBreaker": "0x44a5789dFeDa59cD176Ab5709ec2F4829dE4d555",
+      "oldVerifier": "0xFdE0FD9aDa4E898D3b34Dd4EA3433b75f0B6dd30",
+      "newVerifier": "0x589A1ac61633963B9Dd657A5aA9dcada4C9c22b0",
+      "pauser": "0x4AF43Ee34a6fcD1fEcA1e1F832124C763561dA53"
+    }
+  },
+  "curated": {
+    "verifier": {
+      "module": "0x87EB69Ae51317405FD285efD2326a4a11f6173b9",
+      "circuitBreaker": "0x44a5789dFeDa59cD176Ab5709ec2F4829dE4d555",
+      "oldVerifier": "0xd82f10880590dc6C67D1e84098357DBbc88058EA",
+      "newVerifier": "0x0D350E8223604896581F58f1d51927911C9818F3",
+      "pauser": "0x4AF43Ee34a6fcD1fEcA1e1F832124C763561dA53"
+    }
+  }
+}
