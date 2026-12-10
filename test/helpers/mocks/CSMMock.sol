@@ -3,7 +3,7 @@
 
 pragma solidity 0.8.33;
 
-import { NodeOperatorManagementProperties, NodeOperator } from "src/interfaces/IBaseModule.sol";
+import { ExitStatus, NodeOperatorManagementProperties, NodeOperator } from "src/interfaces/IBaseModule.sol";
 import { IAccounting } from "src/interfaces/IAccounting.sol";
 import { IParametersRegistry } from "src/interfaces/IParametersRegistry.sol";
 import { IExitPenalties } from "src/interfaces/IExitPenalties.sol";
@@ -21,7 +21,8 @@ import { LidoLocatorMock } from "./LidoLocatorMock.sol";
 contract CSMMock is Utilities, Fixtures {
     NodeOperator internal mockNodeOperator;
     uint256 internal nodeOperatorsCount;
-    mapping(uint256 => mapping(uint256 => bool)) internal isValidatorWithdrawnByKey;
+    uint256 internal slashingSettleDeadline;
+    mapping(uint256 => mapping(uint256 => ExitStatus)) internal keyStatus;
     IAccounting public immutable ACCOUNTING;
     IParametersRegistry public immutable PARAMETERS_REGISTRY;
     IExitPenalties public immutable EXIT_PENALTIES;
@@ -55,6 +56,14 @@ contract CSMMock is Utilities, Fixtures {
         return mockNodeOperator;
     }
 
+    function mock_setSlashingSettleDeadline(uint256 deadline) external {
+        slashingSettleDeadline = deadline;
+    }
+
+    function getSlashingSettleDeadline(uint256 /* nodeOperatorId */) external view returns (uint256) {
+        return slashingSettleDeadline;
+    }
+
     function mock_setNodeOperatorManagementProperties(
         NodeOperatorManagementProperties memory _managementProperties
     ) external {
@@ -75,12 +84,12 @@ contract CSMMock is Utilities, Fixtures {
                 : managementProperties.rewardAddress;
     }
 
-    function mock_setIsValidatorWithdrawn(uint256 nodeOperatorId, uint256 keyIndex, bool value) external {
-        isValidatorWithdrawnByKey[nodeOperatorId][keyIndex] = value;
+    function mock_setKeyStatus(uint256 nodeOperatorId, uint256 keyIndex, ExitStatus status) external {
+        keyStatus[nodeOperatorId][keyIndex] = status;
     }
 
-    function isValidatorWithdrawn(uint256 nodeOperatorId, uint256 keyIndex) external view returns (bool) {
-        return isValidatorWithdrawnByKey[nodeOperatorId][keyIndex];
+    function getKeyExitStatus(uint256 nodeOperatorId, uint256 keyIndex) external view returns (ExitStatus) {
+        return keyStatus[nodeOperatorId][keyIndex];
     }
 
     function mock_setNodeOperatorsCount(uint256 count) external {
@@ -134,9 +143,5 @@ contract CSMMock is Utilities, Fixtures {
         uint256 keysCount
     ) external pure returns (bytes memory pubkeys) {
         (pubkeys, ) = keysSignatures(keysCount, startIndex);
-    }
-
-    function exitDeadlineThreshold(uint256 /* nodeOperatorId */) external view returns (uint256) {
-        return PARAMETERS_REGISTRY.getAllowedExitDelay(0);
     }
 }

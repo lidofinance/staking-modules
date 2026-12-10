@@ -17,55 +17,6 @@ interface IStakingModule {
     /// @dev Event to be emitted when a signing key is removed from the StakingModule
     event SigningKeyRemoved(uint256 indexed nodeOperatorId, bytes pubkey);
 
-    /// @notice Handles tracking and penalization logic for a validator that remains active beyond its eligible exit window.
-    /// @dev This function is called by the StakingRouter to report the current exit-related status of a validator
-    ///      belonging to a specific node operator. It accepts a validator's public key, associated
-    ///      with the duration (in seconds) it was eligible to exit but has not exited.
-    ///      This data could be used to trigger penalties for the node operator if the validator has exceeded the allowed exit window.
-    /// @param _nodeOperatorId The ID of the node operator whose validator's status is being delivered.
-    /// @param _proofSlotTimestamp The timestamp (slot time) when the validator was last known to be in an active ongoing state.
-    /// @param _publicKey The public key of the validator being reported.
-    /// @param _eligibleToExitInSec The duration (in seconds) indicating how long the validator has been eligible to exit but has not exited.
-    function reportValidatorExitDelay(
-        uint256 _nodeOperatorId,
-        uint256 _proofSlotTimestamp,
-        bytes calldata _publicKey,
-        uint256 _eligibleToExitInSec
-    ) external;
-
-    /// @notice Handles the triggerable exit event for a validator belonging to a specific node operator.
-    /// @dev This function is called by the StakingRouter when a validator is exited using the triggerable
-    ///      exit request on the Execution Layer (EL).
-    /// @param _nodeOperatorId The ID of the node operator.
-    /// @param _publicKey The public key of the validator being reported.
-    /// @param _withdrawalRequestPaidFee Fee amount paid to send a withdrawal request on the Execution Layer (EL).
-    /// @param _exitType The type of exit being performed.
-    ///        This parameter may be interpreted differently across various staking modules, depending on their specific implementation.
-    function onValidatorExitTriggered(
-        uint256 _nodeOperatorId,
-        bytes calldata _publicKey,
-        uint256 _withdrawalRequestPaidFee,
-        uint256 _exitType
-    ) external;
-
-    /// @notice Determines whether a validator's exit status should be updated and will have an effect on the Node Operator.
-    /// @param _nodeOperatorId The ID of the node operator.
-    /// @param _proofSlotTimestamp The timestamp (slot time) when the validator was last known to be in an active ongoing state.
-    /// @param _publicKey The public key of the validator.
-    /// @param _eligibleToExitInSec The number of seconds the validator was eligible to exit but did not.
-    /// @return Returns true if the contract should receive the updated status of the validator.
-    function isValidatorExitDelayPenaltyApplicable(
-        uint256 _nodeOperatorId,
-        uint256 _proofSlotTimestamp,
-        bytes calldata _publicKey,
-        uint256 _eligibleToExitInSec
-    ) external view returns (bool);
-
-    /// @notice Returns the number of seconds after which a validator is considered late.
-    /// @param _nodeOperatorId The ID of the node operator.
-    /// @return The exit deadline threshold in seconds.
-    function exitDeadlineThreshold(uint256 _nodeOperatorId) external view returns (uint256);
-
     /// @notice Returns the type of the staking module
     /// @return Module type
     function getType() external view returns (bytes32);
@@ -156,7 +107,8 @@ interface IStakingModule {
         bytes calldata vettedSigningKeysCounts
     ) external;
 
-    /// @notice Updates the number of the validators in the EXITED state for node operator with given id
+    /// @notice Legacy StakingRouter callback for reporting exited validator counts by node operator.
+    /// @dev No-op in this repository. Modules account for exits from per-key proofs.
     /// @param nodeOperatorIds Packed array of the node operators id
     /// @param exitedValidatorsCounts Packed array of the new number of EXITED validators for the node operators
     function updateExitedValidatorsCount(
@@ -177,8 +129,8 @@ interface IStakingModule {
         uint256 targetLimit
     ) external;
 
-    /// @notice Unsafely updates the number of validators in the EXITED/STUCK states for node operator with given id
-    ///      'unsafely' means that this method can both increase and decrease exited and stuck counters
+    /// @notice Legacy StakingRouter callback for correcting a node operator's exited validator count.
+    /// @dev No-op in this repository. Modules account for exits from per-key proofs.
     /// @param _nodeOperatorId Id of the node operator
     /// @param _exitedValidatorsCount New number of EXITED validators for the node operator
     function unsafeUpdateValidatorsCount(uint256 _nodeOperatorId, uint256 _exitedValidatorsCount) external;
@@ -218,26 +170,28 @@ interface IStakingModule {
 
 interface IStakingModuleV2 {
     /// @notice Returns the total tracked stake of the module in wei.
-    /// @dev This is the sum of the activation base for active validators and tracked extra stake.
-    ///      The tracked extra is intentionally reduced on withdrawal reporting rather than on intermediate validator balance decreases.
+    /// @dev This is the activation base for deposited keys without a recorded exit plus tracked extra stake.
     function getTotalModuleStake() external view returns (uint256 totalModuleStakeWei);
 
-    /// @notice Validates that provided keys belong to the corresponding operators in the module and calculates deposit allocations for top-up
-    /// @dev Reverts if any key doesn't belong to the module or data is invalid
-    /// @param maxDepositAmount Total ether amount available for top-up (must be multiple of 1 gwei)
-    /// @param pubkeys List of validator public keys to top up
-    /// @param keyIndices Indices of keys within their respective operators
-    /// @param operatorIds Node operator IDs that own the keys
-    /// @param topUpLimits Maximum amount that can be deposited per key based on CL data and SR internal logic.
-    /// @return allocations Amount to deposit to each key
-    /// @dev Values depositAmount, topUpLimits, allocations are denominated in wei
-    /// @dev allocations list can contain zero values
-    /// @dev sum of allocations can be less or equal to maxDepositAmount
+    /// @notice Returns the number of deposited keys without a recorded exit.
+    /// @dev The router uses this count to estimate top-up capacity for 0x02 modules. The count includes keys awaiting
+    ///      activation and keys with no remaining top-up headroom.
+    /// @return keysCount Deposited keys minus keys with a recorded exit.
+    function getTopUpCapacity() external view returns (uint256 keysCount);
+
+    /// @notice Returns validator public keys and calculates their top-up allocations.
+    /// @dev Reverts if a key is not deposited by the specified operator or the input is invalid.
+    ///      Both output arrays follow the input order and length, including when the available amount is zero.
+    /// @param maxDepositAmount Total amount available for top-up in wei (a multiple of 1 gwei).
+    /// @param keyIndices Indices of keys within their respective operators.
+    /// @param operatorIds Node operator IDs that own the keys.
+    /// @param topUpLimits Maximum top-up per key in wei based on CL data and router logic.
+    /// @return pubkeys Validator public keys loaded from the module.
+    /// @return allocations Amount to deposit per key in wei. Entries can be zero and the sum can be less than the budget.
     function allocateDeposits(
         uint256 maxDepositAmount,
-        bytes[] calldata pubkeys,
         uint256[] calldata keyIndices,
         uint256[] calldata operatorIds,
         uint256[] calldata topUpLimits
-    ) external returns (uint256[] memory allocations);
+    ) external returns (bytes[] memory pubkeys, uint256[] memory allocations);
 }

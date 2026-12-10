@@ -29,7 +29,7 @@ contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
 
 contract ModuleDeploymentTest is DeploymentBaseTest {
     function test_state_onlyFull() public view {
-        assertEq(module.getInitializedVersion(), 3);
+        assertEq(module.getInitializedVersion(), 4);
         assertEq(module.getNodeOperatorDepositInfoToUpdateCount(), 0);
     }
 
@@ -122,7 +122,7 @@ contract ParametersRegistryDeploymentTest is DeploymentBaseTest {
         assertEq(parametersRegistry.defaultAllowedExitDelay(), deployParams.defaultAllowedExitDelay);
         assertEq(parametersRegistry.defaultExitDelayFee(), deployParams.defaultExitDelayFee);
         assertEq(parametersRegistry.defaultMaxElWithdrawalRequestFee(), deployParams.defaultMaxElWithdrawalRequestFee);
-        assertEq(parametersRegistry.getInitializedVersion(), 3);
+        assertEq(parametersRegistry.getInitializedVersion(), 4);
     }
 
     function test_legacyEaCurve_onlyFull() public view {

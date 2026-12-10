@@ -17,6 +17,7 @@ abstract contract DeployGloasVerifierMainnet is DeployGloasVerifierBase {
         config.aragonAgent = 0x3e40D73EB977Dc6a537aF587D48316feE66E9C8c;
 
         config.slotsPerEpoch = 32; // https://github.com/ethereum/consensus-specs/blob/7df1ce30384b13d01617f8ddf930f4035da0f689/specs/phase0/beacon-chain.md?plain=1#L246
+        config.secondsPerSlot = 12;
 
         // Verifier
         config.verifierFirstSupportedSlot = 364032 * config.slotsPerEpoch; // https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7600.md#activation

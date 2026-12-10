@@ -138,27 +138,18 @@ contract NodeOperators is Script, DeploymentFixtures, ForkHelpersCommon, Utiliti
         assertEq(module.getNodeOperator(noId).totalVettedKeys, vettedKeysCount);
     }
 
-    function exit(uint256 noId, uint256 exitedKeysCount) external broadcastStakingRouter {
-        module.updateExitedValidatorsCount(_encodeNodeOperatorId(noId), _encodeUint128Value(exitedKeysCount));
-
-        assertEq(module.getNodeOperator(noId).totalExitedKeys, exitedKeysCount);
+    function reportExit(uint256 noId, uint256 keyIndex) external broadcastVerifier {
+        module.reportValidatorExited(noId, keyIndex);
     }
 
     function slash(uint256 noId, uint256 keyIndex) external broadcastVerifier {
-        module.reportValidatorSlashing(noId, keyIndex);
+        module.reportValidatorSlashing(noId, keyIndex, 0);
     }
 
-    function withdraw(
-        uint256 noId,
-        uint256 keyIndex,
-        uint256 exitBalance,
-        uint256 slashingPenalty
-    ) external broadcastVerifier {
+    function withdraw(uint256 noId, uint256 keyIndex, uint256 exitBalance) external broadcastVerifier {
         uint256 withdrawnBefore = module.getNodeOperator(noId).totalWithdrawnKeys;
 
-        WithdrawnValidatorInfo[] memory validatorInfos = new WithdrawnValidatorInfo[](1);
-        validatorInfos[0] = WithdrawnValidatorInfo(noId, keyIndex, exitBalance, slashingPenalty, slashingPenalty > 0);
-        module.reportRegularWithdrawnValidators(validatorInfos);
+        module.reportRegularWithdrawnValidator(WithdrawnValidatorInfo(noId, keyIndex, exitBalance));
 
         assertTrue(module.isValidatorWithdrawn(noId, keyIndex));
         assertEq(module.getNodeOperator(noId).totalWithdrawnKeys, withdrawnBefore + 1);

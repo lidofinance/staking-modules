@@ -3,6 +3,8 @@
 
 pragma solidity 0.8.33;
 
+import { ExitStatus } from "../../../../src/interfaces/IBaseModule.sol";
+import { ICSModule } from "../../../../src/interfaces/ICSModule.sol";
 import { CuratedVerifier } from "../../../../src/CuratedVerifier.sol";
 import { ValidatorBalanceLimits } from "../../../../src/lib/ValidatorBalanceLimits.sol";
 
@@ -21,6 +23,18 @@ abstract contract VerifierIntegrationTestBase is ModuleTypeBase {
         _processSlashedProof(noId, 0);
 
         assertTrue(module.isValidatorSlashed(noId, 0));
+    }
+
+    function test_processExitProof() public whenGloasVerifier {
+        uint256 noId = integrationHelpers.addDepositedNodeOperator(nextAddress(), 1);
+        (uint256 exitedBefore, , ) = module.getStakingModuleSummary();
+
+        verifier.processExitProof(VerifierProofs.exitProof(verifier, noId, 0));
+
+        (uint256 exitedAfter, , ) = module.getStakingModuleSummary();
+        assertEq(exitedAfter, exitedBefore + 1, "module exited validators");
+        assertEq(module.getNodeOperator(noId).totalExitedKeys, 1, "operator exited keys");
+        assertEq(uint8(module.getKeyExitStatus(noId, 0)), uint8(ExitStatus.EXITED));
     }
 
     function test_processWithdrawalProof() public whenGloasVerifier {
@@ -54,13 +68,17 @@ abstract contract VerifierBalanceIntegrationTestBase is VerifierIntegrationTestB
 
         _processBalanceProof(noId, 0, balance);
 
-        assertEq(module.getKeyConfirmedBalances(noId, 0, 1)[0], confirmed, "key confirmed balance");
         assertEq(module.getKeyAllocatedBalances(noId, 0, 1)[0], confirmed, "key allocated balance");
         assertEq(module.getNodeOperatorBalance(noId) - operatorBalanceBefore, confirmed, "operator balance");
     }
 
     function _processBalanceProof(uint256 noId, uint256 keyIndex, uint256 balance) internal virtual {
         verifier.processBalanceProof(VerifierProofs.balanceProof(verifier, noId, keyIndex, balance));
+        assertEq(
+            ICSModule(address(module)).getKeyConfirmedBalances(noId, keyIndex, 1)[0],
+            balance - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
+            "key confirmed balance"
+        );
     }
 }
 
@@ -68,7 +86,7 @@ contract VerifierIntegrationTestCSM is VerifierIntegrationTestBase, CSMIntegrati
 
 contract VerifierIntegrationTestCSM0x02 is VerifierBalanceIntegrationTestBase, CSM0x02IntegrationBase {}
 
-/// @dev `CuratedVerifier` has its own interface until the verifiers are unified in phase 2.
+/// @dev Curated verifies withdrawability and updates slot-ordered balances.
 contract VerifierIntegrationTestCurated is VerifierBalanceIntegrationTestBase, CuratedIntegrationBase {
     function _processSlashedProof(uint256 noId, uint256 keyIndex) internal override {
         CuratedVerifier curatedVerifier = CuratedVerifier(address(verifier));

@@ -4,8 +4,9 @@
 pragma solidity 0.8.33;
 
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
+import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
-import { IBaseModule, NodeOperator, NodeOperatorManagementProperties } from "../interfaces/IBaseModule.sol";
+import { IBaseModule, ExitStatus, NodeOperator, NodeOperatorManagementProperties } from "../interfaces/IBaseModule.sol";
 import { FORCED_TARGET_LIMIT_MODE_ID } from "../interfaces/IStakingModule.sol";
 import { IAccounting } from "../interfaces/IAccounting.sol";
 import { IParametersRegistry } from "../interfaces/IParametersRegistry.sol";
@@ -14,9 +15,9 @@ import { ModuleLinearStorage } from "../abstract/ModuleLinearStorage.sol";
 import { ValidatorCountsReport } from "./ValidatorCountsReport.sol";
 import { ValidatorBalanceLimits } from "./ValidatorBalanceLimits.sol";
 import { KeyPointerLib } from "./KeyPointerLib.sol";
-import { StakeTracker } from "./StakeTracker.sol";
 import { TransientUintUintMap, TransientUintUintMapLib } from "./TransientUintUintMapLib.sol";
 import { SigningKeys } from "./SigningKeys.sol";
+import { StakeTracker } from "./StakeTracker.sol";
 
 /// @dev External deployment-linked library used by BaseModule-compatible modules
 ///      to reduce bytecode size.
@@ -81,36 +82,44 @@ library NodeOperatorOps {
         emit IBaseModule.TargetValidatorsCountChanged(nodeOperatorId, targetLimitMode, targetLimit);
     }
 
-    function updateExitedValidatorsCount(
-        ModuleLinearStorage.BaseModuleStorage storage $,
-        bytes calldata nodeOperatorIds,
-        bytes calldata exitedValidatorsCounts
-    ) external {
-        uint256 operatorsInReport = ValidatorCountsReport.safeCountOperators(nodeOperatorIds, exitedValidatorsCounts);
+    /// @dev Replaces legacy oracle counts with withdrawal counts. This can lower the exited counters once.
+    ///      The module-wide withdrawal count is assumed to match the sum of operator withdrawal counts.
+    function migrateExitedValidatorsCount(ModuleLinearStorage.BaseModuleStorage storage $) external {
+        uint256 nodeOperatorsCount = $.nodeOperatorsCount;
+        for (uint256 nodeOperatorId; nodeOperatorId < nodeOperatorsCount; ++nodeOperatorId) {
+            NodeOperator storage no = $.nodeOperators[nodeOperatorId];
+            uint32 withdrawn = no.totalWithdrawnKeys;
+            if (no.totalExitedKeys == withdrawn) continue;
 
-        for (uint256 i = 0; i < operatorsInReport; ++i) {
-            (uint256 nodeOperatorId, uint256 exitedValidatorsCount) = ValidatorCountsReport.next(
-                nodeOperatorIds,
-                exitedValidatorsCounts,
-                i
-            );
-            _updateExitedValidatorsCount($, nodeOperatorId, exitedValidatorsCount, false);
+            no.totalExitedKeys = withdrawn;
+            emit IBaseModule.ExitedSigningKeysCountChanged(nodeOperatorId, withdrawn);
         }
+
+        $.totalExitedValidators = SafeCast.toUint64($.totalWithdrawnValidators);
     }
 
-    function unsafeUpdateValidatorsCount(
+    function reportValidatorExited(
         ModuleLinearStorage.BaseModuleStorage storage $,
         uint256 nodeOperatorId,
-        uint256 exitedValidatorsCount
+        uint256 keyIndex
     ) external {
-        _updateExitedValidatorsCount($, nodeOperatorId, exitedValidatorsCount, true);
+        _onlyExistingNodeOperator(nodeOperatorId, $.nodeOperatorsCount);
+        if (keyIndex >= $.nodeOperators[nodeOperatorId].totalDepositedKeys)
+            revert IBaseModule.SigningKeysInvalidOffset();
+
+        uint256 pointer = KeyPointerLib.keyPointer(nodeOperatorId, keyIndex);
+        if ($.keyStatus[pointer] != ExitStatus.NONE) revert IBaseModule.ValidatorAlreadyExited();
+
+        $.keyStatus[pointer] = ExitStatus.EXITED;
+        StakeTracker.recordValidatorExit($, nodeOperatorId, pointer);
+        emit IBaseModule.ValidatorExited(nodeOperatorId, keyIndex, SigningKeys.loadKeys(nodeOperatorId, keyIndex, 1));
     }
 
     function decreaseVettedSigningKeysCount(
         ModuleLinearStorage.BaseModuleStorage storage $,
         bytes calldata nodeOperatorIds,
         bytes calldata vettedSigningKeysCounts
-    ) external {
+    ) external returns (bool changed) {
         IBaseModule module = IBaseModule(address(this));
         uint256 operatorsInReport = ValidatorCountsReport.safeCountOperators(nodeOperatorIds, vettedSigningKeysCounts);
 
@@ -133,6 +142,7 @@ library NodeOperatorOps {
             // `vettedSigningKeysCount` within those limits, so this cast is safe.
             // forge-lint: disable-next-line(unsafe-typecast)
             no.totalVettedKeys = uint32(vettedSigningKeysCount);
+            changed = true;
             emit IBaseModule.VettedSigningKeysCountChanged(nodeOperatorId, vettedSigningKeysCount);
 
             // @dev separate event for intentional decrease from Staking Router
@@ -140,30 +150,6 @@ library NodeOperatorOps {
 
             module.updateDepositableValidatorsCount(nodeOperatorId);
         }
-    }
-
-    function reportValidatorBalance(
-        ModuleLinearStorage.BaseModuleStorage storage $,
-        uint256 nodeOperatorId,
-        uint256 keyIndex,
-        uint256 currentBalanceWei
-    ) external {
-        _onlyExistingNodeOperator(nodeOperatorId, $.nodeOperatorsCount);
-        if (keyIndex >= $.nodeOperators[nodeOperatorId].totalDepositedKeys) {
-            revert IBaseModule.SigningKeysInvalidOffset();
-        }
-
-        if (currentBalanceWei < ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE) revert IBaseModule.UnreportableBalance();
-        if (currentBalanceWei > ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE) {
-            currentBalanceWei = ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
-        }
-
-        uint256 newConfirmed;
-        unchecked {
-            newConfirmed = currentBalanceWei - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE;
-        }
-
-        StakeTracker.reportValidatorBalance($, nodeOperatorId, keyIndex, newConfirmed);
     }
 
     function removeKeys(
@@ -278,12 +264,12 @@ library NodeOperatorOps {
 
         if (no.targetLimitMode > 0 && newCount > 0) {
             unchecked {
-                uint256 nonWithdrawnValidators = totalDepositedKeys - no.totalWithdrawnKeys;
+                uint256 nonExitedValidators = totalDepositedKeys - no.totalExitedKeys;
 
                 uint256 targetLimit = no.targetLimit;
                 uint256 leftToLimit = 0;
 
-                if (targetLimit > nonWithdrawnValidators) leftToLimit = targetLimit - nonWithdrawnValidators;
+                if (targetLimit > nonExitedValidators) leftToLimit = targetLimit - nonExitedValidators;
                 if (newCount > leftToLimit) newCount = leftToLimit;
             }
         }
@@ -310,12 +296,26 @@ library NodeOperatorOps {
         NodeOperator storage no = nodeOperators[nodeOperatorId];
         if (no.managerAddress == address(0)) revert IBaseModule.NodeOperatorDoesNotExist();
 
-        uint256 totalUnbondedKeys = accounting.getUnbondedKeysCountToEject(nodeOperatorId);
+        (targetLimitMode, targetValidatorsCount) = getTargetLimit(no, nodeOperatorId, accounting);
+        stuckValidatorsCount = 0;
+        refundedValidatorsCount = 0;
+        stuckPenaltyEndTimestamp = 0;
+        totalExitedValidators = no.totalExitedKeys;
+        totalDepositedValidators = no.totalDepositedKeys;
+        depositableValidatorsCount = no.depositableValidatorsCount;
+    }
+
+    function getTargetLimit(
+        NodeOperator storage no,
+        uint256 nodeOperatorId,
+        IAccounting accounting
+    ) internal view returns (uint256 targetLimitMode, uint256 targetValidatorsCount) {
+        uint256 unbondedKeys = accounting.getUnbondedKeysCountToEject(nodeOperatorId);
         uint256 totalNonDepositedKeys = no.totalAddedKeys - no.totalDepositedKeys;
-        if (totalUnbondedKeys > totalNonDepositedKeys) {
+        if (unbondedKeys > totalNonDepositedKeys) {
             targetLimitMode = FORCED_TARGET_LIMIT_MODE_ID;
             unchecked {
-                targetValidatorsCount = no.totalAddedKeys - no.totalWithdrawnKeys - totalUnbondedKeys;
+                targetValidatorsCount = no.totalAddedKeys - no.totalWithdrawnKeys - unbondedKeys;
             }
             // NOTE: If a targetLimit is manually set for the Node Operator and the Node Operator has unbonded keys
             //       we take the lowest value and set the target limit mode to FORCED_TARGET_LIMIT_MODE_ID.
@@ -327,12 +327,10 @@ library NodeOperatorOps {
             targetLimitMode = no.targetLimitMode;
             targetValidatorsCount = no.targetLimit;
         }
-        stuckValidatorsCount = 0;
-        refundedValidatorsCount = 0;
-        stuckPenaltyEndTimestamp = 0;
-        totalExitedValidators = no.totalExitedKeys;
-        totalDepositedValidators = no.totalDepositedKeys;
-        depositableValidatorsCount = no.depositableValidatorsCount;
+    }
+
+    function isTargetLimitReached(NodeOperator storage no) internal view returns (bool) {
+        return no.targetLimitMode != 0 && no.targetLimit <= StakeTracker.getOperatorNonExitedKeysCount(no);
     }
 
     function capTopUpLimitsByKeyBalance(
@@ -343,14 +341,14 @@ library NodeOperatorOps {
     ) external returns (uint256[] memory cappedTopUpLimits) {
         uint256 len = topUpLimits.length;
         cappedTopUpLimits = new uint256[](len);
-        uint256 cap = _keyBalanceCap();
+        uint256 cap = ValidatorBalanceLimits.MAX_EXTRA_BALANCE;
         TransientUintUintMap reservedByKey = TransientUintUintMapLib.create();
         for (uint256 i; i < len; ++i) {
             uint256 pointer = KeyPointerLib.keyPointer(operatorIds[i], keyIndices[i]);
-            // Withdrawn and slashed keys must not receive new top-ups, but returning zero keeps CSM queue cleanup
-            // working for stale or rewound head items.
-            if ($.isValidatorWithdrawn[pointer]) continue;
-            if ($.isValidatorSlashed[pointer]) continue;
+            // Return zero for exited or withdrawn keys so CSM can dequeue stale or rewound head items.
+            if ($.keyStatus[pointer] != ExitStatus.NONE) continue;
+
+            if (isTargetLimitReached($.nodeOperators[operatorIds[i]])) continue;
 
             // Share the remaining headroom across duplicate keys in the same batch so later entries
             // cannot reserve the same per-key capacity twice.
@@ -404,39 +402,9 @@ library NodeOperatorOps {
         }
     }
 
-    function _updateExitedValidatorsCount(
-        ModuleLinearStorage.BaseModuleStorage storage $,
-        uint256 nodeOperatorId,
-        uint256 exitedValidatorsCount,
-        bool allowDecrease
-    ) internal {
-        _onlyExistingNodeOperator(nodeOperatorId, $.nodeOperatorsCount);
-        NodeOperator storage no = $.nodeOperators[nodeOperatorId];
-        if (exitedValidatorsCount > no.totalDepositedKeys) revert IBaseModule.InvalidInput();
-        if (!allowDecrease && exitedValidatorsCount < no.totalExitedKeys) revert IBaseModule.InvalidInput();
-
-        unchecked {
-            // @dev Invariant sum(no.totalExitedKeys for no in nos) == totalExitedValidators.
-            // `totalExitedValidators` accumulates the same uint32 per-operator counts, so pushing
-            // the new value through uint64 preserves the exact result.
-            // forge-lint: disable-next-item(unsafe-typecast)
-            $.totalExitedValidators = ($.totalExitedValidators - no.totalExitedKeys) + uint64(exitedValidatorsCount);
-        }
-        // Each node operator stores its exited count in a uint32 slot; `exitedValidatorsCount`
-        // is validated against `totalDepositedKeys` (also uint32), so the cast is safe.
-        // forge-lint: disable-next-line(unsafe-typecast)
-        no.totalExitedKeys = uint32(exitedValidatorsCount);
-
-        emit IBaseModule.ExitedSigningKeysCountChanged(nodeOperatorId, exitedValidatorsCount);
-    }
-
     function _onlyExistingNodeOperator(uint256 nodeOperatorId, uint256 nodeOperatorsCount) internal pure {
         if (nodeOperatorId < nodeOperatorsCount) return;
 
         revert IBaseModule.NodeOperatorDoesNotExist();
-    }
-
-    function _keyBalanceCap() private pure returns (uint256) {
-        return ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE;
     }
 }

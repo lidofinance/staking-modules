@@ -5,19 +5,19 @@ pragma solidity 0.8.33;
 
 import { AccessControlEnumerableUpgradeable } from "@openzeppelin/contracts-upgradeable/access/extensions/AccessControlEnumerableUpgradeable.sol";
 import { Initializable } from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
-import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import { IAccounting } from "./interfaces/IAccounting.sol";
 import { IBondCurve } from "./interfaces/IBondCurve.sol";
-import { INodeOperatorsRegistry } from "./interfaces/INodeOperatorsRegistry.sol";
 import { ICuratedModule } from "./interfaces/ICuratedModule.sol";
 import { IBaseModule } from "./interfaces/IBaseModule.sol";
+import { IWeightBoostProvider } from "./interfaces/IWeightBoostProvider.sol";
 import { IStakingModule } from "./interfaces/IStakingModule.sol";
 import { IStakingRouter } from "./interfaces/IStakingRouter.sol";
 import { IMetaRegistry, OperatorMetadata } from "./interfaces/IMetaRegistry.sol";
-import { ExternalOperatorLib, OperatorType } from "./lib/ExternalOperatorLib.sol";
+import { ExternalOperatorLib } from "./lib/ExternalOperatorLib.sol";
+import { MAX_BP } from "./lib/Constants.sol";
 
-/// @notice Stores meta-operator group definitions for the curated module.
+/// @notice Stores meta-operator group definitions and weight composition for the curated module.
 contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUpgradeable {
     using ExternalOperatorLib for ExternalOperator;
 
@@ -46,8 +46,11 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
         GroupIndex groupIndex;
         EffectiveWeightCache effectiveWeightCache;
         mapping(uint256 nodeOperatorId => OperatorMetadata) operatorMetadata;
-        mapping(uint256 moduleId => address moduleAddress) moduleAddressCache;
+        // Operators of allowed modules may contribute external stake to groups.
+        // A zero address disallows the module.
+        mapping(uint256 moduleId => address moduleAddress) externalModules;
         uint256 groupsCount;
+        WeightBoostProviderEntry[] weightBoostProviders;
     }
 
     bytes32 public constant MANAGE_OPERATOR_GROUPS_ROLE = keccak256("MANAGE_OPERATOR_GROUPS_ROLE");
@@ -58,11 +61,14 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
     // can't be used as a real group ID.
     uint256 public constant NO_GROUP_ID = 0;
 
+    uint256 public constant MAX_WEIGHT_BOOST_PROVIDERS = 10;
+
+    uint256 public constant MAX_BOND_CURVE_WEIGHT = 100 * MAX_BP;
+
     ICuratedModule public immutable MODULE;
     IAccounting public immutable ACCOUNTING;
     IStakingRouter public immutable STAKING_ROUTER;
 
-    uint256 internal constant MAX_BP = 10000;
     uint256 internal constant EXTERNAL_STAKE_PER_VALIDATOR = 32 ether;
     uint256 internal constant MAX_NAME_LENGTH = 256;
     uint256 internal constant MAX_DESCRIPTION_LENGTH = 1024;
@@ -71,6 +77,7 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
     bytes32 private constant META_REGISTRY_STORAGE_LOCATION =
         0xa7ec41e1a061c67796a04fcd9cc7cab9545b0a750beebc54139d9ed9d2251c00;
 
+    /// @param module CuratedModule proxy address.
     constructor(address module) {
         if (module == address(0)) revert ZeroModuleAddress();
 
@@ -138,12 +145,54 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
     function setBondCurveWeight(uint256 curveId, uint256 weight) external onlyRole(SET_BOND_CURVE_WEIGHT_ROLE) {
         MetaRegistryStorage storage $ = _storage();
         if (curveId >= ACCOUNTING.getCurvesCount()) revert IBondCurve.InvalidBondCurveId();
-        if (weight != 0 && weight < MAX_BP) revert InvalidBondCurveWeight();
+        if (weight != 0 && (weight < MAX_BP || weight > MAX_BOND_CURVE_WEIGHT)) revert InvalidBondCurveWeight();
         if ($.bondCurveWeight[curveId] == weight) revert SameBondCurveWeight();
 
         $.bondCurveWeight[curveId] = weight;
         emit BondCurveWeightSet(curveId, weight);
-        MODULE.requestFullDepositInfoUpdate();
+        _requestFullDepositInfoUpdate();
+    }
+
+    /// @inheritdoc IMetaRegistry
+    function addWeightBoostProvider(
+        address provider,
+        WeightBoostProviderMode mode
+    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (provider == address(0)) revert InvalidWeightBoostProvider();
+
+        MetaRegistryStorage storage $ = _storage();
+        if (_providerIdx(provider) != 0) {
+            revert WeightBoostProviderAlreadyAdded();
+        }
+        if ($.weightBoostProviders.length >= MAX_WEIGHT_BOOST_PROVIDERS) revert TooManyWeightBoostProviders();
+
+        $.weightBoostProviders.push(WeightBoostProviderEntry({ provider: IWeightBoostProvider(provider), mode: mode }));
+        emit WeightBoostProviderAdded(provider, mode);
+        _requestFullDepositInfoUpdate();
+    }
+
+    /// @inheritdoc IMetaRegistry
+    function removeWeightBoostProvider(address provider) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        MetaRegistryStorage storage $ = _storage();
+        uint256 idx = _providerIdx(provider);
+        if (idx == 0) revert WeightBoostProviderNotFound();
+
+        $.weightBoostProviders[idx - 1] = $.weightBoostProviders[$.weightBoostProviders.length - 1];
+        $.weightBoostProviders.pop();
+        emit WeightBoostProviderRemoved(provider);
+        _requestFullDepositInfoUpdate();
+    }
+
+    /// @inheritdoc IMetaRegistry
+    function setExternalModuleAllowed(uint8 moduleId, bool allowed) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        MetaRegistryStorage storage $ = _storage();
+        address moduleAddress = allowed ? STAKING_ROUTER.getStakingModule(moduleId).stakingModuleAddress : address(0);
+        // Operators of the served module are sub-operators, never external ones.
+        if (moduleAddress == address(MODULE)) revert InvalidExternalModule();
+        if ($.externalModules[moduleId] == moduleAddress) revert ExternalModuleAlreadySet();
+
+        $.externalModules[moduleId] = moduleAddress;
+        emit ExternalModuleSet(moduleId, moduleAddress);
     }
 
     /// @inheritdoc IMetaRegistry
@@ -152,6 +201,51 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
         if (groupId == NO_GROUP_ID) return;
 
         _refreshOperatorWeight(groupId, nodeOperatorId);
+    }
+
+    /// @inheritdoc IMetaRegistry
+    function refreshGroupWeights(uint256 groupId) external {
+        if (groupId == NO_GROUP_ID) revert InvalidOperatorGroupId();
+        if (groupId > _storage().groupsCount) revert InvalidOperatorGroupId();
+
+        _refreshGroupWeights(groupId);
+    }
+
+    /// @inheritdoc IMetaRegistry
+    function notifyWeightBoostProviderConfigChanged() external {
+        if (_providerIdx(msg.sender) == 0) return;
+
+        emit WeightBoostProviderConfigChanged(msg.sender);
+        _requestFullDepositInfoUpdate();
+    }
+
+    /// @inheritdoc IMetaRegistry
+    function notifyWeightBoostChanged(uint256 nodeOperatorId) external {
+        MetaRegistryStorage storage $ = _storage();
+        uint256 groupId = $.groupIndex.groupIdByOperatorId[nodeOperatorId];
+        // Provider notifications are node-operator scoped; operators outside groups have no group cache to refresh.
+        if (groupId == NO_GROUP_ID) return;
+
+        // Mostly warm-up gas: the refresh below reads the same provider slots again.
+        uint256 idx = _providerIdx(msg.sender);
+        if (idx == 0) return;
+
+        if ($.weightBoostProviders[idx - 1].mode == WeightBoostProviderMode.MaxPerGroup) {
+            _refreshGroupWeights(groupId);
+            return;
+        }
+
+        _refreshOperatorWeight(groupId, nodeOperatorId);
+    }
+
+    /// @inheritdoc IMetaRegistry
+    function getWeightBoostProviders() external view returns (WeightBoostProviderEntry[] memory providers) {
+        providers = _storage().weightBoostProviders;
+    }
+
+    /// @inheritdoc IMetaRegistry
+    function getExternalModuleAddress(uint8 moduleId) external view returns (address moduleAddress) {
+        moduleAddress = _storage().externalModules[moduleId];
     }
 
     /// @inheritdoc IMetaRegistry
@@ -219,11 +313,7 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
         uint256 totalExternalStake = _totalExternalStake($.groups[groupId].externalOperators);
         if (totalExternalStake == 0) return (weight, 0);
 
-        externalStake = Math.mulDiv(
-            totalExternalStake,
-            weight,
-            $.effectiveWeightCache.groupEffectiveWeightSum[groupId]
-        );
+        externalStake = (totalExternalStake * weight) / $.effectiveWeightCache.groupEffectiveWeightSum[groupId];
     }
 
     /// @inheritdoc IMetaRegistry
@@ -244,6 +334,7 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
 
         uint256 groupId = ++_storage().groupsCount;
         _storeGroupData(groupId, groupInfo);
+        _refreshGroupWeights(groupId);
         emit OperatorGroupCreated(groupId, groupInfo);
     }
 
@@ -258,6 +349,7 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
             emit OperatorGroupCleared(groupId);
         } else {
             _storeGroupData(groupId, groupInfo);
+            _refreshGroupWeights(groupId);
             emit OperatorGroupUpdated(groupId, groupInfo);
         }
     }
@@ -305,7 +397,6 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
         CachedOperatorGroup storage group = $.groups[groupId];
 
         uint256 shareSum;
-        uint256 effectiveWeightSum;
         for (uint256 i; i < subNodeOperators.length; ++i) {
             uint64 noId = subNodeOperators[i].nodeOperatorId;
             uint16 share = subNodeOperators[i].share;
@@ -317,15 +408,10 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
             $.groupIndex.shareByOperatorId[noId] = share;
             group.subNodeOperatorIds.push(noId);
 
-            uint256 effectiveWeight = _getLatestEffectiveWeight(noId, share);
-            _setEffectiveWeight(noId, effectiveWeight);
-            effectiveWeightSum += effectiveWeight;
             shareSum += share;
         }
 
         if (shareSum != MAX_BP) revert InvalidSubNodeOperatorShares();
-
-        $.effectiveWeightCache.groupEffectiveWeightSum[groupId] = effectiveWeightSum;
     }
 
     function _storeExternalOperators(uint256 groupId, ExternalOperator[] calldata externalOperators) internal {
@@ -338,8 +424,8 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
 
             if ($.groupIndex.groupIdByExternalKey[extKey] != NO_GROUP_ID) revert AlreadyUsedAsExternalOperator();
 
-            OperatorType opType = op.tryGetExtOpType();
-            if (opType == OperatorType.NOR) _checkExternalOperatorExistsTypeNOR(op);
+            (uint8 moduleId, uint64 noId) = op.decode();
+            _checkExternalOperatorExists(moduleId, noId);
 
             $.groupIndex.groupIdByExternalKey[extKey] = groupId;
             group.externalOperators.push(op);
@@ -349,9 +435,9 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
     /// @dev `noId` should be a part of group with `groupId`.
     function _refreshOperatorWeight(uint256 groupId, uint256 noId) internal {
         MetaRegistryStorage storage $ = _storage();
-        uint256 share = $.groupIndex.shareByOperatorId[noId];
 
-        uint256 newWeight = _getLatestEffectiveWeight(noId, share);
+        uint256 groupMultiplier = _getGroupWeightBoostMultiplier($.groups[groupId]);
+        uint256 newWeight = _getLatestEffectiveWeight(noId, groupMultiplier);
         uint256 oldWeight = _setEffectiveWeight(noId, newWeight);
 
         if (oldWeight != newWeight) {
@@ -366,6 +452,24 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
         }
     }
 
+    function _refreshGroupWeights(uint256 groupId) internal {
+        MetaRegistryStorage storage $ = _storage();
+        CachedOperatorGroup storage group = $.groups[groupId];
+        uint256 groupMultiplier = _getGroupWeightBoostMultiplier(group);
+
+        uint256 effectiveWeightSum;
+        uint256 subOperatorsCount = group.subNodeOperatorIds.length;
+        for (uint256 i; i < subOperatorsCount; ++i) {
+            uint256 noId = group.subNodeOperatorIds[i];
+            uint256 effectiveWeight = _getLatestEffectiveWeight(noId, groupMultiplier);
+            _setEffectiveWeight(noId, effectiveWeight);
+            effectiveWeightSum += effectiveWeight;
+        }
+
+        $.effectiveWeightCache.groupEffectiveWeightSum[groupId] = effectiveWeightSum;
+        emit GroupWeightsRefreshed(groupId);
+    }
+
     function _setEffectiveWeight(uint256 nodeOperatorId, uint256 newWeight) internal returns (uint256 oldWeight) {
         MetaRegistryStorage storage $ = _storage();
         oldWeight = $.effectiveWeightCache.operatorEffectiveWeight[nodeOperatorId];
@@ -378,6 +482,10 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
         MODULE.notifyNodeOperatorWeightChange(nodeOperatorId, oldWeight, newWeight);
     }
 
+    function _requestFullDepositInfoUpdate() internal {
+        MODULE.requestFullDepositInfoUpdate();
+    }
+
     function _storeOperatorMetadata(uint256 nodeOperatorId, OperatorMetadata memory metadata) internal {
         if (bytes(metadata.name).length > MAX_NAME_LENGTH) revert OperatorNameTooLong();
         if (bytes(metadata.description).length > MAX_DESCRIPTION_LENGTH) revert OperatorDescriptionTooLong();
@@ -385,37 +493,76 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
         emit OperatorMetadataSet({ nodeOperatorId: nodeOperatorId, metadata: metadata });
     }
 
-    function _checkExternalOperatorExistsTypeNOR(ExternalOperator memory op) internal {
-        (uint8 moduleId, uint64 noId) = op.unpackEntryTypeNOR();
-        address module = _getOrCacheModuleAddress(moduleId);
-        if (noId >= INodeOperatorsRegistry(module).getNodeOperatorsCount()) revert NodeOperatorDoesNotExist();
+    function _checkExternalOperatorExists(uint8 moduleId, uint64 noId) internal view {
+        address module = _storage().externalModules[moduleId];
+        if (module == address(0)) revert ExternalModuleNotAllowed();
+        _onlyExistingOperator(module, noId);
     }
 
-    /// @dev Returns the module address for `moduleId`, resolving from
-    ///      STAKING_ROUTER on cache miss.
-    function _getOrCacheModuleAddress(uint8 moduleId) internal returns (address addr) {
-        addr = _storage().moduleAddressCache[moduleId];
-        if (addr == address(0)) {
-            addr = STAKING_ROUTER.getStakingModule(moduleId).stakingModuleAddress;
-            _storage().moduleAddressCache[moduleId] = addr;
-        }
-    }
-
-    function _getLatestEffectiveWeight(uint256 nodeOperatorId, uint256 share) internal view returns (uint256) {
+    function _getLatestEffectiveWeight(
+        uint256 nodeOperatorId,
+        uint256 groupMultiplier
+    ) internal view returns (uint256) {
         uint256 baseWeight = _getOperatorBaseWeight(nodeOperatorId);
+        uint256 share = _storage().groupIndex.shareByOperatorId[nodeOperatorId];
         if (baseWeight == 0 || share == 0) return 0;
-        return Math.mulDiv(baseWeight, share, MAX_BP);
+
+        // `share` and each provider multiplier are BP factors, hence MAX_BP ** (1 + providers); one division floors once.
+        return
+            (baseWeight * share * _getOperatorWeightBoostMultiplier(nodeOperatorId) * groupMultiplier) /
+            MAX_BP ** (1 + _storage().weightBoostProviders.length);
     }
 
     function _getOperatorBaseWeight(uint256 nodeOperatorId) internal view returns (uint256) {
         return _storage().bondCurveWeight[ACCOUNTING.getBondCurveId(nodeOperatorId)];
     }
 
-    /// @dev Returns the cached module address. Reverts if the address was
-    ///      never resolved via `_getOrCacheModuleAddress`.
-    function _getCachedModuleAddress(uint8 moduleId) internal view returns (address addr) {
-        addr = _storage().moduleAddressCache[moduleId];
-        if (addr == address(0)) revert ModuleAddressNotCached();
+    function _getGroupWeightBoostMultiplier(
+        CachedOperatorGroup storage group
+    ) internal view returns (uint256 multiplier) {
+        WeightBoostProviderEntry[] storage providers = _storage().weightBoostProviders;
+        uint256 providersCount = providers.length;
+        multiplier = 1;
+        for (uint256 i; i < providersCount; ++i) {
+            WeightBoostProviderEntry storage entry = providers[i];
+            if (entry.mode != WeightBoostProviderMode.MaxPerGroup) continue;
+
+            multiplier *= _getProviderMaxPerGroupWeightBoostMultiplierBP(entry.provider, group);
+        }
+    }
+
+    function _getOperatorWeightBoostMultiplier(uint256 nodeOperatorId) internal view returns (uint256 multiplier) {
+        WeightBoostProviderEntry[] storage providers = _storage().weightBoostProviders;
+        uint256 providersCount = providers.length;
+        multiplier = 1;
+        for (uint256 i; i < providersCount; ++i) {
+            WeightBoostProviderEntry storage entry = providers[i];
+            if (entry.mode != WeightBoostProviderMode.PerNodeOperator) continue;
+
+            multiplier *= entry.provider.getWeightBoostMultiplierBP(nodeOperatorId);
+        }
+    }
+
+    function _getProviderMaxPerGroupWeightBoostMultiplierBP(
+        IWeightBoostProvider provider,
+        CachedOperatorGroup storage group
+    ) internal view returns (uint256 maxMultiplierBP) {
+        uint256 subOperatorsCount = group.subNodeOperatorIds.length;
+        for (uint256 i; i < subOperatorsCount; ++i) {
+            uint256 candidateMultiplierBP = provider.getWeightBoostMultiplierBP(group.subNodeOperatorIds[i]);
+            if (candidateMultiplierBP > maxMultiplierBP) {
+                maxMultiplierBP = candidateMultiplierBP;
+            }
+        }
+    }
+
+    /// @dev Returns the 1-based position of `provider` in the providers list, or zero if it is not registered.
+    function _providerIdx(address provider) internal view returns (uint256 idx) {
+        WeightBoostProviderEntry[] storage providers = _storage().weightBoostProviders;
+        uint256 providersCount = providers.length;
+        for (uint256 i; i < providersCount; ++i) {
+            if (address(providers[i].provider) == provider) return i + 1;
+        }
     }
 
     function _onlyExistingOperator(address module, uint256 nodeOperatorId) internal view {
@@ -435,21 +582,18 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
     ) internal view returns (uint256 totalExternalStake) {
         uint256 externalOperatorsCount = externalOperators.length;
         for (uint256 i; i < externalOperatorsCount; ++i) {
-            ExternalOperator memory op = externalOperators[i];
-
-            OperatorType opType = op.tryGetExtOpType();
-            if (opType == OperatorType.NOR) totalExternalStake += _getOperatorExternalStakeTypeNOR(op);
+            (uint8 moduleId, uint64 noId) = externalOperators[i].decode();
+            totalExternalStake += _getOperatorExternalStake(moduleId, noId);
         }
     }
 
-    function _getOperatorExternalStakeTypeNOR(ExternalOperator memory op) internal view returns (uint256 stake) {
-        (uint8 moduleId, uint64 noId) = op.unpackEntryTypeNOR();
+    function _getOperatorExternalStake(uint8 moduleId, uint64 noId) internal view returns (uint256 stake) {
+        address module = _storage().externalModules[moduleId];
+        // NOTE: A disallowed module contributes no external stake, so it can be cut off without editing groups.
+        if (module == address(0)) return 0;
 
-        // NOTE: The module address is expected to be cached during _storeExternalOperators.
-        address module = _getCachedModuleAddress(moduleId);
-
-        (, , , , uint64 totalExitedValidators, , uint64 totalDepositedValidators) = INodeOperatorsRegistry(module)
-            .getNodeOperator(noId, false);
+        (, , , , , uint256 totalExitedValidators, uint256 totalDepositedValidators, ) = IStakingModule(module)
+            .getNodeOperatorSummary(noId);
         stake = (totalDepositedValidators - totalExitedValidators) * EXTERNAL_STAKE_PER_VALIDATOR;
     }
 

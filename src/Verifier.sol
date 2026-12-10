@@ -5,7 +5,7 @@ pragma solidity 0.8.33;
 
 import { AccessControlEnumerable } from "@openzeppelin/contracts/access/extensions/AccessControlEnumerable.sol";
 
-import { BeaconBlockHeader, Slot, Validator, Withdrawal, gweiToWei } from "./lib/Types.sol";
+import { BeaconBlockHeader, Slot, Validator, Withdrawal, gweiToWei, timeToWithdrawable, FAR_FUTURE_EPOCH } from "./lib/Types.sol";
 import { PausableWithRoles } from "./abstract/PausableWithRoles.sol";
 import { GIndex, staticListNodeGIndex, vectorNodeGIndex, progressiveListNodeGIndex } from "./lib/GIndex.sol";
 import { GIndices } from "./lib/GIndices.sol";
@@ -13,6 +13,7 @@ import { SSZ } from "./lib/SSZ.sol";
 
 import { IVerifier } from "./interfaces/IVerifier.sol";
 import { IBaseModule, WithdrawnValidatorInfo } from "./interfaces/IBaseModule.sol";
+import { ICSModule } from "./interfaces/ICSModule.sol";
 import { ValidatorBalanceLimits } from "./lib/ValidatorBalanceLimits.sol";
 
 contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
@@ -30,6 +31,8 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
     uint256 public immutable MIN_WITHDRAWAL_RATIO;
 
     uint64 public immutable SLOTS_PER_EPOCH;
+
+    uint64 public immutable SECONDS_PER_SLOT;
 
     /// @dev Count of historical roots per accumulator.
     /// @dev See https://github.com/ethereum/consensus-specs/blob/dev/specs/phase0/beacon-chain.md#time-parameters
@@ -93,6 +96,7 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
         bytes32 withdrawalCredentials,
         address module,
         uint64 slotsPerEpoch,
+        uint64 secondsPerSlot,
         Slot firstSupportedSlot,
         Slot gloasSlot,
         Slot capellaSlot,
@@ -102,7 +106,7 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
         if (withdrawalCredentials == bytes32(0)) revert ZeroWithdrawalCredentials();
         if (module == address(0)) revert ZeroModuleAddress();
         if (admin == address(0)) revert ZeroAdminAddress();
-        if (slotsPerEpoch == 0) revert InvalidChainConfig();
+        if (slotsPerEpoch == 0 || secondsPerSlot == 0) revert InvalidChainConfig();
         if (firstSupportedSlot > gloasSlot) revert InvalidGloasSlot();
         if (capellaSlot > firstSupportedSlot) revert InvalidCapellaSlot();
         if (capellaSlot.unwrap() % SLOTS_PER_HISTORICAL_ROOT != 0) revert InvalidCapellaSlot();
@@ -114,6 +118,7 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
         MIN_WITHDRAWAL_RATIO = minWithdrawalRatio;
 
         SLOTS_PER_EPOCH = slotsPerEpoch;
+        SECONDS_PER_SLOT = secondsPerSlot;
 
         FIRST_SUPPORTED_SLOT = firstSupportedSlot;
         GLOAS_SLOT = gloasSlot;
@@ -146,7 +151,43 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
             gI: _getValidatorGI(data.validator.index, data.recentBlock.header.slot)
         });
 
-        MODULE.reportValidatorSlashing(data.validator.nodeOperatorId, data.validator.keyIndex);
+        MODULE.reportValidatorSlashing(
+            data.validator.nodeOperatorId,
+            data.validator.keyIndex,
+            timeToWithdrawable(
+                data.validator.object.withdrawableEpoch,
+                data.recentBlock.header.slot,
+                SLOTS_PER_EPOCH,
+                SECONDS_PER_SLOT
+            )
+        );
+    }
+
+    /// @inheritdoc IVerifier
+    function processExitProof(ProcessExitInput calldata data) external whenResumed {
+        if (data.recentBlock.header.slot < FIRST_SUPPORTED_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
+
+        {
+            bytes32 trustedHeaderRoot = _getParentBlockRoot(data.recentBlock.rootsTimestamp);
+            if (trustedHeaderRoot != data.recentBlock.header.hashTreeRoot()) revert InvalidBlockHeader();
+        }
+
+        if (data.validator.object.exitEpoch == FAR_FUTURE_EPOCH) revert ValidatorIsNotExiting();
+
+        {
+            bytes memory pubkey = MODULE.getSigningKeys(data.validator.nodeOperatorId, data.validator.keyIndex, 1);
+
+            if (keccak256(pubkey) != keccak256(data.validator.object.pubkey)) revert InvalidPublicKey();
+        }
+
+        SSZ.verifyProof({
+            proof: data.validator.proof,
+            root: data.recentBlock.header.stateRoot,
+            leaf: data.validator.object.hashTreeRoot(),
+            gI: _getValidatorGI(data.validator.index, data.recentBlock.header.slot)
+        });
+
+        MODULE.reportValidatorExited(data.validator.nodeOperatorId, data.validator.keyIndex);
     }
 
     /// @inheritdoc IVerifier
@@ -181,13 +222,11 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
             keyIndex: data.validator.keyIndex
         });
 
-        _reportSingleValidator(
+        MODULE.reportRegularWithdrawnValidator(
             WithdrawnValidatorInfo({
                 nodeOperatorId: data.validator.nodeOperatorId,
                 keyIndex: data.validator.keyIndex,
-                exitBalance: withdrawalAmount,
-                slashingPenalty: 0,
-                isSlashed: false
+                exitBalance: withdrawalAmount
             })
         );
     }
@@ -226,13 +265,11 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
             keyIndex: data.validator.keyIndex
         });
 
-        _reportSingleValidator(
+        MODULE.reportRegularWithdrawnValidator(
             WithdrawnValidatorInfo({
                 nodeOperatorId: data.validator.nodeOperatorId,
                 keyIndex: data.validator.keyIndex,
-                exitBalance: withdrawalAmount,
-                slashingPenalty: 0,
-                isSlashed: false
+                exitBalance: withdrawalAmount
             })
         );
     }
@@ -262,7 +299,11 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
             data.balanceBlock.header.slot
         );
 
-        MODULE.reportValidatorBalance(data.validator.nodeOperatorId, data.validator.keyIndex, gweiToWei(balanceGwei));
+        ICSModule(address(MODULE)).reportValidatorBalance(
+            data.validator.nodeOperatorId,
+            data.validator.keyIndex,
+            gweiToWei(balanceGwei)
+        );
     }
 
     /// @inheritdoc IVerifier
@@ -291,13 +332,11 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
             data.historicalBlock.header.slot
         );
 
-        MODULE.reportValidatorBalance(data.validator.nodeOperatorId, data.validator.keyIndex, gweiToWei(balanceGwei));
-    }
-
-    function _reportSingleValidator(WithdrawnValidatorInfo memory info) internal {
-        WithdrawnValidatorInfo[] memory validatorExits = new WithdrawnValidatorInfo[](1);
-        validatorExits[0] = info;
-        MODULE.reportRegularWithdrawnValidators(validatorExits);
+        ICSModule(address(MODULE)).reportValidatorBalance(
+            data.validator.nodeOperatorId,
+            data.validator.keyIndex,
+            gweiToWei(balanceGwei)
+        );
     }
 
     function _getParentBlockRoot(uint64 blockTimestamp) internal view returns (bytes32) {
@@ -327,7 +366,7 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
         if (_computeEpochAtSlot(header.slot) < validator.object.withdrawableEpoch) revert ValidatorIsNotWithdrawable();
         if (withdrawal.object.validatorIndex != validator.index) revert InvalidValidatorIndex();
 
-        uint256 expectedBalance = MODULE.getKeyConfirmedBalances(nodeOperatorId, keyIndex, 1)[0] +
+        uint256 expectedBalance = ICSModule(address(MODULE)).getKeyConfirmedBalances(nodeOperatorId, keyIndex, 1)[0] +
             ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE;
         withdrawalAmount = withdrawal.object.amountWei();
         if (withdrawalAmount < (expectedBalance * MIN_WITHDRAWAL_RATIO) / MAX_BP) revert PartialWithdrawal();

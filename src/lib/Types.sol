@@ -24,6 +24,20 @@ function gte(Slot lhs, Slot rhs) pure returns (bool) {
 
 using { unwrap, lt as <, gt as >, gte as >= } for Slot global;
 
+/// @notice Returns the time from a proven slot until the validator becomes withdrawable.
+function timeToWithdrawable(
+    uint64 withdrawableEpoch,
+    Slot headerSlot,
+    uint64 slotsPerEpoch,
+    uint64 secondsPerSlot
+) pure returns (uint256) {
+    uint256 withdrawableSlot = uint256(withdrawableEpoch) * slotsPerEpoch;
+    uint256 slot = headerSlot.unwrap();
+    if (withdrawableSlot <= slot) return 0;
+
+    return (withdrawableSlot - slot) * secondsPerSlot;
+}
+
 /// @notice Convert gwei to wei
 /// @param amount Amount in gwei
 function gweiToWei(uint64 amount) pure returns (uint256) {
@@ -45,6 +59,9 @@ function amountWei(Withdrawal memory withdrawal) pure returns (uint256) {
 }
 
 using { amountWei } for Withdrawal global;
+
+/// @dev Consensus layer sentinel for a validator without a scheduled exit.
+uint64 constant FAR_FUTURE_EPOCH = type(uint64).max;
 
 // As defined in phase0/beacon-chain.md:356
 struct Validator {

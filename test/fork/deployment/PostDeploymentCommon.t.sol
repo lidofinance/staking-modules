@@ -3,6 +3,8 @@
 
 pragma solidity 0.8.33;
 
+import { CommonDeployParams } from "script/utils/CommonDeployParams.sol";
+
 import { Test } from "forge-std/Test.sol";
 
 import { Initializable } from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
@@ -20,7 +22,12 @@ import { Versioned } from "../../../src/lib/utils/Versioned.sol";
 
 contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
     CommonDeployParams internal deployParams;
+    uint256 internal defaultSlashingPenalty;
+    uint256 internal defaultLivenessThreshold;
     uint256 expectedModuleScratchNonce;
+    uint256 expectedModuleScratchNonceFromGates;
+    uint256 expectedModuleScratchNonceFromWeightBoostProviders;
+    uint256 expectedModuleScratchNonceFromWeightBoostProviderConfigChanges;
 
     function setUp() public {
         Env memory env = envVars();
@@ -28,11 +35,37 @@ contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
         initializeFromDeployment();
         string memory config = vm.readFile(env.DEPLOY_CONFIG);
         deployParams = parseCommonDeployParams(config);
+        string memory paramsKey = moduleType == ModuleType.Curated ? ".CuratedDeployParams" : ".DeployParams";
+        string memory penaltyKey = string.concat(paramsKey, ".defaultSlashingPenalty");
+        if (vm.keyExistsJson(config, penaltyKey)) {
+            defaultSlashingPenalty = vm.parseJsonUint(config, penaltyKey);
+        }
+        string memory thresholdKey = string.concat(paramsKey, ".defaultLivenessThresholdBP");
+        if (vm.keyExistsJson(config, thresholdKey)) {
+            defaultLivenessThreshold = vm.parseJsonUint(config, thresholdKey);
+        }
 
         if (moduleType == ModuleType.Curated) {
             // Curated deployment sets bond-curve weights once per gate. Each set triggers
             // requestFullDepositInfoUpdate(), which increments module nonce.
-            expectedModuleScratchNonce = vm.parseJsonAddressArray(config, ".CuratedGates").length;
+            expectedModuleScratchNonceFromGates = vm.parseJsonAddressArray(config, ".CuratedGates").length;
+
+            // Each registered weight boost provider also requests full update and contributes one nonce.
+            expectedModuleScratchNonceFromWeightBoostProviders = metaRegistry.getWeightBoostProviders().length;
+
+            // Each async weight boost provider config change also requests full update.
+            string memory configChangesKey = ".CuratedDeployParams.weightBoostProviderConfigChangesCount";
+            if (vm.keyExistsJson(config, configChangesKey)) {
+                expectedModuleScratchNonceFromWeightBoostProviderConfigChanges = vm.parseJsonUint(
+                    config,
+                    configChangesKey
+                );
+            }
+
+            expectedModuleScratchNonce =
+                expectedModuleScratchNonceFromGates +
+                expectedModuleScratchNonceFromWeightBoostProviders +
+                expectedModuleScratchNonceFromWeightBoostProviderConfigChanges;
         }
     }
 }
@@ -89,13 +122,6 @@ contract ModuleDeploymentTest is DeploymentBaseTest {
         assertEq(module.getRoleMemberCount(module.VERIFIER_ROLE()), 1);
         assertTrue(module.hasRole(module.REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE(), address(verifier)));
         assertEq(module.getRoleMemberCount(module.REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE()), 1);
-        assertTrue(
-            module.hasRole(
-                module.REPORT_SLASHED_WITHDRAWN_VALIDATORS_ROLE(),
-                address(deployParams.easyTrackEVMScriptExecutor)
-            )
-        );
-        assertEq(module.getRoleMemberCount(module.REPORT_SLASHED_WITHDRAWN_VALIDATORS_ROLE()), 1);
 
         assertEq(module.getRoleMemberCount(module.RECOVERER_ROLE()), 0);
     }
@@ -405,7 +431,6 @@ contract EjectorDeploymentTest is DeploymentBaseTest {
 
     function test_immutables() public view {
         assertEq(address(ejector.MODULE()), address(module));
-        assertEq(ejector.stakingModuleId(), 0);
         assertEq(address(ejector.STRIKES()), address(strikes));
     }
 
@@ -440,7 +465,7 @@ contract ParametersRegistryDeploymentTest is DeploymentBaseTest {
     }
 
     function test_state_onlyFull() public view {
-        assertEq(parametersRegistry.getInitializedVersion(), 3);
+        assertEq(parametersRegistry.getInitializedVersion(), 4);
     }
 
     function test_roles_onlyFull() public view {
@@ -498,7 +523,9 @@ contract ParametersRegistryDeploymentTest is DeploymentBaseTest {
                 defaultSyncWeight: deployParams.defaultSyncWeight,
                 defaultAllowedExitDelay: deployParams.defaultAllowedExitDelay,
                 defaultExitDelayFee: deployParams.defaultExitDelayFee,
-                defaultMaxElWithdrawalRequestFee: deployParams.defaultMaxElWithdrawalRequestFee
+                defaultMaxElWithdrawalRequestFee: deployParams.defaultMaxElWithdrawalRequestFee,
+                defaultSlashingPenalty: defaultSlashingPenalty,
+                defaultLivenessThreshold: defaultLivenessThreshold
             });
     }
 }

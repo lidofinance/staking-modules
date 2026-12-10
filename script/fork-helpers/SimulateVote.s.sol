@@ -7,9 +7,7 @@ import { Script } from "forge-std/Script.sol";
 import { console } from "forge-std/console.sol";
 
 import { BaseModule } from "../../src/abstract/BaseModule.sol";
-import { CuratedModule } from "../../src/CuratedModule.sol";
 import { IStakingRouter } from "../../src/interfaces/IStakingRouter.sol";
-import { ITriggerableWithdrawalsGateway } from "../../src/interfaces/ITriggerableWithdrawalsGateway.sol";
 import { IBurner } from "../../src/interfaces/IBurner.sol";
 
 import { ICircuitBreaker } from "../../src/interfaces/ICircuitBreaker.sol";
@@ -18,7 +16,11 @@ import { GloasVerifiers, VerifierSwap } from "../votes/GloasVerifiers.sol";
 import { ForkHelpersCommon } from "./Common.sol";
 
 contract SimulateVote is Script, ForkHelpersCommon {
+    // curated-onchain-v1, the only external module allowed by LIP-33.
+    uint8 internal constant NOR_MODULE_ID = 1;
+
     error WrongModuleType();
+    error Phase2ModuleRequired(address module);
 
     /// @dev Simulation helper only.
     ///      In a real governance vote, all steps below are expected to be executed atomically
@@ -39,21 +41,15 @@ contract SimulateVote is Script, ForkHelpersCommon {
 
         IStakingRouter stakingRouter = IStakingRouter(locator.stakingRouter());
         IBurner burner = IBurner(locator.burner());
-        ITriggerableWithdrawalsGateway twg = ITriggerableWithdrawalsGateway(locator.triggerableWithdrawalsGateway());
 
         address agent = stakingRouter.getRoleMember(stakingRouter.STAKING_MODULE_MANAGE_ROLE(), 0);
         vm.label(agent, "agent");
 
         address moduleAdmin = _prepareAdmin(address(module));
         address burnerAdmin = _prepareAdmin(address(burner));
-        address twgAdmin = _prepareAdmin(address(twg));
 
         vm.startBroadcast(burnerAdmin);
         burner.grantRole(burner.DEFAULT_ADMIN_ROLE(), agent);
-        vm.stopBroadcast();
-
-        vm.startBroadcast(twgAdmin);
-        twg.grantRole(twg.DEFAULT_ADMIN_ROLE(), agent);
         vm.stopBroadcast();
 
         vm.startBroadcast(agent);
@@ -74,17 +70,16 @@ contract SimulateVote is Script, ForkHelpersCommon {
         });
         // 2. burner role
         burner.grantRole(burner.REQUEST_BURN_MY_STETH_ROLE(), address(accounting));
-        // 3. twg role
-        twg.grantRole(twg.ADD_FULL_WITHDRAWAL_REQUEST_ROLE(), address(ejector));
-        // 4. Grant resume to agent
+        // TODO: set the ejector's TWG consumer limits once the LIP-38 gateway is live
+        // 3. Grant resume to agent
         module.grantRole(module.RESUME_ROLE(), agent);
-        // 5. Resume CSM
+        // 4. Resume CSM
         module.resume();
-        // 6. Revoke resume
+        // 5. Revoke resume
         module.revokeRole(module.RESUME_ROLE(), agent);
-        // 7. Update initial epoch
+        // 6. Update initial epoch
         hashConsensus.updateInitialEpoch(47480);
-        // 8-14. Register pausers in CircuitBreaker
+        // 7-13. Register pausers in CircuitBreaker
         circuitBreaker.registerPauser(address(module), cbPauser);
         circuitBreaker.registerPauser(address(accounting), cbPauser);
         circuitBreaker.registerPauser(address(oracle), cbPauser);
@@ -121,21 +116,15 @@ contract SimulateVote is Script, ForkHelpersCommon {
 
         IStakingRouter stakingRouter = IStakingRouter(locator.stakingRouter());
         IBurner burner = IBurner(locator.burner());
-        ITriggerableWithdrawalsGateway twg = ITriggerableWithdrawalsGateway(locator.triggerableWithdrawalsGateway());
 
         address agent = stakingRouter.getRoleMember(stakingRouter.STAKING_MODULE_MANAGE_ROLE(), 0);
         vm.label(agent, "agent");
 
         address curatedAdmin = _prepareAdmin(address(curatedModule));
         address burnerAdmin = _prepareAdmin(address(burner));
-        address twgAdmin = _prepareAdmin(address(twg));
 
         vm.startBroadcast(burnerAdmin);
         burner.grantRole(burner.DEFAULT_ADMIN_ROLE(), agent);
-        vm.stopBroadcast();
-
-        vm.startBroadcast(twgAdmin);
-        twg.grantRole(twg.DEFAULT_ADMIN_ROLE(), agent);
         vm.stopBroadcast();
 
         vm.startBroadcast(agent);
@@ -157,24 +146,24 @@ contract SimulateVote is Script, ForkHelpersCommon {
 
         // 2. burner role
         burner.grantRole(burner.REQUEST_BURN_MY_STETH_ROLE(), address(accounting));
+        // TODO: set the ejector's TWG consumer limits once the LIP-38 gateway is live
 
-        // 3. twg role
-        twg.grantRole(twg.ADD_FULL_WITHDRAWAL_REQUEST_ROLE(), address(ejector));
-
-        // 4. Grant resume to agent
+        // 3. Grant resume to agent
         curatedModule.grantRole(curatedModule.RESUME_ROLE(), agent);
-        // 5. Resume Curated module
+        // 4. Resume Curated module
         curatedModule.resume();
-        // 6. Revoke resume
+        // 5. Revoke resume
         curatedModule.revokeRole(curatedModule.RESUME_ROLE(), agent);
-        // 7. Update initial epoch
+        // 6. Update initial epoch
         hashConsensus.updateInitialEpoch(47480);
-        // 8-12. Register pausers in CircuitBreaker
+        // 7-11. Register pausers in CircuitBreaker
         circuitBreaker.registerPauser(address(curatedModule), cbPauser);
         circuitBreaker.registerPauser(address(accounting), cbPauser);
         circuitBreaker.registerPauser(address(oracle), cbPauser);
         circuitBreaker.registerPauser(address(verifier), cbPauser);
         circuitBreaker.registerPauser(address(ejector), cbPauser);
+        // 13. Allow NOR as the MetaRegistry external module
+        metaRegistry.setExternalModuleAllowed(NOR_MODULE_ID, true);
 
         vm.stopBroadcast();
     }
@@ -222,6 +211,11 @@ contract SimulateVote is Script, ForkHelpersCommon {
         }
 
         BaseModule module = BaseModule(swap.module);
+        // The phase-2 verifiers report withdrawals and slashings through the new module ABI.
+        try module.SLASHING_SETTLE_DELAY() {} catch {
+            revert Phase2ModuleRequired(swap.module);
+        }
+
         ICircuitBreaker cb = ICircuitBreaker(swap.circuitBreaker);
 
         vm.startBroadcast(_prepareAdmin(address(module)));

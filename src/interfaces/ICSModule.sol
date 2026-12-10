@@ -21,17 +21,34 @@ interface ICSModule is IBaseModule, IStakingModuleV2, IDepositQueueLib, ITopUpQu
     error SameTopUpQueueLimit();
     error InvalidTopUpOrder();
     error UnexpectedExtraKey();
-    error UpgradeIsNotFinalized();
 
     /// @notice Initializes the contract.
     /// @param admin An address to grant the DEFAULT_ADMIN_ROLE to.
     /// @param topUpQueueLimit The limit of the top-up queue.
     function initialize(address admin, uint8 topUpQueueLimit) external;
 
-    /// @notice Rebuilds the global withdrawn validator counter from per-operator counters.
-    /// @dev One-time migration helper for v2-to-v3 upgrades. The function is permissionless
-    ///      because the resulting value is fully derived from stored Node Operator state.
-    function rebuildTotalWithdrawnValidators() external;
+    /// @notice Migrates a V3 CSM proxy to V4.
+    /// @dev Seeds proof-based exit counts from per-operator withdrawal counts.
+    /// @dev Must be called atomically with the implementation upgrade to prevent a frontrunning initializer.
+    function finalizeUpgradeV4() external;
+
+    /// @notice Update verified on-chain balance for a key.
+    /// @dev The function stores balance relative to MIN_ACTIVATION_BALANCE and only accepts a new proven maximum.
+    /// @param nodeOperatorId ID of the Node Operator
+    /// @param keyIndex Index of the key in the Node Operator's keys storage
+    /// @param currentBalanceWei Proven current validator balance in wei
+    function reportValidatorBalance(uint256 nodeOperatorId, uint256 keyIndex, uint256 currentBalanceWei) external;
+
+    /// @notice Get verifier-confirmed balances for Node Operator keys (above MIN_ACTIVATION_BALANCE)
+    /// @param nodeOperatorId ID of the Node Operator
+    /// @param startIndex Index of the first key
+    /// @param keysCount Count of keys to get
+    /// @return balances Confirmed balances above MIN_ACTIVATION_BALANCE (wei)
+    function getKeyConfirmedBalances(
+        uint256 nodeOperatorId,
+        uint256 startIndex,
+        uint256 keysCount
+    ) external view returns (uint256[] memory balances);
 
     /// @notice Clean the deposit queue from batches with no depositable keys
     /// @dev Use **eth_call** to check how many items will be removed

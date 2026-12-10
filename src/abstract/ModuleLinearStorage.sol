@@ -3,7 +3,7 @@
 
 pragma solidity 0.8.33;
 
-import { NodeOperator } from "../interfaces/IBaseModule.sol";
+import { ExitStatus, NodeOperator } from "../interfaces/IBaseModule.sol";
 
 import { DepositQueueLib } from "../lib/DepositQueueLib.sol";
 
@@ -13,7 +13,7 @@ abstract contract ModuleLinearStorage {
     struct BaseModuleStorage {
         /// @dev Having this mapping here to preserve the current layout of the storage of the CSModule.
         /* 0 */ mapping(uint256 priority => DepositQueueLib.Queue queue) depositQueueByPriority;
-        /// @dev Total number of withdrawn validators reported for the module.
+        /// @dev Module-wide withdrawal count. Currently unused in calculations.
         /* 1 */ uint256 totalWithdrawnValidators;
         /* 2 */ uint256 upToDateOperatorDepositInfoCount; /// XXX: the slot was used as a mapping in CSM v1 and v2.
         /* 3 */ mapping(uint256 noKeyIndexPacked => uint256) keyAllocatedBalance;
@@ -21,7 +21,7 @@ abstract contract ModuleLinearStorage {
         /* 5 */ uint256 nonce;
         /* 6 */ mapping(uint256 nodeOperatorId => NodeOperator) nodeOperators;
         /// @dev see KeyPointerLib.keyPointer function for details of noKeyIndexPacked structure
-        /* 7 */ mapping(uint256 noKeyIndexPacked => bool) isValidatorWithdrawn;
+        /* 7 */ mapping(uint256 noKeyIndexPacked => ExitStatus) keyStatus;
         /* 8 */ mapping(uint256 noKeyIndexPacked => bool) isValidatorSlashed;
         /* 9 */ uint64 totalDepositedValidators;
         /* 9 */ uint64 totalExitedValidators;
@@ -29,6 +29,9 @@ abstract contract ModuleLinearStorage {
         /* 9 */ uint64 nodeOperatorsCount;
         /* 10 */ mapping(uint256 nodeOperatorId => uint256 extraBalance) operatorBalances;
         /* 11 */ uint256 totalExtraStake;
+        /* 12 */ mapping(uint256 nodeOperatorId => uint256 firstDepositAt) nodeOperatorFirstDepositAt;
+        /// @dev End of the slashing settlement period of the Node Operator, bond claims are restricted until then.
+        /* 13 */ mapping(uint256 nodeOperatorId => uint256) slashingSettleDeadline;
     }
 
     function _baseStorage() internal pure returns (BaseModuleStorage storage $) {

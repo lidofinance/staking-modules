@@ -11,6 +11,7 @@ import { IAssetRecovererLib } from "src/lib/AssetRecovererLib.sol";
 import { IAccounting } from "src/interfaces/IAccounting.sol";
 import { NodeOperator, NodeOperatorManagementProperties, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
 import { PausableUntil } from "src/lib/utils/PausableUntil.sol";
+import { WithdrawnValidatorLib } from "src/lib/WithdrawnValidatorLib.sol";
 import { ValidatorBalanceLimits } from "src/lib/ValidatorBalanceLimits.sol";
 
 import { ERC20Testable } from "../../helpers/ERCTestable.sol";
@@ -180,16 +181,20 @@ contract MyModule is BaseModule {
 
     function allocateDeposits(
         uint256 maxDepositAmount,
-        bytes[] calldata pubkeys,
         uint256[] calldata keyIndices,
         uint256[] calldata operatorIds,
         uint256[] calldata topUpLimits
-    ) external returns (uint256[] memory allocations) {
+    ) external returns (bytes[] memory pubkeys, uint256[] memory allocations) {
         maxDepositAmount;
-        pubkeys;
         keyIndices;
         operatorIds;
         topUpLimits;
+        revert NotImplementedInTest();
+    }
+
+    function _getWithdrawalPenaltyBasis(
+        WithdrawnValidatorInfo memory
+    ) internal pure override returns (WithdrawnValidatorLib.PenaltyBasis memory) {
         revert NotImplementedInTest();
     }
 
@@ -339,7 +344,8 @@ abstract contract ModuleAccessControl is ModuleFixtures {
         vm.stopPrank();
 
         vm.prank(actor);
-        module.reportValidatorSlashing(noId, 0);
+        module.reportValidatorSlashing(noId, 0, 0);
+        assertTrue(module.isValidatorWithdrawn(noId, 0));
     }
 
     function test_verifierRole_revert() public {
@@ -348,10 +354,10 @@ abstract contract ModuleAccessControl is ModuleFixtures {
 
         vm.prank(stranger);
         expectRoleRevert(stranger, role);
-        module.reportValidatorSlashing(noId, 0);
+        module.reportValidatorSlashing(noId, 0, 0);
     }
 
-    function test_reportRegularWithdrawnValidatorsRole() public {
+    function test_reportRegularWithdrawnValidatorRole() public {
         uint256 noId = createNodeOperator();
         bytes32 role = module.REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE();
 
@@ -361,78 +367,29 @@ abstract contract ModuleAccessControl is ModuleFixtures {
         module.obtainDepositData(1, "");
         vm.stopPrank();
 
-        WithdrawnValidatorInfo[] memory validatorInfos = new WithdrawnValidatorInfo[](1);
-        validatorInfos[0] = WithdrawnValidatorInfo({
+        WithdrawnValidatorInfo memory validatorInfos = WithdrawnValidatorInfo({
             nodeOperatorId: noId,
             keyIndex: 0,
-            exitBalance: 1 ether,
-            slashingPenalty: 0,
-            isSlashed: false
+            exitBalance: 1 ether
         });
 
         vm.prank(actor);
-        module.reportRegularWithdrawnValidators(validatorInfos);
+        module.reportRegularWithdrawnValidator(validatorInfos);
     }
 
-    function test_reportRegularWithdrawnValidatorsRole_revert() public {
+    function test_reportRegularWithdrawnValidatorRole_revert() public {
         uint256 noId = createNodeOperator();
         bytes32 role = module.REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE();
 
-        WithdrawnValidatorInfo[] memory validatorInfos = new WithdrawnValidatorInfo[](1);
-        validatorInfos[0] = WithdrawnValidatorInfo({
+        WithdrawnValidatorInfo memory validatorInfos = WithdrawnValidatorInfo({
             nodeOperatorId: noId,
             keyIndex: 0,
-            exitBalance: 1 ether,
-            slashingPenalty: 0,
-            isSlashed: false
+            exitBalance: 1 ether
         });
 
         vm.prank(stranger);
         expectRoleRevert(stranger, role);
-        module.reportRegularWithdrawnValidators(validatorInfos);
-    }
-
-    function test_reportSlashedWithdrawnValidatorsRole() public {
-        uint256 noId = createNodeOperator();
-        bytes32 role = module.REPORT_SLASHED_WITHDRAWN_VALIDATORS_ROLE();
-
-        vm.startPrank(admin);
-        module.grantRole(role, actor);
-        module.grantRole(module.STAKING_ROUTER_ROLE(), admin);
-        module.grantRole(module.VERIFIER_ROLE(), admin);
-        module.obtainDepositData(1, "");
-        module.reportValidatorSlashing(noId, 0);
-        vm.stopPrank();
-
-        WithdrawnValidatorInfo[] memory validatorInfos = new WithdrawnValidatorInfo[](1);
-        validatorInfos[0] = WithdrawnValidatorInfo({
-            nodeOperatorId: noId,
-            keyIndex: 0,
-            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
-            slashingPenalty: 0,
-            isSlashed: true
-        });
-
-        vm.prank(actor);
-        module.reportSlashedWithdrawnValidators(validatorInfos);
-    }
-
-    function test_reportSlashedWithdrawnValidatorsRole_revert() public {
-        uint256 noId = createNodeOperator();
-        bytes32 role = module.REPORT_SLASHED_WITHDRAWN_VALIDATORS_ROLE();
-
-        WithdrawnValidatorInfo[] memory validatorInfos = new WithdrawnValidatorInfo[](1);
-        validatorInfos[0] = WithdrawnValidatorInfo({
-            nodeOperatorId: noId,
-            keyIndex: 0,
-            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
-            slashingPenalty: 0,
-            isSlashed: true
-        });
-
-        vm.prank(stranger);
-        expectRoleRevert(stranger, role);
-        module.reportSlashedWithdrawnValidators(validatorInfos);
+        module.reportRegularWithdrawnValidator(validatorInfos);
     }
 
     function test_recovererRole() public {
@@ -469,23 +426,6 @@ abstract contract ModuleStakingRouterAccessControl is ModuleFixtures {
         vm.prank(stranger);
         expectRoleRevert(stranger, role);
         module.onRewardsMinted(0);
-    }
-
-    function test_stakingRouterRole_updateExitedValidatorsCount() public {
-        bytes32 role = module.STAKING_ROUTER_ROLE();
-        vm.prank(admin);
-        module.grantRole(role, actor);
-
-        vm.prank(actor);
-        module.updateExitedValidatorsCount("", "");
-    }
-
-    function test_stakingRouterRole_updateExitedValidatorsCount_revert() public {
-        bytes32 role = module.STAKING_ROUTER_ROLE();
-
-        vm.prank(stranger);
-        expectRoleRevert(stranger, role);
-        module.updateExitedValidatorsCount("", "");
     }
 
     function test_stakingRouterRole_updateTargetValidatorsLimits() public {
@@ -544,22 +484,6 @@ abstract contract ModuleStakingRouterAccessControl is ModuleFixtures {
         module.onWithdrawalCredentialsChanged();
     }
 
-    function test_stakingRouterRole_unsafeUpdateValidatorsCountRole() public {
-        uint256 noId = createNodeOperator();
-        bytes32 role = module.STAKING_ROUTER_ROLE();
-        vm.prank(admin);
-        module.grantRole(role, actor);
-
-        uint256 nonce = module.getNonce();
-
-        vm.expectEmit(address(module));
-        emit IBaseModule.ExitedSigningKeysCountChanged(noId, 0);
-        vm.prank(actor);
-        module.unsafeUpdateValidatorsCount(noId, 0);
-
-        assertEq(module.getNonce(), nonce);
-    }
-
     function test_stakingRouterRole_unvetKeys() public {
         createNodeOperator();
         bytes32 role = module.STAKING_ROUTER_ROLE();
@@ -582,7 +506,7 @@ abstract contract ModuleStakingRouterAccessControl is ModuleFixtures {
 
 abstract contract ModuleMisc is ModuleFixtures {
     function test_getInitializedVersion() public view virtual {
-        assertEq(module.getInitializedVersion(), 3);
+        assertEq(module.getInitializedVersion(), 4);
     }
 
     function test_updateDepositInfo_NodeOperatorDoesNotRevertOrChangeNonce() public assertInvariants {

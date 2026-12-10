@@ -9,7 +9,7 @@ import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { BaseModule } from "./abstract/BaseModule.sol";
 
 import { IStakingModule, IStakingModuleV2 } from "./interfaces/IStakingModule.sol";
-import { IBaseModule, NodeOperatorManagementProperties, NodeOperator } from "./interfaces/IBaseModule.sol";
+import { IBaseModule, NodeOperatorManagementProperties, NodeOperator, WithdrawnValidatorInfo } from "./interfaces/IBaseModule.sol";
 import { ICSModule } from "./interfaces/ICSModule.sol";
 
 import { TopUpQueueLib, TopUpQueueItem } from "./lib/TopUpQueueLib.sol";
@@ -18,9 +18,11 @@ import { SigningKeys } from "./lib/SigningKeys.sol";
 import { DepositQueueOps } from "./lib/DepositQueueOps.sol";
 import { TopUpQueueOps } from "./lib/TopUpQueueOps.sol";
 import { NodeOperatorOps } from "./lib/NodeOperatorOps.sol";
-import { StakeTracker } from "./lib/StakeTracker.sol";
+import { HighWatermarkBalanceTracker } from "./lib/HighWatermarkBalanceTracker.sol";
 import { OperatorTracker } from "./lib/OperatorTracker.sol";
 import { WithdrawnValidatorLib } from "./lib/WithdrawnValidatorLib.sol";
+import { KeyPointerLib } from "./lib/KeyPointerLib.sol";
+import { ValidatorBalanceLimits } from "./lib/ValidatorBalanceLimits.sol";
 
 contract CSModule is ICSModule, BaseModule {
     using DepositQueueLib for DepositQueueLib.Queue;
@@ -39,7 +41,7 @@ contract CSModule is ICSModule, BaseModule {
     bytes32 private constant CSMODULE_STORAGE_LOCATION =
         0x48912ff6aecfe3259bdc07bbe67306543da3ba7172b1471bf49b659c3f4c6d00;
 
-    uint64 internal constant INITIALIZED_VERSION = 3;
+    uint64 internal constant INITIALIZED_VERSION = 4;
 
     constructor(
         bytes32 moduleType,
@@ -60,23 +62,10 @@ contract CSModule is ICSModule, BaseModule {
         _initTopUpQueue(topUpQueueLimit);
     }
 
-    /// @dev This method is expected to be called only when the contract is upgraded from version 2 to version 3 for the existing version 2 deployment.
-    ///      If the version 3 contract is deployed from scratch, the `initialize` method should be used instead.
-    ///      To prevent possible frontrun this method should strictly be called in the same TX as the upgrade transaction and should not be called separately.
-    function finalizeUpgradeV3() external reinitializer(INITIALIZED_VERSION) {
-        BaseModuleStorage storage $ = _baseStorage();
-        // NOTE: Don't call `_initTopUpQueue` because it is disabled by default and existing CSM deployment can only support 0x01 validators mode.
-
-        // The next statement writes to slot `1` replacing old QueueLib.Queue struct pointers.
-        $.totalWithdrawnValidators = 0;
-        $.upToDateOperatorDepositInfoCount = $.nodeOperatorsCount;
-    }
-
     /// @inheritdoc ICSModule
-    function rebuildTotalWithdrawnValidators() external {
-        if (_getInitializedVersion() != INITIALIZED_VERSION) revert UpgradeIsNotFinalized();
-
-        WithdrawnValidatorLib.rebuildTotalWithdrawnValidators(_baseStorage());
+    function finalizeUpgradeV4() external reinitializer(INITIALIZED_VERSION) {
+        NodeOperatorOps.migrateExitedValidatorsCount(_baseStorage());
+        _incrementModuleNonce();
     }
 
     /// @inheritdoc IBaseModule
@@ -118,18 +107,20 @@ contract CSModule is ICSModule, BaseModule {
     /// @inheritdoc IStakingModuleV2
     /// @dev The function strictly follows the top-up queue.
     ///      If the provided deposit amount can be distributed only on 4 keys, but 5 keys were provided, then the function reverts.
+    ///      Keys of an operator at its explicit target limit get a zero allocation and are dequeued when processed.
     function allocateDeposits(
         uint256 maxDepositAmount,
-        bytes[] calldata pubkeys,
         uint256[] calldata keyIndices,
         uint256[] calldata operatorIds,
         uint256[] calldata topUpLimits
-    ) external returns (uint256[] memory allocations) {
+    ) external returns (bytes[] memory pubkeys, uint256[] memory allocations) {
         _onlyEnabledTopUpQueue();
         _checkStakingRouterRole();
 
         // We do not call `_requireDepositInfoUpToDate()` here since top-ups in CSM strictly follow the order of the deposit queue
         // and the depositable keys count update is not required for the correct top-up queue processing.
+
+        if (keyIndices.length != operatorIds.length || keyIndices.length != topUpLimits.length) revert InvalidInput();
 
         // Cap top-ups so we don't over-allocate to keys that lost balance due to CL penalties.
         uint256[] memory cappedTopUpLimits = NodeOperatorOps.capTopUpLimitsByKeyBalance(
@@ -139,30 +130,37 @@ contract CSModule is ICSModule, BaseModule {
             topUpLimits
         );
 
-        allocations = TopUpQueueOps.allocateDeposits({
+        (pubkeys, allocations) = TopUpQueueOps.allocateDeposits({
+            $: _baseStorage(),
             topUpQueue: _topUpQueue(),
             maxDepositAmount: maxDepositAmount,
-            pubkeys: pubkeys,
             keyIndices: keyIndices,
             operatorIds: operatorIds,
             topUpLimits: cappedTopUpLimits
         });
 
-        if (allocations.length == 0) return allocations;
-
-        StakeTracker.increaseKeyBalances(_baseStorage(), operatorIds, keyIndices, allocations);
-
-        _incrementModuleNonce();
+        if (allocations.length > 0) _incrementModuleNonce();
     }
 
-    /// @inheritdoc IBaseModule
+    /// @inheritdoc ICSModule
     function reportValidatorBalance(
         uint256 nodeOperatorId,
         uint256 keyIndex,
         uint256 currentBalanceWei
-    ) public override(BaseModule, IBaseModule) {
+    ) public override(ICSModule) {
         _onlyEnabledTopUpQueue();
-        super.reportValidatorBalance(nodeOperatorId, keyIndex, currentBalanceWei);
+        _checkVerifierRole();
+
+        HighWatermarkBalanceTracker.updateValidatorBalance({
+            $: _baseStorage(),
+            nodeOperatorId: nodeOperatorId,
+            keyIndex: keyIndex,
+            currentBalanceWei: currentBalanceWei
+        });
+
+        // NOTE: We do not increment nonce because individual validator balances don't change the distribution
+        // returned by the module. The distribution from `allocateDeposits` might change but still meets
+        // expectations of StakingRouter.
     }
 
     /// @inheritdoc ICSModule
@@ -260,6 +258,16 @@ contract CSModule is ICSModule, BaseModule {
         }
     }
 
+    /// @inheritdoc ICSModule
+    function getKeyConfirmedBalances(
+        uint256 nodeOperatorId,
+        uint256 startIndex,
+        uint256 keysCount
+    ) external view returns (uint256[] memory balances) {
+        _onlyValidIndexRange(nodeOperatorId, startIndex, keysCount);
+        return NodeOperatorOps.getKeyConfirmedBalances(_baseStorage(), nodeOperatorId, startIndex, keysCount);
+    }
+
     function _applyDepositableValidatorsCount(
         NodeOperator storage no,
         uint256 nodeOperatorId,
@@ -285,6 +293,22 @@ contract CSModule is ICSModule, BaseModule {
         // Do not allow of multiple calls of addValidatorKeys* methods for the creator contract.
         OperatorTracker.forgetCreator(nodeOperatorId);
         super._addKeysAndUpdateDepositableValidatorsCount(nodeOperatorId, keysCount, publicKeys, signatures);
+    }
+
+    function _getWithdrawalPenaltyBasis(
+        WithdrawnValidatorInfo memory info
+    ) internal view override returns (WithdrawnValidatorLib.PenaltyBasis memory penaltyBasis) {
+        // Regular reports use the withdrawal amount. Automatic slashing reports use the tracked pre-slashing
+        // balance to scale the configured penalty. CSM requires either balance to be non-zero.
+        if (info.exitBalance == 0) revert ZeroExitBalance();
+
+        uint256 pointer = KeyPointerLib.keyPointer(info.nodeOperatorId, info.keyIndex);
+        uint256 balance = ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + _baseStorage().keyConfirmedBalance[pointer];
+        if (info.exitBalance < balance) penaltyBasis.balanceShortage = balance - info.exitBalance;
+
+        penaltyBasis.penaltyMultiplier = WithdrawnValidatorLib._getPenaltyMultiplier(
+            Math.min(Math.max(info.exitBalance, balance), ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE)
+        );
     }
 
     /// @dev Setting `topUpQueueLimit` to 0 effectively disables the top-up queue permanently.

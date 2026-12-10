@@ -11,6 +11,8 @@ import { ValidatorBalanceLimits } from "src/lib/ValidatorBalanceLimits.sol";
 import { ModuleFixtures } from "./_Base.t.sol";
 
 abstract contract ModuleObtainDepositData is ModuleFixtures {
+    uint256 internal constant NODE_OPERATOR_FIRST_DEPOSIT_AT_SLOT = 12;
+
     function test_obtainDepositData() public assertInvariants {
         uint256 nodeOperatorId = createNodeOperator(1);
         (bytes memory keys, bytes memory signatures) = module.getSigningKeysWithSignatures(nodeOperatorId, 0, 1);
@@ -22,6 +24,42 @@ abstract contract ModuleObtainDepositData is ModuleFixtures {
         assertEq(obtainedSignatures, signatures);
         assertEq(module.getTotalModuleStake(), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE);
         assertEq(module.getNodeOperatorBalance(nodeOperatorId), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE);
+    }
+
+    function test_obtainDepositData_setsFirstDepositAt() public assertInvariants {
+        uint256 noId = createNodeOperator(2);
+        uint256 firstDepositAt = 1_754_000_000;
+        vm.warp(firstDepositAt);
+
+        module.obtainDepositData(1, "");
+
+        assertEq(module.getNodeOperatorFirstDepositAt(noId), firstDepositAt);
+    }
+
+    function test_obtainDepositData_doesNotUpdateFirstDepositAt() public assertInvariants {
+        uint256 noId = createNodeOperator(2);
+        uint256 firstDepositAt = 1_754_000_000;
+        vm.warp(firstDepositAt);
+        module.obtainDepositData(1, "");
+
+        vm.warp(firstDepositAt + 1 days);
+        module.obtainDepositData(1, "");
+
+        assertEq(module.getNodeOperatorFirstDepositAt(noId), firstDepositAt);
+    }
+
+    function test_obtainDepositData_doesNotBackfillFirstDepositAt() public assertInvariants {
+        uint256 noId = createNodeOperator(2);
+        module.obtainDepositData(1, "");
+
+        // Simulate an operator whose first deposit predates timestamp tracking.
+        bytes32 firstDepositAtPosition = keccak256(abi.encode(noId, NODE_OPERATOR_FIRST_DEPOSIT_AT_SLOT));
+        vm.store(address(module), firstDepositAtPosition, bytes32(0));
+
+        vm.warp(block.timestamp + 1 days);
+        module.obtainDepositData(1, "");
+
+        assertEq(module.getNodeOperatorFirstDepositAt(noId), 0);
     }
 
     function test_obtainDepositData_counters() public assertInvariants {
@@ -58,6 +96,7 @@ abstract contract ModuleObtainDepositData is ModuleFixtures {
         assertEq(module.getNonce(), nonceBefore);
         assertEq(module.getTotalModuleStake(), 0);
         assertEq(module.getNodeOperatorBalance(noId), 0);
+        assertEq(module.getNodeOperatorFirstDepositAt(noId), 0);
     }
 
     function test_obtainDepositData_unvettedKeys() public assertInvariants {
@@ -300,150 +339,30 @@ abstract contract ModuleUpdateTargetValidatorsLimits is ModuleFixtures {
 }
 
 abstract contract ModuleUpdateExitedValidatorsCount is ModuleFixtures {
-    function test_updateExitedValidatorsCount_NonZero() public assertInvariants {
+    function test_updateExitedValidatorsCount_IsNoOpWithoutRole() public assertInvariants {
         uint256 noId = createNodeOperator(1);
         module.obtainDepositData(1, "");
         uint256 nonce = module.getNonce();
 
-        vm.expectEmit(address(module));
-        emit IBaseModule.ExitedSigningKeysCountChanged(noId, 1);
-        module.updateExitedValidatorsCount(
-            bytes.concat(bytes8(0x0000000000000000)),
-            bytes.concat(bytes16(0x00000000000000000000000000000001))
-        );
+        vm.prank(stranger);
+        module.updateExitedValidatorsCount(_encodeNodeOperatorId(noId), _encodeUint128Value(1));
 
-        NodeOperator memory no = module.getNodeOperator(noId);
-        assertEq(no.totalExitedKeys, 1, "totalExitedKeys not increased");
-
+        assertEq(module.getNodeOperator(noId).totalExitedKeys, 0);
+        assertEq(getStakingModuleSummary().totalExitedValidators, 0);
         assertEq(module.getNonce(), nonce);
     }
 
-    function test_updateExitedValidatorsCount_MultipleOperators() public assertInvariants {
-        uint256 firstNodeOperator = createNodeOperator(1);
-        uint256 secondNodeOperator = createNodeOperator(3);
-        module.obtainDepositData(4, "");
-        uint256 nonce = module.getNonce();
-        (uint256 totalExitedValidators, , ) = module.getStakingModuleSummary();
-        assertEq(totalExitedValidators, 0);
-
-        vm.expectEmit(address(module));
-        emit IBaseModule.ExitedSigningKeysCountChanged(firstNodeOperator, 1);
-        emit IBaseModule.ExitedSigningKeysCountChanged(secondNodeOperator, 2);
-        module.updateExitedValidatorsCount(
-            bytes.concat(bytes8(0x0000000000000000), bytes8(0x0000000000000001)),
-            bytes.concat(bytes16(0x00000000000000000000000000000001), bytes16(0x00000000000000000000000000000002))
-        );
-
-        NodeOperator memory firstNo = module.getNodeOperator(firstNodeOperator);
-        NodeOperator memory secondNo = module.getNodeOperator(secondNodeOperator);
-        assertEq(firstNo.totalExitedKeys, 1, "totalExitedKeys not increased for first operator");
-        assertEq(secondNo.totalExitedKeys, 2, "totalExitedKeys not increased for second operator");
-        (totalExitedValidators, , ) = module.getStakingModuleSummary();
-        assertEq(totalExitedValidators, 3, "totalExitedValidators not increased");
-
-        assertEq(module.getNonce(), nonce);
-    }
-
-    function test_updateExitedValidatorsCount_revertWhen_exitedGreaterThanDeposited() public assertInvariants {
-        createNodeOperator(1);
+    function test_unsafeUpdateValidatorsCount_IsNoOpWithoutRole() public assertInvariants {
+        uint256 noId = createNodeOperator(1);
         module.obtainDepositData(1, "");
-
-        vm.expectRevert(IBaseModule.InvalidInput.selector);
-        module.updateExitedValidatorsCount(
-            bytes.concat(bytes8(0x0000000000000000)),
-            bytes.concat(bytes16(0x00000000000000000000000000000002))
-        );
-    }
-
-    function test_updateExitedValidatorsCount_revertWhen_exitedDecreases() public assertInvariants {
-        createNodeOperator(1);
-        module.obtainDepositData(1, "");
-
-        module.updateExitedValidatorsCount(
-            bytes.concat(bytes8(0x0000000000000000)),
-            bytes.concat(bytes16(0x00000000000000000000000000000001))
-        );
-
-        vm.expectRevert(IBaseModule.InvalidInput.selector);
-        module.updateExitedValidatorsCount(
-            bytes.concat(bytes8(0x0000000000000000)),
-            bytes.concat(bytes16(0x00000000000000000000000000000000))
-        );
-    }
-}
-
-abstract contract ModuleUnsafeUpdateValidatorsCount is ModuleFixtures {
-    function test_unsafeUpdateValidatorsCount() public assertInvariants {
-        uint256 noId = createNodeOperator(5);
-        module.obtainDepositData(5, "");
-
-        NodeOperator memory noBefore = module.getNodeOperator(noId);
-        assertEq(noBefore.totalExitedKeys, 0);
-        assertEq(noBefore.totalDepositedKeys, 5);
-        assertEq(noBefore.stuckValidatorsCount, 0);
-        assertEq(noBefore.depositableValidatorsCount, 0);
-        StakingModuleSummary memory summaryBefore = getStakingModuleSummary();
-        assertEq(summaryBefore.totalExitedValidators, 0);
-        assertEq(summaryBefore.totalDepositedValidators, 5);
-        assertEq(summaryBefore.depositableValidatorsCount, 0);
-
         uint256 nonce = module.getNonce();
 
-        vm.expectEmit(address(module));
-        emit IBaseModule.ExitedSigningKeysCountChanged(noId, 5);
-        module.unsafeUpdateValidatorsCount(noId, 5);
+        vm.prank(stranger);
+        module.unsafeUpdateValidatorsCount(noId, 1);
 
-        NodeOperator memory noAfter = module.getNodeOperator(noId);
-        assertEq(noAfter.totalExitedKeys, 5);
-        assertEq(noAfter.totalDepositedKeys, 5);
-        assertEq(noAfter.stuckValidatorsCount, 0);
-        assertEq(noAfter.depositableValidatorsCount, 0);
-        StakingModuleSummary memory summaryAfter = getStakingModuleSummary();
-        assertEq(summaryAfter.totalExitedValidators, 5);
-        assertEq(summaryAfter.totalDepositedValidators, 5);
-        assertEq(summaryAfter.depositableValidatorsCount, 0);
+        assertEq(module.getNodeOperator(noId).totalExitedKeys, 0);
+        assertEq(getStakingModuleSummary().totalExitedValidators, 0);
         assertEq(module.getNonce(), nonce);
-    }
-
-    function test_unsafeUpdateValidatorsCount_allowsDecrease() public assertInvariants {
-        uint256 noId = createNodeOperator(5);
-        module.obtainDepositData(5, "");
-
-        NodeOperator memory noBefore = module.getNodeOperator(noId);
-        assertEq(noBefore.totalExitedKeys, 0);
-        assertEq(noBefore.totalDepositedKeys, 5);
-        assertEq(noBefore.stuckValidatorsCount, 0);
-        assertEq(noBefore.depositableValidatorsCount, 0);
-        StakingModuleSummary memory summaryBefore = getStakingModuleSummary();
-        assertEq(summaryBefore.totalExitedValidators, 0);
-        assertEq(summaryBefore.totalDepositedValidators, 5);
-        assertEq(summaryBefore.depositableValidatorsCount, 0);
-
-        vm.expectEmit(address(module));
-        emit IBaseModule.ExitedSigningKeysCountChanged(noId, 5);
-        module.unsafeUpdateValidatorsCount(noId, 5);
-
-        vm.expectEmit(address(module));
-        emit IBaseModule.ExitedSigningKeysCountChanged(noId, 3);
-        module.unsafeUpdateValidatorsCount(noId, 3);
-
-        NodeOperator memory noAfter = module.getNodeOperator(noId);
-        assertEq(noAfter.totalExitedKeys, 3);
-        assertEq(noAfter.totalDepositedKeys, 5);
-        assertEq(noAfter.stuckValidatorsCount, 0);
-        assertEq(noAfter.depositableValidatorsCount, 0);
-        StakingModuleSummary memory summaryAfter = getStakingModuleSummary();
-        assertEq(summaryAfter.totalExitedValidators, 3);
-        assertEq(summaryAfter.totalDepositedValidators, 5);
-        assertEq(summaryAfter.depositableValidatorsCount, 0);
-    }
-
-    function test_unsafeUpdateValidatorsCount_revertWhen_exitedGreaterThanDeposited() public assertInvariants {
-        uint256 noId = createNodeOperator(5);
-        module.obtainDepositData(5, "");
-
-        vm.expectRevert(IBaseModule.InvalidInput.selector);
-        module.unsafeUpdateValidatorsCount(noId, 6);
     }
 }
 
@@ -484,10 +403,9 @@ abstract contract ModuleGetStakingModuleSummary is ModuleFixtures {
         StakingModuleSummary memory summary = getStakingModuleSummary();
         assertEq(summary.totalExitedValidators, 0);
 
-        module.updateExitedValidatorsCount(
-            bytes.concat(bytes8(0x0000000000000000), bytes8(0x0000000000000001)),
-            bytes.concat(bytes16(0x00000000000000000000000000000001), bytes16(0x00000000000000000000000000000002))
-        );
+        module.reportValidatorExited(first, 0);
+        module.reportValidatorExited(second, 0);
+        module.reportValidatorExited(second, 1);
 
         summary = getStakingModuleSummary();
         NodeOperator memory firstNo = module.getNodeOperator(first);
@@ -509,14 +427,14 @@ abstract contract ModuleDepositableValidatorsCount is ModuleFixtures {
         assertEq(getStakingModuleSummary().depositableValidatorsCount, 4);
     }
 
-    function test_depositableValidatorsCountChanges_OnUnsafeUpdateExitedValidators() public {
+    function test_depositableValidatorsCountChanges_OnExitReport() public {
         uint256 noId = createNodeOperator(7);
         createNodeOperator(2);
         module.obtainDepositData(4, "");
 
         uint256 depositableBefore = module.getNodeOperator(noId).depositableValidatorsCount;
         uint256 totalDepositableBefore = getStakingModuleSummary().depositableValidatorsCount;
-        module.unsafeUpdateValidatorsCount(noId, 1);
+        module.reportValidatorExited(noId, 0);
         // values are the same
         assertEq(module.getNodeOperator(noId).depositableValidatorsCount, depositableBefore);
         assertEq(getStakingModuleSummary().depositableValidatorsCount, totalDepositableBefore);
@@ -529,43 +447,7 @@ abstract contract ModuleDepositableValidatorsCount is ModuleFixtures {
         unvetKeys(noId, 3);
         assertEq(module.getNodeOperator(noId).depositableValidatorsCount, 3);
         assertEq(getStakingModuleSummary().depositableValidatorsCount, 3);
-        assertEq(module.getNonce(), nonce + 1);
-    }
-
-    function test_depositableValidatorsCountChanges_OnWithdrawal() public assertInvariants {
-        uint256 noId = createNodeOperator(7);
-        module.obtainDepositData(4, "");
-        assertEq(module.getNodeOperator(noId).depositableValidatorsCount, 3);
-
-        penalize(noId, BOND_SIZE * 3);
-
-        WithdrawnValidatorInfo[] memory validatorInfos = new WithdrawnValidatorInfo[](3);
-        validatorInfos[0] = WithdrawnValidatorInfo({
-            nodeOperatorId: noId,
-            keyIndex: 0,
-            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
-            slashingPenalty: 0,
-            isSlashed: false
-        });
-        validatorInfos[1] = WithdrawnValidatorInfo({
-            nodeOperatorId: noId,
-            keyIndex: 1,
-            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
-            slashingPenalty: 0,
-            isSlashed: false
-        });
-        validatorInfos[2] = WithdrawnValidatorInfo({
-            nodeOperatorId: noId,
-            keyIndex: 2,
-            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE - BOND_SIZE,
-            slashingPenalty: 0,
-            isSlashed: false
-        }); // Large CL balance drop, that doesn't change the unbonded count.
-
-        assertEq(module.getNodeOperator(noId).depositableValidatorsCount, 0);
-        module.reportRegularWithdrawnValidators(validatorInfos);
-        assertEq(module.getNodeOperator(noId).depositableValidatorsCount, 2);
-        assertEq(getStakingModuleSummary().depositableValidatorsCount, 2);
+        assertEq(module.getNonce(), nonce + 2);
     }
 
     function test_depositableValidatorsCountChanges_OnReportGeneralDelayedPenalty() public assertInvariants {

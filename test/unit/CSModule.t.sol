@@ -13,10 +13,12 @@ import { Strings } from "@openzeppelin/contracts/utils/Strings.sol";
 import { Batch } from "src/lib/DepositQueueLib.sol";
 import { CSModule } from "src/CSModule.sol";
 import { IBondCurve } from "src/interfaces/IBondCurve.sol";
-import { IBaseModule, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
+import { IBaseModule, NodeOperator, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
+import { ExitPenaltyInfo, MarkedUint248 } from "src/interfaces/IExitPenalties.sol";
 import { ITopUpQueueLib } from "src/lib/TopUpQueueLib.sol";
 import { ICSModule } from "src/interfaces/ICSModule.sol";
 import { ValidatorBalanceLimits } from "src/lib/ValidatorBalanceLimits.sol";
+import { WithdrawnValidatorLib } from "src/lib/WithdrawnValidatorLib.sol";
 
 import { ParametersRegistryMock } from "../helpers/mocks/ParametersRegistryMock.sol";
 import { ExitPenaltiesMock } from "../helpers/mocks/ExitPenaltiesMock.sol";
@@ -102,13 +104,28 @@ contract CSMCommon is ModuleFixtures {
         module.grantRole(module.REPORT_GENERAL_DELAYED_PENALTY_ROLE(), address(this));
         module.grantRole(module.VERIFIER_ROLE(), address(this));
         module.grantRole(module.REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE(), address(this));
-        module.grantRole(module.REPORT_SLASHED_WITHDRAWN_VALIDATORS_ROLE(), address(this));
         vm.stopPrank();
     }
 
     function _moduleInvariants() internal override {
         assertModuleEnqueuedCount(csm);
         assertModuleKeys(module);
+        assertModuleSlashings(module);
+    }
+
+    function setKeyConfirmedBalance(uint256 noId, uint256 keyIndex, uint256 confirmedBalance) internal {
+        uint256 current = csm.getKeyConfirmedBalances(noId, keyIndex, 1)[0];
+        if (confirmedBalance == current) return;
+
+        assertGt(confirmedBalance, current, "key confirmed balance cannot be decreased");
+
+        csm.reportValidatorBalance(noId, keyIndex, confirmedBalance + ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE);
+
+        assertEq(
+            csm.getKeyConfirmedBalances(noId, keyIndex, 1)[0],
+            confirmedBalance,
+            "key confirmed balance must match target"
+        );
     }
 
     // Checks that the queue is in the expected state starting from its head.
@@ -339,67 +356,7 @@ contract CsmInitialize is CSMCommon {
         assertTrue(csm.hasRole(csm.DEFAULT_ADMIN_ROLE(), address(this)));
         assertEq(csm.getRoleMemberCount(csm.DEFAULT_ADMIN_ROLE()), 1);
         assertTrue(csm.isPaused());
-        assertEq(csm.getInitializedVersion(), 3);
-    }
-
-    function test_rebuildTotalWithdrawnValidators_DoesNothingWhen_InitializedFromScratch() public {
-        CSModule csm = new CSModule({
-            moduleType: "community-staking-module",
-            lidoLocator: address(locator),
-            parametersRegistry: address(parametersRegistry),
-            accounting: address(accounting),
-            exitPenalties: address(exitPenalties)
-        });
-
-        _enableInitializers(address(csm));
-        csm.initialize({ admin: address(this), topUpQueueLimit: 0 });
-
-        vm.recordLogs();
-        csm.rebuildTotalWithdrawnValidators();
-        assertEq(vm.getRecordedLogs().length, 0);
-    }
-
-    function test_finalizeUpgradeV3_ClearsFreeSlotsAndDisablesTopUpQueue() public {
-        CSModule csm = new CSModule({
-            moduleType: "community-staking-module",
-            lidoLocator: address(locator),
-            parametersRegistry: address(parametersRegistry),
-            accounting: address(accounting),
-            exitPenalties: address(exitPenalties)
-        });
-
-        _enableInitializers(address(csm));
-
-        bytes32 slot1 = bytes32(uint256(1));
-        vm.store(address(csm), slot1, bytes32(uint256(1)));
-
-        csm.finalizeUpgradeV3();
-
-        assertEq(vm.load(address(csm), slot1), bytes32(0));
-
-        (bool active, uint256 limit, uint256 length, uint256 head) = csm.getTopUpQueue();
-        assertFalse(active);
-        assertEq(limit, 0);
-        assertEq(length, 0);
-        assertEq(head, 0);
-        assertEq(csm.getInitializedVersion(), 3);
-    }
-
-    function test_finalizeUpgradeV3_RevertWhen_calledTwice() public {
-        CSModule csm = new CSModule({
-            moduleType: "community-staking-module",
-            lidoLocator: address(locator),
-            parametersRegistry: address(parametersRegistry),
-            accounting: address(accounting),
-            exitPenalties: address(exitPenalties)
-        });
-
-        _enableInitializers(address(csm));
-
-        csm.finalizeUpgradeV3();
-
-        vm.expectRevert(Initializable.InvalidInitialization.selector);
-        csm.finalizeUpgradeV3();
+        assertEq(csm.getInitializedVersion(), 4);
     }
 
     function test_initialize_RevertWhen_ZeroAdminAddress() public {
@@ -762,7 +719,6 @@ contract CSMTopUpQueue is CSMCommon {
         assertEq(_getTopUpQueueCapacity(), 0);
         csm.allocateDeposits({
             maxDepositAmount: 0,
-            pubkeys: BytesArr(csm.getSigningKeys(0, 0, 1)),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(0)
@@ -801,12 +757,19 @@ contract CSMTopUpQueue is CSMCommon {
         csm.initialize({ admin: address(this), topUpQueueLimit: 0 });
 
         vm.expectRevert(ICSModule.TopUpQueueDisabled.selector);
-        csm.allocateDeposits(0, new bytes[](0), UintArr(), UintArr(), UintArr());
+        csm.allocateDeposits(0, UintArr(), UintArr(), UintArr());
     }
 
     function test_topUp_nonceDoesNotChangeWhenNoKeysProvided() public {
         uint256 nonceBefore = csm.getNonce();
-        csm.allocateDeposits(0, new bytes[](0), UintArr(), UintArr(), UintArr());
+        (bytes[] memory pubkeys, uint256[] memory allocations) = csm.allocateDeposits(
+            0,
+            UintArr(),
+            UintArr(),
+            UintArr()
+        );
+        assertEq(pubkeys.length, 0);
+        assertEq(allocations.length, 0);
         assertEq(csm.getNonce(), nonceBefore);
     }
 
@@ -816,16 +779,16 @@ contract CSMTopUpQueue is CSMCommon {
 
         assertEq(_getTopUpQueueLength(), 3);
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes[] memory pubkeys = BytesArr(slice(packedPubkeys, 0 * 48, 48), slice(packedPubkeys, 1 * 48, 48));
-        uint256[] memory allocations = csm.allocateDeposits({
+        (bytes[] memory pubkeys, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 10 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(6 ether, 6 ether)
         });
 
+        assertEq(pubkeys.length, 2);
+        assertEq(pubkeys[0], csm.getSigningKeys(0, 0, 1));
+        assertEq(pubkeys[1], csm.getSigningKeys(0, 1, 1));
         assertEq(_getTopUpQueueLength(), 2);
         assertEq(allocations, UintArr(6 ether, 4 ether));
         assertEq(module.getTotalModuleStake(), 3 * ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether);
@@ -845,11 +808,10 @@ contract CSMTopUpQueue is CSMCommon {
 
         assertEq(_getTopUpQueueLength(), 3);
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes[] memory pubkeys = BytesArr(slice(packedPubkeys, 0 * 48, 48), slice(packedPubkeys, 1 * 48, 48));
-        uint256[] memory allocations = csm.allocateDeposits({
+        csm.updateTargetValidatorsLimits(0, 1, 4);
+
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 6 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(4 ether, 2 ether)
@@ -875,11 +837,8 @@ contract CSMTopUpQueue is CSMCommon {
 
         assertEq(_getTopUpQueueLength(), 3);
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes[] memory pubkeys = BytesArr(slice(packedPubkeys, 0 * 48, 48), slice(packedPubkeys, 1 * 48, 48));
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 4 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(2 ether, 2 ether)
@@ -906,11 +865,8 @@ contract CSMTopUpQueue is CSMCommon {
 
         assertEq(_getTopUpQueueLength(), 2);
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes[] memory pubkeys = BytesArr(slice(packedPubkeys, 0 * 48, 48), slice(packedPubkeys, 1 * 48, 48));
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 2 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(2 ether, 0)
@@ -927,11 +883,8 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(2);
         csm.obtainDepositData(2, "");
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes[] memory pubkeys = BytesArr(slice(packedPubkeys, 0 * 48, 48), slice(packedPubkeys, 1 * 48, 48));
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 2 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(2 ether - 1 gwei, 2 ether)
@@ -947,10 +900,8 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(1);
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 5000 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(5000 ether)
@@ -969,33 +920,24 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(2);
         csm.obtainDepositData(2, "");
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes memory key0 = slice(packedPubkeys, 0, 48);
-        bytes memory key1 = slice(packedPubkeys, 48, 48);
-
         csm.allocateDeposits({
             maxDepositAmount: 2 ether,
-            pubkeys: BytesArr(key0),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(2 ether)
         });
 
-        WithdrawnValidatorInfo[] memory infos = new WithdrawnValidatorInfo[](1);
-        infos[0] = WithdrawnValidatorInfo({
+        WithdrawnValidatorInfo memory infos = WithdrawnValidatorInfo({
             nodeOperatorId: 0,
             keyIndex: 0,
-            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 2 ether,
-            slashingPenalty: 0,
-            isSlashed: false
+            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 2 ether
         });
-        csm.reportRegularWithdrawnValidators(infos);
+        csm.reportRegularWithdrawnValidator(infos);
 
         csm.rewindTopUpQueue(0);
 
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 4 ether,
-            pubkeys: BytesArr(key0, key1),
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(4 ether, 4 ether)
@@ -1012,18 +954,13 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(2);
         csm.obtainDepositData(2, "");
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes memory key0 = slice(packedPubkeys, 0, 48);
-        bytes memory key1 = slice(packedPubkeys, 48, 48);
-
         // Slashed keys must not receive new top-ups even though the top-up queue still references them.
-        csm.reportValidatorSlashing(0, 0);
+        csm.reportValidatorSlashing(0, 0, 0);
         assertTrue(csm.isValidatorSlashed(0, 0));
         assertEq(_getTopUpQueueLength(), 2);
 
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 4 ether,
-            pubkeys: BytesArr(key0, key1),
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(5 ether, 5 ether)
@@ -1031,23 +968,110 @@ contract CSMTopUpQueue is CSMCommon {
 
         assertEq(allocations, UintArr(0, 4 ether));
         assertEq(csm.getKeyAllocatedBalances(0, 0, 2), UintArr(0, 4 ether));
-        assertEq(module.getTotalModuleStake(), 2 * ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 4 ether);
-        assertEq(module.getNodeOperatorBalance(0), 2 * ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 4 ether);
+        // The slashed key is withdrawn right on the report, so only the topped-up key is left staked.
+        assertEq(module.getTotalModuleStake(), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 4 ether);
+        assertEq(module.getNodeOperatorBalance(0), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 4 ether);
         // Both the slashed head key and the topped-up follower must be cleared from the queue.
         assertEq(_getTopUpQueueLength(), 0);
+    }
+
+    function test_topUp_manualTargetLimitHeadKeyIsDequeuedWithoutAllocation() public {
+        createNodeOperator(3);
+        createNodeOperator(1);
+        csm.obtainDepositData(4, "");
+        withdrawKey(0, 0);
+
+        uint256[] memory keyIndices = new uint256[](4);
+        uint256[] memory operatorIds = new uint256[](4);
+        uint256[] memory topUpLimits = new uint256[](4);
+        for (uint256 i; i < 4; ++i) {
+            keyIndices[i] = i < 3 ? i : 0;
+            operatorIds[i] = i < 3 ? 0 : 1;
+            topUpLimits[i] = 4 ether;
+        }
+        uint256[] memory expected = new uint256[](4);
+        expected[3] = 4 ether;
+        uint256 snapshot = vm.snapshotState();
+
+        // Soft limit equal to the 2 non-withdrawn keys.
+        csm.updateTargetValidatorsLimits(0, 1, 2);
+        (, uint256[] memory allocations) = csm.allocateDeposits(8 ether, keyIndices, operatorIds, topUpLimits);
+        assertEq(allocations, expected);
+        assertEq(csm.getKeyAllocatedBalances(0, 0, 3), UintArr(0, 0, 0));
+        assertEq(_getTopUpQueueLength(), 0);
+
+        vm.revertToState(snapshot);
+
+        // Forced limit below the non-withdrawn keys.
+        csm.updateTargetValidatorsLimits(0, 2, 1);
+        (, allocations) = csm.allocateDeposits(8 ether, keyIndices, operatorIds, topUpLimits);
+        assertEq(allocations, expected);
+        assertEq(csm.getKeyAllocatedBalances(0, 0, 3), UintArr(0, 0, 0));
+        assertEq(_getTopUpQueueLength(), 0);
+    }
+
+    function test_topUp_exitFreesCapacityAtTargetLimit() public {
+        uint256 noId = createNodeOperator(2);
+        csm.updateTargetValidatorsLimits(noId, 1, 2);
+        csm.obtainDepositData(2, "");
+        csm.reportValidatorExited(noId, 0);
+
+        (, uint256[] memory allocations) = csm.allocateDeposits(
+            4 ether,
+            UintArr(0, 1),
+            UintArr(noId, noId),
+            UintArr(4 ether, 4 ether)
+        );
+
+        assertEq(allocations, UintArr(0, 4 ether));
+        assertEq(_getTopUpQueueLength(), 0);
+    }
+
+    function test_topUp_bondForcedTargetLimitStillToppedUp() public {
+        createNodeOperator(2);
+        csm.obtainDepositData(2, "");
+        penalize(0, BOND_SIZE * 2);
+
+        (uint256 mode, uint256 target, , , , , , ) = csm.getNodeOperatorSummary(0);
+        assertEq(mode, 2);
+        assertLe(target, 2);
+
+        (, uint256[] memory allocations) = csm.allocateDeposits({
+            maxDepositAmount: 4 ether,
+            keyIndices: UintArr(0),
+            operatorIds: UintArr(0),
+            topUpLimits: UintArr(4 ether)
+        });
+
+        assertEq(allocations, UintArr(4 ether));
+    }
+
+    function test_topUp_exitedHeadKeyIsDequeuedAtZeroBudget() public {
+        uint256 noId = createNodeOperator(1);
+        csm.obtainDepositData(1, "");
+        csm.reportValidatorExited(noId, 0);
+
+        (, uint256[] memory allocations) = csm.allocateDeposits({
+            maxDepositAmount: 0,
+            keyIndices: UintArr(0),
+            operatorIds: UintArr(noId),
+            topUpLimits: UintArr(2 ether)
+        });
+
+        assertEq(allocations, UintArr(0));
+        assertEq(_getTopUpQueueLength(), 0);
+        assertFalse(csm.isValidatorWithdrawn(noId, 0));
     }
 
     function test_topUp_emitsKeyAllocatedBalanceChanged() public {
         createNodeOperator(1);
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
         vm.expectEmit(address(csm));
         emit IBaseModule.KeyAllocatedBalanceChanged(0, 0, 4 ether);
 
         csm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(5 ether)
@@ -1059,10 +1083,6 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(1);
         csm.obtainDepositData(3, "");
 
-        bytes memory packed = csm.getSigningKeys(0, 0, 2);
-        bytes memory key2 = csm.getSigningKeys(1, 0, 1);
-        bytes[] memory pubkeys = BytesArr(slice(packed, 0, 48), slice(packed, 48, 48), key2);
-
         vm.expectEmit(address(csm));
         emit ICSModule.TopUpQueueItemProcessed(0, 0);
         vm.expectEmit(address(csm));
@@ -1072,7 +1092,6 @@ contract CSMTopUpQueue is CSMCommon {
 
         csm.allocateDeposits({
             maxDepositAmount: 6 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1, 0),
             operatorIds: UintArr(0, 0, 1),
             topUpLimits: UintArr(2 ether, 2 ether, 2 ether)
@@ -1083,12 +1102,9 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(1);
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
-
         vm.recordLogs();
         csm.allocateDeposits({
             maxDepositAmount: 2 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(4 ether)
@@ -1104,11 +1120,8 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(1);
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
-
-        uint256[] memory firstAllocations = csm.allocateDeposits({
+        (, uint256[] memory firstAllocations) = csm.allocateDeposits({
             maxDepositAmount: 3 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(4 ether)
@@ -1120,9 +1133,8 @@ contract CSMTopUpQueue is CSMCommon {
         assertEq(module.getTotalModuleStake(), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 2 ether);
         assertEq(module.getNodeOperatorBalance(0), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 2 ether);
 
-        uint256[] memory secondAllocations = csm.allocateDeposits({
+        (, uint256[] memory secondAllocations) = csm.allocateDeposits({
             maxDepositAmount: 2 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(2 ether)
@@ -1145,11 +1157,9 @@ contract CSMTopUpQueue is CSMCommon {
             ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE
         );
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
         vm.recordLogs();
         csm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(5 ether)
@@ -1168,14 +1178,12 @@ contract CSMTopUpQueue is CSMCommon {
         uint256 cap = ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE;
         setKeyConfirmedBalance(0, 0, cap - 2 ether);
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
         vm.expectEmit(address(csm));
         // keyAllocatedBalance is already at cap - 2 ether (set by reportValidatorBalance), allocation adds 2 ether to reach cap
         emit IBaseModule.KeyAllocatedBalanceChanged(0, 0, cap);
 
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(5 ether)
@@ -1190,10 +1198,8 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(1);
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
         csm.allocateDeposits({
             maxDepositAmount: 10 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(10 ether)
@@ -1206,34 +1212,33 @@ contract CSMTopUpQueue is CSMCommon {
         accounting.depositETH{ value: 100 ether }(0);
         uint256 bondBefore = accounting.getBond(0);
 
-        WithdrawnValidatorInfo[] memory infos = new WithdrawnValidatorInfo[](1);
-        infos[0] = WithdrawnValidatorInfo({
+        WithdrawnValidatorInfo memory infos = WithdrawnValidatorInfo({
             nodeOperatorId: 0,
             keyIndex: 0,
-            exitBalance: 40 ether,
-            slashingPenalty: 0,
-            isSlashed: false
+            exitBalance: 40 ether
         });
 
-        csm.reportRegularWithdrawnValidators(infos);
+        csm.reportRegularWithdrawnValidator(infos);
         assertEq(accounting.getBond(0), bondBefore - 2 ether);
     }
 
-    function test_topUp_nonceIncrementsWhenKeysProvided() public {
+    function test_topUp_zeroBudgetReturnsKeyAndDequeuesZeroLimit() public {
         createNodeOperator(1);
         csm.obtainDepositData(1, "");
 
         uint256 nonceBefore = csm.getNonce();
 
-        bytes memory keys = csm.getSigningKeys(0, 0, 1);
-        csm.allocateDeposits({
+        (bytes[] memory pubkeys, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 0,
-            pubkeys: BytesArr(keys),
             keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(0)
         });
 
+        assertEq(pubkeys.length, 1);
+        assertEq(pubkeys[0], csm.getSigningKeys(0, 0, 1));
+        assertEq(allocations, UintArr(0));
+        assertEq(_getTopUpQueueLength(), 0);
         assertEq(csm.getNonce(), nonceBefore + 1);
     }
 
@@ -1241,12 +1246,9 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(2);
         csm.obtainDepositData(2, "");
 
-        bytes memory key = csm.getSigningKeys(0, 0, 1);
-        bytes[] memory pubkeys = BytesArr(key, key);
         vm.expectRevert(ICSModule.UnexpectedExtraKey.selector);
         csm.allocateDeposits({
             maxDepositAmount: 3 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 0),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(4 ether, 4 ether)
@@ -1258,13 +1260,11 @@ contract CSMTopUpQueue is CSMCommon {
         csm.obtainDepositData(2, "");
 
         bytes memory key = csm.getSigningKeys(0, 1, 1);
-        bytes[] memory pubkeys = BytesArr(key);
 
         // Operator ID mismatch
         vm.expectRevert(ICSModule.InvalidTopUpOrder.selector);
         csm.allocateDeposits({
             maxDepositAmount: 3 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0),
             operatorIds: UintArr(1),
             topUpLimits: UintArr(4 ether)
@@ -1274,17 +1274,7 @@ contract CSMTopUpQueue is CSMCommon {
         vm.expectRevert(ICSModule.InvalidTopUpOrder.selector);
         csm.allocateDeposits({
             maxDepositAmount: 3 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(1),
-            operatorIds: UintArr(0),
-            topUpLimits: UintArr(4 ether)
-        });
-
-        vm.expectRevert(SigningKeys.InvalidSigningKey.selector);
-        csm.allocateDeposits({
-            maxDepositAmount: 3 ether,
-            pubkeys: pubkeys,
-            keyIndices: UintArr(0),
             operatorIds: UintArr(0),
             topUpLimits: UintArr(4 ether)
         });
@@ -1294,15 +1284,9 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(3);
         csm.obtainDepositData(3, "");
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 3);
-        bytes[] memory pubkeys = new bytes[](3);
-        pubkeys[0] = slice(packedPubkeys, 0 * 48, 48);
-        pubkeys[1] = slice(packedPubkeys, 1 * 48, 48);
-        pubkeys[2] = slice(packedPubkeys, 2 * 48, 48);
         vm.expectRevert(ICSModule.UnexpectedExtraKey.selector);
         csm.allocateDeposits({
             maxDepositAmount: 1 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1, 2),
             operatorIds: UintArr(0, 0, 0),
             topUpLimits: UintArr(1 ether, 4 ether, 0)
@@ -1314,28 +1298,10 @@ contract CSMTopUpQueue is CSMCommon {
         csm.obtainDepositData(1, "");
 
         vm.expectRevert(IBaseModule.InvalidInput.selector);
-        csm.allocateDeposits({
-            maxDepositAmount: 1 ether,
-            pubkeys: new bytes[](0),
-            keyIndices: UintArr(0),
-            operatorIds: UintArr(0),
-            topUpLimits: UintArr(1 ether)
-        });
-    }
+        csm.allocateDeposits(0, UintArr(0), UintArr(), UintArr(0));
 
-    function test_topUp_RevertWhen_PubkeyLengthMismatch() public {
-        createNodeOperator(1);
-        csm.obtainDepositData(1, "");
-
-        bytes[] memory pubkeys = BytesArr(new bytes(47));
-        vm.expectRevert(SigningKeys.InvalidSigningKey.selector);
-        csm.allocateDeposits({
-            maxDepositAmount: 1 ether,
-            pubkeys: pubkeys,
-            keyIndices: UintArr(0),
-            operatorIds: UintArr(0),
-            topUpLimits: UintArr(1 ether)
-        });
+        vm.expectRevert(IBaseModule.InvalidInput.selector);
+        csm.allocateDeposits(0, UintArr(0), UintArr(0), UintArr());
     }
 
     function test_topUp_revertWhen_inputKeysExceedQueueLength() public {
@@ -1343,16 +1309,9 @@ contract CSMTopUpQueue is CSMCommon {
         createNodeOperator(3);
         csm.obtainDepositData(1, "");
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 3);
-        bytes[] memory pubkeys = new bytes[](3);
-        pubkeys[0] = slice(packedPubkeys, 0 * 48, 48);
-        pubkeys[1] = slice(packedPubkeys, 1 * 48, 48);
-        pubkeys[2] = slice(packedPubkeys, 2 * 48, 48);
-
         vm.expectRevert(IBaseModule.InvalidInput.selector);
         csm.allocateDeposits({
             maxDepositAmount: 10 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1, 2),
             operatorIds: UintArr(0, 0, 0),
             topUpLimits: UintArr(1 ether, 4 ether, 5 ether)
@@ -1390,7 +1349,6 @@ contract CSMTopUpQueue is CSMCommon {
 
         csm.allocateDeposits({
             maxDepositAmount: 3 ether,
-            pubkeys: BytesArr(keys[0], keys[1], keys[2]),
             keyIndices: UintArr(0, 1, 0),
             operatorIds: UintArr(0, 0, 1),
             topUpLimits: UintArr(1 ether, 1 ether, 1 ether)
@@ -1473,11 +1431,8 @@ contract CSMTopUpQueue is CSMCommon {
         csm.obtainDepositData(3, "");
         assertEq(_getTopUpQueueLength(), 3);
 
-        bytes memory packedPubkeys = csm.getSigningKeys(0, 0, 2);
-        bytes[] memory pubkeys = BytesArr(slice(packedPubkeys, 0 * 48, 48), slice(packedPubkeys, 1 * 48, 48));
         csm.allocateDeposits({
             maxDepositAmount: 2 ether,
-            pubkeys: pubkeys,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(1 ether, 1 ether)
@@ -1753,19 +1708,15 @@ contract CSMQueueOps is CSMCommon {
         module.obtainDepositData(2, "");
         csm.cleanDepositQueue(1);
 
-        WithdrawnValidatorInfo[] memory validatorInfos = new WithdrawnValidatorInfo[](1);
-
-        validatorInfos[0] = WithdrawnValidatorInfo({
+        WithdrawnValidatorInfo memory validatorInfos = WithdrawnValidatorInfo({
             nodeOperatorId: noId,
             keyIndex: 0,
-            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
-            slashingPenalty: 0,
-            isSlashed: false
+            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE
         });
 
         vm.expectEmit(address(module));
         emit ICSModule.BatchEnqueued(parametersRegistry.QUEUE_LOWEST_PRIORITY(), noId, 1);
-        module.reportRegularWithdrawnValidators(validatorInfos);
+        module.reportRegularWithdrawnValidator(validatorInfos);
     }
 }
 
@@ -2090,15 +2041,22 @@ contract CSMRemoveKeysReverts is ModuleRemoveKeysReverts, CSMCommon {}
 
 contract CSMGetNodeOperatorNonWithdrawnKeys is ModuleGetNodeOperatorNonWithdrawnKeys, CSMCommon {}
 
+contract CSMGetNodeOperatorTotalDepositedKeys is ModuleGetNodeOperatorTotalDepositedKeys, CSMCommon {}
+
 contract CSMGetNodeOperatorSummary is ModuleGetNodeOperatorSummary, CSMCommon {}
 
 contract CSMGetNodeOperator is ModuleGetNodeOperator, CSMCommon {}
 
 contract CSMUpdateTargetValidatorsLimits is ModuleUpdateTargetValidatorsLimits, CSMCommon {}
 
-contract CSMUpdateExitedValidatorsCount is ModuleUpdateExitedValidatorsCount, CSMCommon {}
+contract CSMProofBasedExitAccounting is ModuleProofBasedExitAccounting, ModuleUpdateExitedValidatorsCount, CSMCommon {}
 
-contract CSMUnsafeUpdateValidatorsCount is ModuleUnsafeUpdateValidatorsCount, CSMCommon {}
+contract CSM0x02ProofBasedExitAccounting is CSMProofBasedExitAccounting {
+    function setUp() public override {
+        topUpQueueLimit = 3;
+        super.setUp();
+    }
+}
 
 contract CSMReportGeneralDelayedPenalty is ModuleReportGeneralDelayedPenalty, CSMCommon {
     function test_reportGeneralDelayedPenalty_UpdatesDepositableAfterUnlock_EmitsBatchEnqueued()
@@ -2132,7 +2090,7 @@ contract CSMSettleGeneralDelayedPenaltyAdvanced is ModuleSettleGeneralDelayedPen
 
 contract CSMCompensateGeneralDelayedPenalty is ModuleCompensateGeneralDelayedPenalty, CSMCommon {}
 
-contract CSMReportWithdrawnValidators is ModuleReportWithdrawnValidators, CSMCommon {
+contract CSMReportWithdrawnValidator is ModuleReportWithdrawnValidator, CSMCommon {
     function setUp() public override {
         topUpQueueLimit = 32;
 
@@ -2140,7 +2098,142 @@ contract CSMReportWithdrawnValidators is ModuleReportWithdrawnValidators, CSMCom
     }
 }
 
-contract CSMKeyAllocatedBalance is ModuleKeyAllocatedBalance, CSMCommon {
+contract CSMReportWithdrawnValidatorWithConfirmedBalance is CSMCommon {
+    function setUp() public override {
+        topUpQueueLimit = 32;
+
+        super.setUp();
+    }
+
+    function test_reportRegularWithdrawnValidator_exitBalanceBelowKeyBalance() public assertInvariants {
+        uint256 keyIndex = 0;
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+
+        uint256 maxReportedBalance = ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether;
+        uint256 exitBalance = maxReportedBalance - 1 ether;
+        uint256 expectedPenalty = maxReportedBalance - exitBalance;
+
+        csm.reportValidatorBalance(noId, keyIndex, maxReportedBalance);
+
+        WithdrawnValidatorInfo memory validatorInfos = WithdrawnValidatorInfo({
+            nodeOperatorId: noId,
+            keyIndex: keyIndex,
+            exitBalance: exitBalance
+        });
+
+        vm.expectCall(address(accounting), abi.encodeWithSelector(accounting.penalize.selector, noId, expectedPenalty));
+        csm.reportRegularWithdrawnValidator(validatorInfos);
+
+        NodeOperator memory no = csm.getNodeOperator(noId);
+        assertEq(no.totalWithdrawnKeys, 1);
+        assertEq(csm.getTotalModuleStake(), 0);
+        assertEq(csm.getNodeOperatorBalance(noId), 0);
+    }
+
+    function test_reportRegularWithdrawnValidator_exitPenaltyScaledByMaxReportedBalance() public assertInvariants {
+        uint256 keyIndex = 0;
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+
+        uint248 penalty = 1 ether;
+        uint256 multiplier = 3;
+
+        exitPenalties.mock_setExitPenaltyInfo(
+            ExitPenaltyInfo({
+                legacyDelayFee: MarkedUint248(0, false),
+                strikesPenalty: MarkedUint248(penalty, true),
+                legacyElWithdrawalRequestFee: MarkedUint248(0, false)
+            })
+        );
+
+        uint256 maxReportedBalance = ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE * multiplier + 1 wei;
+        uint256 exitBalance = maxReportedBalance - 1 ether;
+        uint256 expectedPenalty = maxReportedBalance - exitBalance;
+
+        csm.reportValidatorBalance(noId, keyIndex, maxReportedBalance);
+
+        WithdrawnValidatorInfo memory validatorInfos = WithdrawnValidatorInfo({
+            nodeOperatorId: noId,
+            keyIndex: keyIndex,
+            exitBalance: exitBalance
+        });
+
+        vm.expectCall(
+            address(accounting),
+            abi.encodeWithSelector(accounting.penalize.selector, noId, penalty * multiplier + expectedPenalty)
+        );
+        csm.reportRegularWithdrawnValidator(validatorInfos);
+
+        NodeOperator memory no = csm.getNodeOperator(noId);
+        assertEq(no.totalWithdrawnKeys, 1);
+        assertEq(csm.getTotalModuleStake(), 0);
+        assertEq(csm.getNodeOperatorBalance(noId), 0);
+    }
+
+    function test_reportRegularWithdrawnValidator_chargesConfirmedBalanceShortage() public assertInvariants {
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+
+        uint256 balanceShortage = 10 ether;
+        setKeyConfirmedBalance(noId, 0, balanceShortage);
+
+        vm.deal(address(this), 100 ether);
+        accounting.depositETH{ value: 100 ether }(noId);
+        uint256 bondBefore = accounting.getBond(noId);
+
+        WithdrawnValidatorInfo memory validatorInfos = WithdrawnValidatorInfo({
+            nodeOperatorId: noId,
+            keyIndex: 0,
+            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE
+        });
+
+        csm.reportRegularWithdrawnValidator(validatorInfos);
+        assertEq(accounting.getBond(noId), bondBefore - balanceShortage);
+    }
+
+    function test_keyConfirmedBalance_PenalizeWhenSlashed() public assertInvariants {
+        uint256 noId = createNodeOperator();
+        module.obtainDepositData(1, "");
+
+        uint256 topUp = 10 ether;
+        setKeyConfirmedBalance(noId, 0, topUp);
+
+        vm.deal(address(this), 100 ether);
+        accounting.depositETH{ value: 100 ether }(noId);
+        uint256 bondBefore = accounting.getBond(noId);
+        uint256 slashingPenalty = WithdrawnValidatorLib.scalePenalty(
+            parametersRegistry.slashingPenalty(),
+            ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + topUp
+        );
+
+        module.reportValidatorSlashing(noId, 0, 0);
+
+        assertEq(
+            accounting.getBond(noId),
+            bondBefore - slashingPenalty,
+            "the confirmed balance scales the slashing penalty"
+        );
+    }
+
+    function test_reportValidatorSlashing_zeroPenaltyIgnoresBalanceShortage() public assertInvariants {
+        uint256 noId = createNodeOperator();
+        module.obtainDepositData(1, "");
+
+        // The generated slashing report uses 32 ETH of allocated balance, below the 42 ETH confirmed balance.
+        setKeyConfirmedBalance(noId, 0, 10 ether);
+        parametersRegistry.setSlashingPenalty(accounting.getBondCurveId(noId), 0);
+        uint256 bondBefore = accounting.getBond(noId);
+
+        module.reportValidatorSlashing(noId, 0, 0);
+
+        assertEq(accounting.getBond(noId), bondBefore);
+        assertTrue(module.isValidatorWithdrawn(noId, 0));
+        assertEq(module.getNodeOperator(noId).totalWithdrawnKeys, 1);
+    }
+}
+
+contract CSMGetKeyAllocatedBalances is ModuleGetKeyAllocatedBalances, CSMCommon {
     function setUp() public override {
         topUpQueueLimit = 32;
 
@@ -2148,11 +2241,176 @@ contract CSMKeyAllocatedBalance is ModuleKeyAllocatedBalance, CSMCommon {
     }
 }
 
-contract CSMReportValidatorBalance is ModuleReportValidatorBalance, CSMCommon {
+contract CSMGetKeyConfirmedBalances is CSMCommon {
     function setUp() public override {
         topUpQueueLimit = 32;
 
         super.setUp();
+    }
+
+    function test_getKeyConfirmedBalances_zeroOnDeposit() public {
+        uint256 noId = createNodeOperator(2);
+        csm.obtainDepositData(2, "");
+
+        assertEq(csm.getKeyConfirmedBalances(noId, 0, 2), UintArr(0, 0));
+    }
+
+    function test_getKeyConfirmedBalances_afterReport() public {
+        uint256 noId = createNodeOperator(2);
+        csm.obtainDepositData(2, "");
+
+        csm.reportValidatorBalance(noId, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 3 ether);
+        csm.reportValidatorBalance(noId, 1, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 5 ether);
+        assertEq(csm.getKeyConfirmedBalances(noId, 0, 2), UintArr(3 ether, 5 ether));
+        assertEq(csm.getKeyConfirmedBalances(noId, 1, 1), UintArr(5 ether));
+        uint256 balanceWei = ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE * 2 + 8 ether;
+        assertEq(csm.getTotalModuleStake(), balanceWei);
+        assertEq(csm.getNodeOperatorBalance(noId), balanceWei);
+    }
+}
+
+contract CSMReportValidatorBalance is CSMCommon {
+    function setUp() public override {
+        topUpQueueLimit = 32;
+
+        super.setUp();
+    }
+
+    function test_reportValidatorBalance_happyPath() public assertInvariants {
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+
+        uint256 balanceWei = ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether;
+
+        vm.expectEmit(address(csm));
+        emit IBaseModule.KeyConfirmedBalanceChanged(noId, 0, 10 ether);
+        csm.reportValidatorBalance(noId, 0, balanceWei);
+
+        assertEq(csm.getKeyConfirmedBalances(noId, 0, 1), UintArr(10 ether));
+        assertEq(csm.getTotalModuleStake(), balanceWei);
+        assertEq(csm.getNodeOperatorBalance(noId), balanceWei);
+    }
+
+    function test_reportValidatorBalance_emitsBalanceEventsInOrder() public {
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+
+        uint256 extraBalance = 10 ether;
+        uint256 balanceWei = ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + extraBalance;
+
+        vm.expectEmit(address(csm));
+        emit IBaseModule.KeyAllocatedBalanceChanged(noId, 0, extraBalance);
+        vm.expectEmit(address(csm));
+        emit IBaseModule.KeyConfirmedBalanceChanged(noId, 0, extraBalance);
+        vm.expectEmit(address(csm));
+        emit IBaseModule.NodeOperatorBalanceUpdated(noId, balanceWei);
+
+        csm.reportValidatorBalance(noId, 0, balanceWei);
+    }
+
+    function test_reportValidatorBalance_increasesWhenHigher() public assertInvariants {
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+
+        uint256 firstBalance = ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 5 ether;
+        uint256 secondBalance = ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether;
+
+        csm.reportValidatorBalance(noId, 0, firstBalance);
+        assertEq(csm.getKeyConfirmedBalances(noId, 0, 1), UintArr(5 ether));
+
+        vm.expectEmit(address(csm));
+        emit IBaseModule.KeyConfirmedBalanceChanged(noId, 0, 10 ether);
+        csm.reportValidatorBalance(noId, 0, secondBalance);
+        assertEq(csm.getKeyConfirmedBalances(noId, 0, 1), UintArr(10 ether));
+        assertEq(csm.getTotalModuleStake(), secondBalance);
+        assertEq(csm.getNodeOperatorBalance(noId), secondBalance);
+    }
+
+    function test_reportValidatorBalance_doesNotDecrease() public assertInvariants {
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+
+        uint256 balanceWei = ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether;
+        csm.reportValidatorBalance(noId, 0, balanceWei);
+        assertEq(csm.getKeyConfirmedBalances(noId, 0, 1), UintArr(10 ether));
+
+        vm.expectRevert(IBaseModule.UnreportableBalance.selector);
+        csm.reportValidatorBalance(noId, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 5 ether);
+
+        vm.expectRevert(IBaseModule.UnreportableBalance.selector);
+        csm.reportValidatorBalance(noId, 0, balanceWei);
+
+        assertEq(csm.getTotalModuleStake(), balanceWei);
+        assertEq(csm.getNodeOperatorBalance(noId), balanceWei);
+    }
+
+    function test_reportValidatorBalance_capsAtMax() public assertInvariants {
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+
+        csm.reportValidatorBalance(noId, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE + 100 ether);
+        assertEq(csm.getKeyConfirmedBalances(noId, 0, 1), UintArr(ValidatorBalanceLimits.MAX_EXTRA_BALANCE));
+        assertEq(csm.getTotalModuleStake(), ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE);
+        assertEq(csm.getNodeOperatorBalance(noId), ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE);
+    }
+
+    function test_reportValidatorBalance_updatesKeyAllocatedBalance() public {
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+
+        vm.expectEmit(address(csm));
+        emit IBaseModule.KeyAllocatedBalanceChanged(noId, 0, 10 ether);
+        csm.reportValidatorBalance(noId, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether);
+        assertEq(csm.getKeyAllocatedBalances(noId, 0, 1), UintArr(10 ether));
+        assertEq(csm.getTotalModuleStake(), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether);
+        assertEq(csm.getNodeOperatorBalance(noId), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether);
+    }
+
+    function test_reportValidatorBalance_revertWhen_ConfirmedBalanceIsZero() public assertInvariants {
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+
+        vm.expectRevert(IBaseModule.UnreportableBalance.selector);
+        csm.reportValidatorBalance(noId, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE);
+    }
+
+    function test_reportValidatorBalance_revertWhen_BelowMinActivation() public assertInvariants {
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+
+        vm.expectRevert(IBaseModule.UnreportableBalance.selector);
+        csm.reportValidatorBalance(noId, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE - 1 ether);
+    }
+
+    function test_reportValidatorBalance_revertWhen_ValidatorWithdrawn() public assertInvariants {
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+        withdrawKey(noId, 0);
+
+        vm.expectRevert(IBaseModule.UnreportableBalance.selector);
+        csm.reportValidatorBalance(noId, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether);
+    }
+
+    function test_reportValidatorBalance_revertWhen_NoRole() public {
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+
+        expectRoleRevert(stranger, csm.VERIFIER_ROLE());
+        vm.prank(stranger);
+        csm.reportValidatorBalance(noId, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 1 ether);
+    }
+
+    function test_reportValidatorBalance_revertWhen_InvalidKeyIndex() public {
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+
+        vm.expectRevert(IBaseModule.SigningKeysInvalidOffset.selector);
+        csm.reportValidatorBalance(noId, 1, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 1 ether);
+    }
+
+    function test_reportValidatorBalance_revertWhen_NoNodeOperator() public {
+        vm.expectRevert(IBaseModule.NodeOperatorDoesNotExist.selector);
+        csm.reportValidatorBalance(0, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 1 ether);
     }
 
     function test_reportValidatorBalance_doesNotDecreaseKeyAllocatedBalance() public {
@@ -2160,10 +2418,8 @@ contract CSMReportValidatorBalance is ModuleReportValidatorBalance, CSMCommon {
         csm.obtainDepositData(1, "");
 
         // Allocate 20 ether via top-up, setting keyAllocatedBalance to 20 ether.
-        bytes memory key = csm.getSigningKeys(noId, 0, 1);
         csm.allocateDeposits({
             maxDepositAmount: 20 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(20 ether)
@@ -2179,10 +2435,8 @@ contract CSMReportValidatorBalance is ModuleReportValidatorBalance, CSMCommon {
         uint256 noId = createNodeOperator(1);
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(noId, 0, 1);
         csm.allocateDeposits({
             maxDepositAmount: 20 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(20 ether)
@@ -2223,15 +2477,12 @@ contract CSMTotalModuleStake is CSMCommon {
         csm.obtainDepositData(1, "");
         assertEq(module.getTotalModuleStake(), 32 ether);
 
-        WithdrawnValidatorInfo[] memory infos = new WithdrawnValidatorInfo[](1);
-        infos[0] = WithdrawnValidatorInfo({
+        WithdrawnValidatorInfo memory infos = WithdrawnValidatorInfo({
             nodeOperatorId: noId,
             keyIndex: 0,
-            exitBalance: 1 ether,
-            slashingPenalty: 0,
-            isSlashed: false
+            exitBalance: 1 ether
         });
-        csm.reportRegularWithdrawnValidators(infos);
+        csm.reportRegularWithdrawnValidator(infos);
 
         assertEq(module.getTotalModuleStake(), 0);
         assertEq(module.getNodeOperatorBalance(noId), 0);
@@ -2244,10 +2495,8 @@ contract CSMTotalModuleStake is CSMCommon {
         csm.obtainDepositData(1, "");
         assertEq(module.getTotalModuleStake(), 32 ether);
 
-        bytes memory key = csm.getSigningKeys(noId, 0, 1);
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(5 ether)
@@ -2263,10 +2512,8 @@ contract CSMTotalModuleStake is CSMCommon {
 
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(noId, 0, 1);
-        uint256[] memory allocations = csm.allocateDeposits({
+        (, uint256[] memory allocations) = csm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(5 ether)
@@ -2284,10 +2531,8 @@ contract CSMTotalModuleStake is CSMCommon {
 
         csm.obtainDepositData(1, "");
 
-        bytes memory key = csm.getSigningKeys(noId, 0, 1);
         csm.allocateDeposits({
             maxDepositAmount: 5 ether,
-            pubkeys: BytesArr(key),
             keyIndices: UintArr(0),
             operatorIds: UintArr(noId),
             topUpLimits: UintArr(5 ether)
@@ -2296,115 +2541,15 @@ contract CSMTotalModuleStake is CSMCommon {
         assertGt(module.getTotalModuleStake(), 32 ether);
         assertGt(module.getNodeOperatorBalance(noId), 32 ether);
 
-        WithdrawnValidatorInfo[] memory infos = new WithdrawnValidatorInfo[](1);
-        infos[0] = WithdrawnValidatorInfo({
+        WithdrawnValidatorInfo memory infos = WithdrawnValidatorInfo({
             nodeOperatorId: noId,
             keyIndex: 0,
-            exitBalance: 1 ether,
-            slashingPenalty: 0,
-            isSlashed: false
+            exitBalance: 1 ether
         });
-        csm.reportRegularWithdrawnValidators(infos);
+        csm.reportRegularWithdrawnValidator(infos);
 
         assertEq(module.getTotalModuleStake(), 0);
         assertEq(module.getNodeOperatorBalance(noId), 0);
-    }
-}
-
-contract CSMFinalizeUpgradeV3 is CSMCommon {
-    bytes32 internal constant TOTAL_WITHDRAWN_VALIDATORS_SLOT = bytes32(uint256(1));
-    uint64 internal expectedTotalWithdrawn;
-
-    function setUp() public override {
-        super.setUp();
-
-        vm.pauseGasMetering();
-
-        uint256 operatorsCount = 32;
-
-        for (uint256 i; i < operatorsCount; ++i) {
-            createNodeOperator(1);
-        }
-
-        module.obtainDepositData(operatorsCount, "");
-
-        WithdrawnValidatorInfo[] memory validatorInfos = new WithdrawnValidatorInfo[](operatorsCount);
-
-        for (uint256 i; i < operatorsCount; ++i) {
-            validatorInfos[i] = WithdrawnValidatorInfo({
-                nodeOperatorId: i,
-                keyIndex: 0,
-                exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
-                slashingPenalty: 0,
-                isSlashed: false
-            });
-        }
-
-        module.reportRegularWithdrawnValidators(validatorInfos);
-
-        // forge-lint: disable-next-line(unsafe-typecast)
-        expectedTotalWithdrawn = uint64(operatorsCount);
-
-        vm.store(address(module), TOTAL_WITHDRAWN_VALIDATORS_SLOT, bytes32(0));
-        vm.store(address(module), INITIALIZABLE_STORAGE, bytes32(uint256(2)));
-
-        vm.resumeGasMetering();
-    }
-
-    function test_rebuildTotalWithdrawnValidators_MigratesTotalWithdrawnValidators() public {
-        csm.finalizeUpgradeV3();
-
-        vm.startSnapshotGas("rebuildTotalWithdrawnValidators");
-        csm.rebuildTotalWithdrawnValidators();
-        uint256 gasUsed = vm.stopSnapshotGas();
-        emit log_named_uint("rebuildTotalWithdrawnValidators gas", gasUsed);
-
-        uint256 migrated = uint256(vm.load(address(module), TOTAL_WITHDRAWN_VALIDATORS_SLOT)) & type(uint64).max;
-        assertEq(migrated, expectedTotalWithdrawn);
-    }
-
-    function test_rebuildTotalWithdrawnValidators_RevertWhen_UpgradeIsNotFinalized() public {
-        vm.expectRevert(ICSModule.UpgradeIsNotFinalized.selector);
-        csm.rebuildTotalWithdrawnValidators();
-    }
-
-    function test_rebuildTotalWithdrawnValidators_DoesNothingWhen_CalledTwice() public {
-        csm.finalizeUpgradeV3();
-        csm.rebuildTotalWithdrawnValidators();
-
-        vm.recordLogs();
-        csm.rebuildTotalWithdrawnValidators();
-        assertEq(vm.getRecordedLogs().length, 0);
-
-        uint256 migrated = uint256(vm.load(address(module), TOTAL_WITHDRAWN_VALIDATORS_SLOT)) & type(uint64).max;
-        assertEq(migrated, expectedTotalWithdrawn);
-    }
-
-    function test_rebuildTotalWithdrawnValidators_IncludesPostFinalizeWithdrawals() public {
-        csm.finalizeUpgradeV3();
-
-        uint256 noId = createNodeOperator(1);
-        module.obtainDepositData(1, "");
-
-        WithdrawnValidatorInfo[] memory validatorInfos = new WithdrawnValidatorInfo[](1);
-        validatorInfos[0] = WithdrawnValidatorInfo({
-            nodeOperatorId: noId,
-            keyIndex: 0,
-            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
-            slashingPenalty: 0,
-            isSlashed: false
-        });
-
-        module.reportRegularWithdrawnValidators(validatorInfos);
-
-        uint256 reportedAfterFinalize = uint256(vm.load(address(module), TOTAL_WITHDRAWN_VALIDATORS_SLOT)) &
-            type(uint64).max;
-        assertEq(reportedAfterFinalize, 1);
-
-        csm.rebuildTotalWithdrawnValidators();
-
-        uint256 migrated = uint256(vm.load(address(module), TOTAL_WITHDRAWN_VALIDATORS_SLOT)) & type(uint64).max;
-        assertEq(migrated, expectedTotalWithdrawn + 1);
     }
 }
 
@@ -2447,7 +2592,7 @@ contract CSMStakingRouterAccessControl is ModuleStakingRouterAccessControl, CSMC
         csm.grantRole(role, actor);
 
         vm.prank(actor);
-        csm.allocateDeposits(0, new bytes[](0), UintArr(), UintArr(), UintArr());
+        csm.allocateDeposits(0, UintArr(), UintArr(), UintArr());
     }
 
     function test_stakingRouterRole_topUps_revert() public {
@@ -2455,11 +2600,43 @@ contract CSMStakingRouterAccessControl is ModuleStakingRouterAccessControl, CSMC
 
         vm.prank(stranger);
         expectRoleRevert(stranger, role);
-        csm.allocateDeposits(0, new bytes[](0), UintArr(), UintArr(), UintArr());
+        csm.allocateDeposits(0, UintArr(), UintArr(), UintArr());
     }
 }
 
-contract CSMDepositableValidatorsCount is ModuleDepositableValidatorsCount, CSMCommon {}
+contract CSMDepositableValidatorsCount is ModuleDepositableValidatorsCount, CSMCommon {
+    function test_depositableValidatorsCountChanges_OnPenalizedWithdrawal() public assertInvariants {
+        uint256 noId = createNodeOperator(7);
+        module.obtainDepositData(4, "");
+        assertEq(module.getNodeOperator(noId).depositableValidatorsCount, 3);
+
+        penalize(noId, BOND_SIZE * 3);
+
+        WithdrawnValidatorInfo[] memory infos = new WithdrawnValidatorInfo[](3);
+        infos[0] = WithdrawnValidatorInfo({
+            nodeOperatorId: noId,
+            keyIndex: 0,
+            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE
+        });
+        infos[1] = WithdrawnValidatorInfo({
+            nodeOperatorId: noId,
+            keyIndex: 1,
+            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE
+        });
+        infos[2] = WithdrawnValidatorInfo({
+            nodeOperatorId: noId,
+            keyIndex: 2,
+            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE - BOND_SIZE
+        });
+
+        assertEq(module.getNodeOperator(noId).depositableValidatorsCount, 0);
+        for (uint256 i; i < infos.length; ++i) {
+            module.reportRegularWithdrawnValidator(infos[i]);
+        }
+        assertEq(module.getNodeOperator(noId).depositableValidatorsCount, 2);
+        assertEq(getStakingModuleSummary().depositableValidatorsCount, 2);
+    }
+}
 
 contract CSMNodeOperatorStateAfterUpdateCurve is ModuleNodeOperatorStateAfterUpdateCurve, CSMCommon {}
 
@@ -2469,7 +2646,7 @@ contract CSMRecoverERC20 is ModuleRecoverERC20, CSMCommon {}
 
 contract CSMMisc is ModuleMisc, CSMCommon {
     function test_getInitializedVersion() public view override {
-        assertEq(module.getInitializedVersion(), 3);
+        assertEq(module.getInitializedVersion(), 4);
     }
 
     function test_updateDepositInfo_updatesDepositable() public assertInvariants {
@@ -2509,14 +2686,6 @@ contract CSMMisc is ModuleMisc, CSMCommon {
         module.requestFullDepositInfoUpdate();
     }
 }
-
-contract CSMExitDeadlineThreshold is ModuleExitDeadlineThreshold, CSMCommon {}
-
-contract CSMIsValidatorExitDelayPenaltyApplicable is ModuleIsValidatorExitDelayPenaltyApplicable, CSMCommon {}
-
-contract CSMReportValidatorExitDelay is ModuleReportValidatorExitDelay, CSMCommon {}
-
-contract CSMOnValidatorExitTriggered is ModuleOnValidatorExitTriggered, CSMCommon {}
 
 contract CSMCreateNodeOperators is ModuleCreateNodeOperators, CSMCommon {}
 

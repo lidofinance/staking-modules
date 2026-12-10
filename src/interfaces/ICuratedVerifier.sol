@@ -3,7 +3,7 @@
 
 pragma solidity 0.8.33;
 
-import { BeaconBlockHeader, Slot, Validator } from "../lib/Types.sol";
+import { BeaconBlockHeader, Slot, Validator, Withdrawal } from "../lib/Types.sol";
 import { GIndex } from "../lib/GIndex.sol";
 
 import { IBaseModule } from "./IBaseModule.sol";
@@ -17,6 +17,12 @@ interface ICuratedVerifier {
     // A witness for a block header which root is accessible either via historical_summaries or block_roots.
     struct HistoricalHeaderWitness {
         BeaconBlockHeader header;
+        bytes32[] proof;
+    }
+
+    struct WithdrawalWitness {
+        uint8 offset; // In the withdrawals list.
+        Withdrawal object;
         bytes32[] proof;
     }
 
@@ -38,6 +44,11 @@ interface ICuratedVerifier {
         RecentHeaderWitness recentBlock;
     }
 
+    struct ProcessExitInput {
+        ValidatorWitness validator;
+        RecentHeaderWitness recentBlock;
+    }
+
     struct ProcessWithdrawnInput {
         ValidatorWitness validator;
         RecentHeaderWitness recentBlock;
@@ -51,11 +62,13 @@ interface ICuratedVerifier {
         BalanceWitness balance;
     }
 
-    struct ProcessHistoricalBalanceProofInput {
-        RecentHeaderWitness recentBlock;
-        HistoricalHeaderWitness historicalBlock;
+    struct ProcessPartialWithdrawalInput {
+        WithdrawalWitness withdrawal;
         ValidatorWitness validator;
         BalanceWitness balance;
+        RecentHeaderWitness recentBlock;
+        // The block whose state holds the withdrawal.
+        HistoricalHeaderWitness withdrawalBlock;
     }
 
     error RootNotFound();
@@ -63,10 +76,14 @@ interface ICuratedVerifier {
     error InvalidChainConfig();
     error ValidatorIsSlashed();
     error ValidatorIsNotSlashed();
+    error ValidatorIsNotExiting();
     error ValidatorIsNotWithdrawable();
     error ValidatorIsWithdrawable();
     error InvalidWithdrawalCredentials();
+    error InvalidWithdrawalAddress();
     error InvalidPublicKey();
+    error InvalidValidatorIndex();
+    error NotPartialWithdrawal();
     error UnsupportedSlot(Slot slot);
     error ZeroModuleAddress();
     error ZeroWithdrawalCredentials();
@@ -80,7 +97,13 @@ interface ICuratedVerifier {
 
     function SLOTS_PER_EPOCH() external view returns (uint64);
 
+    function SECONDS_PER_SLOT() external view returns (uint64);
+
     function SLOTS_PER_HISTORICAL_ROOT() external view returns (uint64);
+
+    function GI_WITHDRAWALS_PRE_GLOAS() external view returns (GIndex);
+
+    function GI_WITHDRAWALS() external view returns (GIndex);
 
     function GI_VALIDATORS_PRE_GLOAS() external view returns (GIndex);
 
@@ -117,9 +140,14 @@ interface ICuratedVerifier {
     /// @param data @see ProcessSlashedInput
     function processSlashedProof(ProcessSlashedInput calldata data) external;
 
+    /// @notice Verify a validator's scheduled exit and report it to the module.
+    /// @dev The proven `exitEpoch` must differ from `FAR_FUTURE_EPOCH` and may still be in the future.
+    /// @param data Validator proof and its recent beacon block header.
+    function processExitProof(ProcessExitInput calldata data) external;
+
     /// @notice Verify that a non-slashed validator has reached its withdrawable epoch and report it to the module as
     ///         withdrawn. Covers both regular exits and outgoing consolidations.
-    /// @notice The exit balance is reported as the confirmed key balance plus `MIN_ACTIVATION_BALANCE`.
+    /// @dev The proof carries no withdrawal amount. Any withdrawal shortage is handled separately.
     /// @param data @see ProcessWithdrawnInput
     function processWithdrawnProof(ProcessWithdrawnInput calldata data) external;
 
@@ -127,10 +155,13 @@ interface ICuratedVerifier {
     /// @param data The balance proof input containing recent and balance block headers and proof witnesses.
     function processBalanceProof(ProcessBalanceProofInput calldata data) external;
 
-    /// @notice Verify a validator's balance proof from a historical beacon block and sync the key added balance.
-    ///         A historical proof is needed because the validator's balance may have increased at some point in the past
-    ///         and later decreased (e.g. due to inactivity leak or penalties). A recent proof alone would miss that peak,
-    ///         so a historical proof allows capturing the highest observed balance.
-    /// @param data The balance proof input containing recent + historical block headers, validator witness, and balance witness.
-    function processHistoricalBalanceProof(ProcessHistoricalBalanceProofInput calldata data) external;
+    /// @notice Verify a partial withdrawal in a beacon block available through recent state block roots and sync the
+    ///         key's allocated balance to the validator's balance in the recent block, which may decrease it.
+    /// @param data @see ProcessPartialWithdrawalInput
+    function processPartialWithdrawalProof(ProcessPartialWithdrawalInput calldata data) external;
+
+    /// @notice Verify a partial withdrawal in a beacon block available through historical summaries and sync the
+    ///         key's allocated balance to the validator's balance in the recent block, which may decrease it.
+    /// @param data @see ProcessPartialWithdrawalInput
+    function processHistoricalPartialWithdrawalProof(ProcessPartialWithdrawalInput calldata data) external;
 }

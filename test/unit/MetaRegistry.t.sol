@@ -13,10 +13,12 @@ import { IBondCurve } from "src/interfaces/IBondCurve.sol";
 import { NodeOperatorManagementProperties } from "src/interfaces/IBaseModule.sol";
 import { ICuratedModule } from "src/interfaces/ICuratedModule.sol";
 import { IBaseModule } from "src/interfaces/IBaseModule.sol";
-import { IStakingRouter } from "src/interfaces/IStakingRouter.sol";
+import { IWeightBoostProvider } from "src/interfaces/IWeightBoostProvider.sol";
 import { ExternalOperatorLib } from "src/lib/ExternalOperatorLib.sol";
 
 import { CuratedMock } from "../helpers/mocks/CuratedMock.sol";
+import { AccountingMock } from "../helpers/mocks/AccountingMock.sol";
+import { AdditionalBondRegistryMock } from "../helpers/mocks/AdditionalBondRegistryMock.sol";
 import { NodeOperatorsRegistryMock } from "../helpers/mocks/NodeOperatorsRegistryMock.sol";
 import { StakingRouterMock } from "../helpers/mocks/StakingRouterMock.sol";
 import { Utilities } from "../helpers/Utilities.sol";
@@ -24,13 +26,20 @@ import { Fixtures } from "../helpers/Fixtures.sol";
 
 contract MetaRegistryForTest is MetaRegistry {
     constructor(address module) MetaRegistry(module) {}
+}
 
-    function mock_setModuleAddressInCache(uint256 moduleId, address moduleAddress) external {
-        _storage().moduleAddressCache[moduleId] = moduleAddress;
+contract WeightBoostProviderMock is IWeightBoostProvider {
+    uint256 internal constant DEFAULT_MULTIPLIER_BP = 10_000;
+
+    mapping(uint256 nodeOperatorId => uint256 multiplierBP) public multiplierBP;
+
+    function mock_setMultiplierBP(uint256 nodeOperatorId, uint256 value) external {
+        multiplierBP[nodeOperatorId] = value;
     }
 
-    function mock_getModuleAddressInCache(uint256 moduleId) external view returns (address moduleAddress) {
-        moduleAddress = _storage().moduleAddressCache[moduleId];
+    function getWeightBoostMultiplierBP(uint256 nodeOperatorId) external view returns (uint256) {
+        uint256 value = multiplierBP[nodeOperatorId];
+        return value == 0 ? DEFAULT_MULTIPLIER_BP : value;
     }
 }
 
@@ -38,6 +47,7 @@ contract MetaRegistryBaseTest is Test, Utilities, Fixtures {
     CuratedMock public module;
     StakingRouterMock public stakingRouter;
     MetaRegistryForTest public registry;
+    AdditionalBondRegistryMock public additionalBondRegistry;
 
     address public admin;
     address public metadataAdmin;
@@ -76,6 +86,8 @@ contract MetaRegistryBaseTest is Test, Utilities, Fixtures {
         modules[0] = address(module);
         stakingRouter.setModules(modules);
 
+        additionalBondRegistry = new AdditionalBondRegistryMock();
+
         registry = new MetaRegistryForTest(address(module));
         _enableInitializers(address(registry));
         registry.initialize(admin);
@@ -97,6 +109,9 @@ contract MetaRegistryGroupsBaseTest is MetaRegistryBaseTest {
         externalModule = new NodeOperatorsRegistryMock();
         externalModule.mock_setNodeOperatorsCount(2);
         stakingRouter.addModule(EXTERNAL_MODULE_ID, address(externalModule));
+
+        vm.prank(admin);
+        registry.setExternalModuleAllowed(EXTERNAL_MODULE_ID, true);
     }
 
     function _norData(uint8 moduleId_, uint64 nodeOperatorId_) internal pure returns (bytes memory) {
@@ -188,7 +203,6 @@ contract MetaRegistryGroupsBaseTest is MetaRegistryBaseTest {
     ) internal {
         NodeOperatorsRegistryMock.NodeOperatorData memory data;
 
-        data.active = true;
         data.totalExitedValidators = exitedValidators;
         data.totalDepositedValidators = depositedValidators;
 
@@ -597,12 +611,12 @@ contract MetaRegistryGroupsCreateTest is MetaRegistryGroupsBaseTest {
         _createGroup(_subOperatorsArr1(0, MAX_BP), externalOperators);
     }
 
-    function test_createGroup_RevertWhen_ExternalModuleDoesNotExist() public {
+    function test_createGroup_RevertWhen_ExternalModuleNotAllowed() public {
         IMetaRegistry.ExternalOperator[] memory externalOperators = _extOperatorsArr1(
             _norData(uint8(EXTERNAL_MODULE_ID + 1), 0)
         );
 
-        vm.expectRevert(StakingRouterMock.StakingModuleUnregistered.selector);
+        vm.expectRevert(IMetaRegistry.ExternalModuleNotAllowed.selector);
         vm.prank(groupManager);
         _createGroup(_subOperatorsArr1(0, MAX_BP), externalOperators);
     }
@@ -1068,6 +1082,700 @@ contract MetaRegistryWeightsTest is MetaRegistryGroupsBaseTest {
     }
 }
 
+contract MetaRegistryWeightBoostProviderTest is MetaRegistryGroupsBaseTest {
+    WeightBoostProviderMock public provider;
+    WeightBoostProviderMock public secondProvider;
+
+    IMetaRegistry.WeightBoostProviderMode internal constant PER_NODE_OPERATOR_MODE =
+        IMetaRegistry.WeightBoostProviderMode.PerNodeOperator;
+    IMetaRegistry.WeightBoostProviderMode internal constant MAX_PER_GROUP_MODE =
+        IMetaRegistry.WeightBoostProviderMode.MaxPerGroup;
+
+    function setUp() public override {
+        super.setUp();
+
+        provider = new WeightBoostProviderMock();
+        secondProvider = new WeightBoostProviderMock();
+    }
+
+    function _assertWeightBoostProvider(
+        uint256 index,
+        IWeightBoostProvider expectedProvider,
+        IMetaRegistry.WeightBoostProviderMode expectedMode
+    ) internal view {
+        IMetaRegistry.WeightBoostProviderEntry memory entry = registry.getWeightBoostProviders()[index];
+        assertEq(address(entry.provider), address(expectedProvider));
+        assertEq(uint256(entry.mode), uint256(expectedMode));
+    }
+
+    function test_addWeightBoostProvider_StoresPerNodeOperatorProviderAndLeavesExistingGroupsStale() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        uint256 groupId = _nextGroupId();
+        vm.prank(groupManager);
+        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr0());
+
+        provider.mock_setMultiplierBP(0, 11000);
+
+        vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.requestFullDepositInfoUpdate.selector));
+        vm.expectEmit(address(registry));
+        emit IMetaRegistry.WeightBoostProviderAdded(address(provider), PER_NODE_OPERATOR_MODE);
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+
+        assertEq(registry.getWeightBoostProviders().length, 1);
+        _assertWeightBoostProvider(0, provider, PER_NODE_OPERATOR_MODE);
+        assertEq(registry.getNodeOperatorWeight(0), CURVE_WEIGHT);
+
+        registry.refreshGroupWeights(groupId);
+        assertEq(registry.getNodeOperatorWeight(0), 11000);
+    }
+
+    function test_addWeightBoostProvider_StoresMaxPerGroupProviderAndLeavesExistingGroupsStale() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        uint256 groupId = _nextGroupId();
+        vm.prank(groupManager);
+        _createGroup(
+            _subOperatorsArr2(
+                IMetaRegistry.SubNodeOperator({ nodeOperatorId: 0, share: MAX_BP / 2 }),
+                IMetaRegistry.SubNodeOperator({ nodeOperatorId: 1, share: MAX_BP / 2 })
+            ),
+            _extOperatorsArr0()
+        );
+
+        secondProvider.mock_setMultiplierBP(0, 11000);
+        secondProvider.mock_setMultiplierBP(1, 12000);
+
+        vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.requestFullDepositInfoUpdate.selector));
+        vm.expectEmit(address(registry));
+        emit IMetaRegistry.WeightBoostProviderAdded(address(secondProvider), MAX_PER_GROUP_MODE);
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(secondProvider), MAX_PER_GROUP_MODE);
+
+        assertEq(registry.getWeightBoostProviders().length, 1);
+        _assertWeightBoostProvider(0, secondProvider, MAX_PER_GROUP_MODE);
+        assertEq(registry.getNodeOperatorWeight(0), 5000);
+        assertEq(registry.getNodeOperatorWeight(1), 5000);
+
+        registry.refreshGroupWeights(groupId);
+        assertEq(registry.getNodeOperatorWeight(0), 6000);
+        assertEq(registry.getNodeOperatorWeight(1), 6000);
+    }
+
+    function test_addWeightBoostProvider_RevertWhen_InvalidOrDuplicate() public {
+        vm.startPrank(admin);
+
+        vm.expectRevert(IMetaRegistry.InvalidWeightBoostProvider.selector);
+        registry.addWeightBoostProvider(address(0), PER_NODE_OPERATOR_MODE);
+
+        registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
+
+        vm.expectRevert(IMetaRegistry.WeightBoostProviderAlreadyAdded.selector);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+
+        vm.stopPrank();
+    }
+
+    function test_addWeightBoostProvider_ReAddsRemovedProvider() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        provider.mock_setMultiplierBP(0, 11000);
+        vm.startPrank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+        registry.removeWeightBoostProvider(address(provider));
+        vm.stopPrank();
+
+        uint256 groupId = _nextGroupId();
+        vm.prank(groupManager);
+        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr0());
+        assertEq(registry.getNodeOperatorWeight(0), CURVE_WEIGHT);
+
+        vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.requestFullDepositInfoUpdate.selector));
+        vm.expectEmit(address(registry));
+        emit IMetaRegistry.WeightBoostProviderAdded(address(provider), MAX_PER_GROUP_MODE);
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
+
+        assertEq(registry.getWeightBoostProviders().length, 1);
+        _assertWeightBoostProvider(0, provider, MAX_PER_GROUP_MODE);
+        assertEq(registry.getNodeOperatorWeight(0), CURVE_WEIGHT);
+
+        registry.refreshGroupWeights(groupId);
+        assertEq(registry.getNodeOperatorWeight(0), 11000);
+    }
+
+    function test_removeWeightBoostProvider_RemovesProviderAndLeavesExistingGroupsStale() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        uint256 groupId = _nextGroupId();
+        vm.prank(groupManager);
+        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr0());
+
+        provider.mock_setMultiplierBP(0, 11000);
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+
+        registry.refreshGroupWeights(groupId);
+        assertEq(registry.getNodeOperatorWeight(0), 11000);
+
+        vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.requestFullDepositInfoUpdate.selector));
+        vm.expectEmit(address(registry));
+        emit IMetaRegistry.WeightBoostProviderRemoved(address(provider));
+        vm.prank(admin);
+        registry.removeWeightBoostProvider(address(provider));
+
+        assertEq(registry.getWeightBoostProviders().length, 0);
+        assertEq(registry.getNodeOperatorWeight(0), 11000);
+
+        registry.refreshGroupWeights(groupId);
+        assertEq(registry.getNodeOperatorWeight(0), CURVE_WEIGHT);
+    }
+
+    function test_removeWeightBoostProvider_SwapsLastProviderIntoRemovedSlot() public {
+        IWeightBoostProvider thirdProvider = new WeightBoostProviderMock();
+        vm.startPrank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+        registry.addWeightBoostProvider(address(secondProvider), MAX_PER_GROUP_MODE);
+        registry.addWeightBoostProvider(address(thirdProvider), PER_NODE_OPERATOR_MODE);
+
+        registry.removeWeightBoostProvider(address(provider));
+
+        assertEq(registry.getWeightBoostProviders().length, 2);
+        _assertWeightBoostProvider(0, thirdProvider, PER_NODE_OPERATOR_MODE);
+        _assertWeightBoostProvider(1, secondProvider, MAX_PER_GROUP_MODE);
+
+        registry.removeWeightBoostProvider(address(thirdProvider));
+        assertEq(registry.getWeightBoostProviders().length, 1);
+        _assertWeightBoostProvider(0, secondProvider, MAX_PER_GROUP_MODE);
+
+        registry.removeWeightBoostProvider(address(secondProvider));
+        vm.stopPrank();
+        assertEq(registry.getWeightBoostProviders().length, 0);
+    }
+
+    function test_removeWeightBoostProvider_FreesSlotAtLimit() public {
+        uint256 max = registry.MAX_WEIGHT_BOOST_PROVIDERS();
+        vm.startPrank(admin);
+        for (uint256 i; i < max; ++i) {
+            registry.addWeightBoostProvider(address(new WeightBoostProviderMock()), PER_NODE_OPERATOR_MODE);
+        }
+        IWeightBoostProvider extra = new WeightBoostProviderMock();
+        IWeightBoostProvider removed = registry.getWeightBoostProviders()[2].provider;
+
+        registry.removeWeightBoostProvider(address(removed));
+        registry.addWeightBoostProvider(address(extra), MAX_PER_GROUP_MODE);
+        vm.stopPrank();
+
+        assertEq(registry.getWeightBoostProviders().length, max);
+        _assertWeightBoostProvider(max - 1, extra, MAX_PER_GROUP_MODE);
+    }
+
+    function test_refreshGroupWeights_SkipsRemovedProviderInMultiplierLoop() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        provider.mock_setMultiplierBP(0, 12000);
+        secondProvider.mock_setMultiplierBP(0, 11000);
+
+        vm.startPrank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+        registry.addWeightBoostProvider(address(secondProvider), PER_NODE_OPERATOR_MODE);
+        registry.removeWeightBoostProvider(address(provider));
+        vm.stopPrank();
+
+        vm.prank(groupManager);
+        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr0());
+
+        assertEq(registry.getNodeOperatorWeight(0), 11000);
+
+        registry.refreshOperatorWeight(0);
+        assertEq(registry.getNodeOperatorWeight(0), 11000);
+    }
+
+    function test_refreshGroupWeights_ClearedGroupWithMaxPerGroupProviderHasZeroWeight() public {
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
+
+        uint256 groupId = _nextGroupId();
+        vm.startPrank(groupManager);
+        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr0());
+        _clearGroup(groupId);
+        vm.stopPrank();
+
+        registry.refreshGroupWeights(groupId);
+
+        assertEq(registry.getNodeOperatorWeight(0), 0);
+    }
+
+    function test_refreshGroupWeights_SkipsRemovedMaxPerGroupProvider() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        provider.mock_setMultiplierBP(0, 11000);
+        provider.mock_setMultiplierBP(1, 12000);
+
+        vm.startPrank(admin);
+        registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
+        registry.removeWeightBoostProvider(address(provider));
+        vm.stopPrank();
+
+        uint256 groupId = _nextGroupId();
+        vm.prank(groupManager);
+        _createGroup(
+            _subOperatorsArr2(
+                IMetaRegistry.SubNodeOperator({ nodeOperatorId: 0, share: MAX_BP / 2 }),
+                IMetaRegistry.SubNodeOperator({ nodeOperatorId: 1, share: MAX_BP / 2 })
+            ),
+            _extOperatorsArr0()
+        );
+
+        assertEq(registry.getNodeOperatorWeight(0), 5000);
+        assertEq(registry.getNodeOperatorWeight(1), 5000);
+
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
+
+        registry.refreshGroupWeights(groupId);
+        assertEq(registry.getNodeOperatorWeight(0), 6000);
+        assertEq(registry.getNodeOperatorWeight(1), 6000);
+    }
+
+    function test_createOrUpdateOperatorGroup_ComputesMaxBoundsWithoutOverflow() public {
+        uint256 maxProviders = registry.MAX_WEIGHT_BOOST_PROVIDERS();
+        uint256 maxWeight = registry.MAX_BOND_CURVE_WEIGHT();
+        uint256 tenX = 10 * uint256(MAX_BP);
+        vm.prank(bondCurveWeightManager);
+        registry.setBondCurveWeight(0, maxWeight);
+
+        vm.startPrank(admin);
+        for (uint256 i; i < maxProviders; ++i) {
+            WeightBoostProviderMock p = new WeightBoostProviderMock();
+            p.mock_setMultiplierBP(0, tenX);
+            registry.addWeightBoostProvider(address(p), i % 2 == 0 ? PER_NODE_OPERATOR_MODE : MAX_PER_GROUP_MODE);
+        }
+        vm.stopPrank();
+
+        vm.prank(groupManager);
+        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr0());
+
+        assertEq(registry.getNodeOperatorWeight(0), maxWeight * 10 ** maxProviders);
+    }
+
+    function test_removeWeightBoostProvider_RevertWhen_NotFound() public {
+        vm.startPrank(admin);
+        vm.expectRevert(IMetaRegistry.WeightBoostProviderNotFound.selector);
+        registry.removeWeightBoostProvider(address(provider));
+
+        vm.expectRevert(IMetaRegistry.WeightBoostProviderNotFound.selector);
+        registry.removeWeightBoostProvider(address(0));
+
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+        registry.removeWeightBoostProvider(address(provider));
+
+        vm.expectRevert(IMetaRegistry.WeightBoostProviderNotFound.selector);
+        registry.removeWeightBoostProvider(address(provider));
+        vm.stopPrank();
+    }
+
+    function test_removeWeightBoostProvider_RevertWhen_NoRole() public {
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+
+        expectRoleRevert(stranger, registry.DEFAULT_ADMIN_ROLE());
+        vm.prank(stranger);
+        registry.removeWeightBoostProvider(address(provider));
+    }
+
+    function test_notifyWeightBoostChanged_FromRemovedProviderIsNoOp() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        provider.mock_setMultiplierBP(0, 11000);
+        vm.startPrank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+        vm.stopPrank();
+
+        vm.prank(groupManager);
+        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr0());
+        assertEq(registry.getNodeOperatorWeight(0), 11000);
+
+        vm.prank(admin);
+        registry.removeWeightBoostProvider(address(provider));
+
+        vm.prank(address(provider));
+        registry.notifyWeightBoostChanged(0);
+
+        assertEq(registry.getNodeOperatorWeight(0), 11000);
+    }
+
+    function test_notifyWeightBoostChanged_FromUnknownCallerIsNoOp() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        vm.prank(groupManager);
+        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr0());
+
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+        provider.mock_setMultiplierBP(0, 11000);
+
+        vm.prank(stranger);
+        registry.notifyWeightBoostChanged(0);
+
+        assertEq(registry.getNodeOperatorWeight(0), CURVE_WEIGHT);
+    }
+
+    function test_notifyWeightBoostChanged_NoOpWhenOperatorHasNoGroup() public {
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+
+        provider.mock_setMultiplierBP(0, 11000);
+        vm.prank(address(provider));
+        registry.notifyWeightBoostChanged(0);
+
+        assertEq(registry.getNodeOperatorWeight(0), 0);
+    }
+
+    function test_notifyWeightBoostProviderConfigChanged_RequestsFullDepositInfoUpdate() public {
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+
+        vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.requestFullDepositInfoUpdate.selector));
+        vm.expectEmit(address(registry));
+        emit IMetaRegistry.WeightBoostProviderConfigChanged(address(provider));
+        vm.prank(address(provider));
+        registry.notifyWeightBoostProviderConfigChanged();
+    }
+
+    function test_notifyWeightBoostProviderConfigChanged_NoOpWhenProviderRemoved() public {
+        vm.startPrank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+        registry.removeWeightBoostProvider(address(provider));
+        vm.stopPrank();
+
+        vm.mockCallRevert(
+            address(module),
+            abi.encodeWithSelector(IBaseModule.requestFullDepositInfoUpdate.selector),
+            abi.encode("UNEXPECTED_REQUEST_FULL_DEPOSIT_INFO_UPDATE")
+        );
+
+        vm.prank(address(provider));
+        registry.notifyWeightBoostProviderConfigChanged();
+    }
+
+    function test_notifyWeightBoostProviderConfigChanged_NoOpWhenCallerUnknown() public {
+        vm.mockCallRevert(
+            address(module),
+            abi.encodeWithSelector(IBaseModule.requestFullDepositInfoUpdate.selector),
+            abi.encode("UNEXPECTED_REQUEST_FULL_DEPOSIT_INFO_UPDATE")
+        );
+
+        vm.prank(address(provider));
+        registry.notifyWeightBoostProviderConfigChanged();
+    }
+
+    function test_addWeightBoostProvider_RevertWhen_MaxProvidersReached() public {
+        uint256 max = registry.MAX_WEIGHT_BOOST_PROVIDERS();
+        vm.startPrank(admin);
+        for (uint256 i; i < max; ++i) {
+            registry.addWeightBoostProvider(address(new WeightBoostProviderMock()), PER_NODE_OPERATOR_MODE);
+        }
+        assertEq(registry.getWeightBoostProviders().length, max);
+
+        IWeightBoostProvider extra = new WeightBoostProviderMock();
+        vm.expectRevert(IMetaRegistry.TooManyWeightBoostProviders.selector);
+        registry.addWeightBoostProvider(address(extra), PER_NODE_OPERATOR_MODE);
+        vm.stopPrank();
+    }
+
+    function test_addWeightBoostProvider_RevertWhen_NoRole() public {
+        expectRoleRevert(stranger, registry.DEFAULT_ADMIN_ROLE());
+        vm.prank(stranger);
+        registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
+    }
+
+    function test_createAndUpdateGroup_RecalculatesMaxPerGroupFromComposition() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        provider.mock_setMultiplierBP(0, 11000);
+        provider.mock_setMultiplierBP(1, 12000);
+
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
+
+        uint256 groupId = _nextGroupId();
+        vm.prank(groupManager);
+        _createGroup(
+            _subOperatorsArr2(
+                IMetaRegistry.SubNodeOperator({ nodeOperatorId: 0, share: MAX_BP / 2 }),
+                IMetaRegistry.SubNodeOperator({ nodeOperatorId: 1, share: MAX_BP / 2 })
+            ),
+            _extOperatorsArr0()
+        );
+        assertEq(registry.getNodeOperatorWeight(0), 6000);
+        assertEq(registry.getNodeOperatorWeight(1), 6000);
+
+        vm.prank(groupManager);
+        _updateGroup(groupId, _subOperatorsArr1(0, MAX_BP), _extOperatorsArr0());
+        assertEq(registry.getNodeOperatorWeight(0), 11000);
+        assertEq(registry.getNodeOperatorWeight(1), 0);
+
+        vm.prank(groupManager);
+        _clearGroup(groupId);
+        assertEq(registry.getNodeOperatorWeight(0), 0);
+    }
+
+    function test_notifyWeightBoostChanged_FromMaxPerGroupProviderRefreshesWholeGroupWhenMaxChanges() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        vm.prank(groupManager);
+        _createGroup(
+            _subOperatorsArr2(
+                IMetaRegistry.SubNodeOperator({ nodeOperatorId: 0, share: MAX_BP / 2 }),
+                IMetaRegistry.SubNodeOperator({ nodeOperatorId: 1, share: MAX_BP / 2 })
+            ),
+            _extOperatorsArr0()
+        );
+
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
+        provider.mock_setMultiplierBP(0, 12000);
+
+        vm.prank(address(provider));
+        registry.notifyWeightBoostChanged(0);
+
+        assertEq(registry.getNodeOperatorWeight(0), 6000);
+        assertEq(registry.getNodeOperatorWeight(1), 6000);
+    }
+
+    function test_notifyWeightBoostChanged_FromMaxPerGroupProviderRefreshesWholeGroupWhenMaxUnchanged() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        provider.mock_setMultiplierBP(0, 11000);
+        provider.mock_setMultiplierBP(1, 12000);
+
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
+        uint256 groupId = _nextGroupId();
+        vm.prank(groupManager);
+        _createGroup(
+            _subOperatorsArr2(
+                IMetaRegistry.SubNodeOperator({ nodeOperatorId: 0, share: MAX_BP / 2 }),
+                IMetaRegistry.SubNodeOperator({ nodeOperatorId: 1, share: MAX_BP / 2 })
+            ),
+            _extOperatorsArr0()
+        );
+
+        provider.mock_setMultiplierBP(0, 11500);
+
+        vm.expectEmit(address(registry));
+        emit IMetaRegistry.GroupWeightsRefreshed(groupId);
+        vm.prank(address(provider));
+        registry.notifyWeightBoostChanged(0);
+
+        assertEq(registry.getNodeOperatorWeight(0), 6000);
+        assertEq(registry.getNodeOperatorWeight(1), 6000);
+    }
+
+    function test_notifyWeightBoostChanged_FromPerNodeOperatorProviderRefreshesOnlyOperator() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        vm.prank(groupManager);
+        _createGroup(
+            _subOperatorsArr2(
+                IMetaRegistry.SubNodeOperator({ nodeOperatorId: 0, share: MAX_BP / 2 }),
+                IMetaRegistry.SubNodeOperator({ nodeOperatorId: 1, share: MAX_BP / 2 })
+            ),
+            _extOperatorsArr0()
+        );
+
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+        provider.mock_setMultiplierBP(0, 11000);
+
+        vm.prank(address(provider));
+        registry.notifyWeightBoostChanged(0);
+
+        assertEq(registry.getNodeOperatorWeight(0), 5500);
+        assertEq(registry.getNodeOperatorWeight(1), 5000);
+    }
+
+    function test_refreshGroupWeights_MultipliesProviderMultipliers() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        provider.mock_setMultiplierBP(0, 12000);
+        secondProvider.mock_setMultiplierBP(0, 11000);
+
+        vm.startPrank(admin);
+        registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
+        registry.addWeightBoostProvider(address(secondProvider), PER_NODE_OPERATOR_MODE);
+        vm.stopPrank();
+
+        vm.prank(groupManager);
+        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr0());
+
+        assertEq(registry.getNodeOperatorWeight(0), 13200);
+    }
+
+    function test_refreshGroupWeights_CachesMaxPerGroupProviderMultiplierPerRefresh() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        provider.mock_setMultiplierBP(0, 11000);
+        provider.mock_setMultiplierBP(1, 12000);
+        provider.mock_setMultiplierBP(2, 13000);
+
+        IMetaRegistry.SubNodeOperator[] memory subOperators = new IMetaRegistry.SubNodeOperator[](3);
+        subOperators[0] = IMetaRegistry.SubNodeOperator({ nodeOperatorId: 0, share: 3000 });
+        subOperators[1] = IMetaRegistry.SubNodeOperator({ nodeOperatorId: 1, share: 3000 });
+        subOperators[2] = IMetaRegistry.SubNodeOperator({ nodeOperatorId: 2, share: 4000 });
+
+        uint256 groupId = _nextGroupId();
+        vm.prank(groupManager);
+        _createGroup(subOperators, _extOperatorsArr0());
+
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
+
+        vm.expectCall(
+            address(provider),
+            abi.encodeCall(IWeightBoostProvider.getWeightBoostMultiplierBP, (uint256(0))),
+            1
+        );
+        vm.expectCall(
+            address(provider),
+            abi.encodeCall(IWeightBoostProvider.getWeightBoostMultiplierBP, (uint256(1))),
+            1
+        );
+        vm.expectCall(
+            address(provider),
+            abi.encodeCall(IWeightBoostProvider.getWeightBoostMultiplierBP, (uint256(2))),
+            1
+        );
+
+        registry.refreshGroupWeights(groupId);
+
+        assertEq(registry.getNodeOperatorWeight(0), 3900);
+        assertEq(registry.getNodeOperatorWeight(1), 3900);
+        assertEq(registry.getNodeOperatorWeight(2), 5200);
+    }
+
+    function test_refreshGroupWeights_UsesSameMultiplierAsOperatorRefresh() public {
+        _setBondCurveWeight(0, 10 * CURVE_WEIGHT);
+        WeightBoostProviderMock thirdProvider = new WeightBoostProviderMock();
+
+        provider.mock_setMultiplierBP(0, 16293);
+        secondProvider.mock_setMultiplierBP(0, 14016);
+        thirdProvider.mock_setMultiplierBP(0, 13527);
+
+        vm.startPrank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+        registry.addWeightBoostProvider(address(secondProvider), MAX_PER_GROUP_MODE);
+        registry.addWeightBoostProvider(address(thirdProvider), PER_NODE_OPERATOR_MODE);
+        vm.stopPrank();
+
+        uint256 groupId = _nextGroupId();
+        vm.prank(groupManager);
+        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr0());
+
+        assertEq(registry.getNodeOperatorWeight(0), 308906);
+
+        registry.refreshOperatorWeight(0);
+
+        assertEq(registry.getNodeOperatorWeight(0), 308906);
+        registry.refreshGroupWeights(groupId);
+        assertEq(registry.getNodeOperatorWeight(0), 308906);
+    }
+
+    function test_refreshGroupWeights_TakesMaximumPerGroupProvider() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        WeightBoostProviderMock thirdProvider = new WeightBoostProviderMock();
+
+        // A and C maxima sit on different operators.
+        provider.mock_setMultiplierBP(0, 10333);
+        provider.mock_setMultiplierBP(1, 10777);
+        thirdProvider.mock_setMultiplierBP(0, 11911);
+        thirdProvider.mock_setMultiplierBP(1, 10003);
+
+        vm.startPrank(admin);
+        registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
+        registry.addWeightBoostProvider(address(thirdProvider), MAX_PER_GROUP_MODE);
+        vm.stopPrank();
+
+        uint256 groupId = _nextGroupId();
+        vm.prank(groupManager);
+        _createGroup(
+            _subOperatorsArr2(
+                IMetaRegistry.SubNodeOperator({ nodeOperatorId: 0, share: MAX_BP / 2 }),
+                IMetaRegistry.SubNodeOperator({ nodeOperatorId: 1, share: MAX_BP / 2 })
+            ),
+            _extOperatorsArr0()
+        );
+
+        registry.refreshGroupWeights(groupId);
+        assertEq(registry.getNodeOperatorWeight(0), 6418);
+        assertEq(registry.getNodeOperatorWeight(1), 6418);
+    }
+
+    function test_refreshWeights_ProviderOrderDoesNotAffectWeight() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        WeightBoostProviderMock groupProvider = new WeightBoostProviderMock();
+        WeightBoostProviderMock thirdProvider = new WeightBoostProviderMock();
+
+        // Each operator sees the same per-operator raw values in a different provider order.
+        provider.mock_setMultiplierBP(0, 16293);
+        secondProvider.mock_setMultiplierBP(0, 7500);
+        thirdProvider.mock_setMultiplierBP(0, 13527);
+        provider.mock_setMultiplierBP(1, 13527);
+        secondProvider.mock_setMultiplierBP(1, 16293);
+        thirdProvider.mock_setMultiplierBP(1, 7500);
+        provider.mock_setMultiplierBP(2, 7500);
+        secondProvider.mock_setMultiplierBP(2, 13527);
+        thirdProvider.mock_setMultiplierBP(2, 16293);
+        for (uint256 i; i < 3; ++i) groupProvider.mock_setMultiplierBP(i, 14016);
+
+        vm.startPrank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+        registry.addWeightBoostProvider(address(secondProvider), PER_NODE_OPERATOR_MODE);
+        registry.addWeightBoostProvider(address(groupProvider), MAX_PER_GROUP_MODE);
+        registry.addWeightBoostProvider(address(thirdProvider), PER_NODE_OPERATOR_MODE);
+        vm.stopPrank();
+
+        uint256 firstGroupId = _nextGroupId();
+        for (uint64 i; i < 3; ++i) {
+            vm.prank(groupManager);
+            _createGroup(_subOperatorsArr1(i, MAX_BP), _extOperatorsArr0());
+        }
+
+        for (uint256 i; i < 3; ++i) assertEq(registry.getNodeOperatorWeight(i), 23167);
+
+        for (uint256 i; i < 3; ++i) registry.refreshOperatorWeight(i);
+        for (uint256 i; i < 3; ++i) assertEq(registry.getNodeOperatorWeight(i), 23167);
+
+        for (uint256 i; i < 3; ++i) registry.refreshGroupWeights(firstGroupId + i);
+        for (uint256 i; i < 3; ++i) assertEq(registry.getNodeOperatorWeight(i), 23167);
+    }
+
+    function test_refreshOperatorWeight_AllowsProviderMultiplierBelowBaseline() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        vm.prank(groupManager);
+        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr0());
+
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+        provider.mock_setMultiplierBP(0, 9000);
+
+        registry.refreshOperatorWeight(0);
+
+        assertEq(registry.getNodeOperatorWeight(0), 9000);
+    }
+
+    function test_refreshGroupWeights_RevertWhen_InvalidGroupId() public {
+        vm.expectRevert(IMetaRegistry.InvalidOperatorGroupId.selector);
+        registry.refreshGroupWeights(NO_GROUP_ID);
+
+        uint256 nonExistingGroupId = _nextGroupId();
+        vm.expectRevert(IMetaRegistry.InvalidOperatorGroupId.selector);
+        registry.refreshGroupWeights(nonExistingGroupId);
+    }
+
+    function test_refreshOperatorWeight_RecalculatesCurrentProviderValues() public {
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        vm.prank(groupManager);
+        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr0());
+
+        vm.prank(admin);
+        registry.addWeightBoostProvider(address(provider), PER_NODE_OPERATOR_MODE);
+        provider.mock_setMultiplierBP(0, 11000);
+
+        registry.refreshOperatorWeight(0);
+
+        assertEq(registry.getNodeOperatorWeight(0), 11000);
+    }
+}
+
 contract MetaRegistryBondCurveTest is MetaRegistryGroupsBaseTest {
     uint256 internal constant VALID_BOND_CURVE_WEIGHT = CURVE_WEIGHT + 123;
 
@@ -1081,6 +1789,16 @@ contract MetaRegistryBondCurveTest is MetaRegistryGroupsBaseTest {
         registry.setBondCurveWeight(0, VALID_BOND_CURVE_WEIGHT);
 
         assertEq(registry.getBondCurveWeight(0), VALID_BOND_CURVE_WEIGHT);
+    }
+
+    function test_setBondCurveWeight_AcceptsMaxBondCurveWeight() public {
+        uint256 maxWeight = registry.MAX_BOND_CURVE_WEIGHT();
+        assertEq(maxWeight, 100 * uint256(MAX_BP));
+
+        vm.prank(bondCurveWeightManager);
+        registry.setBondCurveWeight(0, maxWeight);
+
+        assertEq(registry.getBondCurveWeight(0), maxWeight);
     }
 
     function test_setBondCurveWeight_RevertWhen_NoRole() public {
@@ -1100,6 +1818,13 @@ contract MetaRegistryBondCurveTest is MetaRegistryGroupsBaseTest {
         vm.prank(bondCurveWeightManager);
         vm.expectRevert(IMetaRegistry.InvalidBondCurveWeight.selector);
         registry.setBondCurveWeight(0, MAX_BP - 1);
+    }
+
+    function test_setBondCurveWeight_RevertWhen_AboveMaxBondCurveWeight() public {
+        uint256 maxWeight = registry.MAX_BOND_CURVE_WEIGHT();
+        vm.prank(bondCurveWeightManager);
+        vm.expectRevert(IMetaRegistry.InvalidBondCurveWeight.selector);
+        registry.setBondCurveWeight(0, maxWeight + 1);
     }
 
     function test_setBondCurveWeight_RevertWhen_SameWeight() public {
@@ -1199,55 +1924,158 @@ contract MetaRegistryBondCurveTest is MetaRegistryGroupsBaseTest {
         (uint256 w1After, ) = registry.getNodeOperatorWeightAndExternalStake(1);
         assertEq(w1After, 4000);
     }
+
+    function test_refreshOperatorWeight_AppliesTierWeightMultiplier() public {
+        uint64 noId = 0;
+
+        vm.prank(admin);
+        registry.addWeightBoostProvider(
+            address(additionalBondRegistry),
+            IMetaRegistry.WeightBoostProviderMode.PerNodeOperator
+        );
+
+        vm.prank(groupManager);
+        _createGroup(_subOperatorsArr1(noId, MAX_BP), _extOperatorsArr0());
+
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        additionalBondRegistry.mock_setWeightMultiplier(noId, 5_000);
+        registry.refreshOperatorWeight(noId);
+
+        (uint256 weight, ) = registry.getNodeOperatorWeightAndExternalStake(noId);
+        assertEq(weight, 15_000); // 10000 * 15000 / 10000
+    }
+
+    function test_refreshOperatorWeight_TierWeightMultiplierAppliesToUnroundedShare() public {
+        IMetaRegistry.SubNodeOperator memory op0 = IMetaRegistry.SubNodeOperator({ nodeOperatorId: 0, share: 1 });
+        IMetaRegistry.SubNodeOperator memory op1 = IMetaRegistry.SubNodeOperator({
+            nodeOperatorId: 1,
+            share: MAX_BP - 1
+        });
+
+        vm.prank(admin);
+        registry.addWeightBoostProvider(
+            address(additionalBondRegistry),
+            IMetaRegistry.WeightBoostProviderMode.PerNodeOperator
+        );
+
+        vm.prank(groupManager);
+        _createGroup(_subOperatorsArr2(op0, op1), _extOperatorsArr0());
+
+        _setBondCurveWeight(0, CURVE_WEIGHT + 1);
+        additionalBondRegistry.mock_setWeightMultiplier(0, 9_999);
+        registry.refreshOperatorWeight(0);
+
+        (uint256 weight, ) = registry.getNodeOperatorWeightAndExternalStake(0);
+        assertEq(weight, 2); // floor(10001 * 1 * 19999 / MAX_BP^2) = floor(2.0001) = 2
+    }
 }
 
-contract MetaRegistryModuleAddressCacheTest is MetaRegistryGroupsBaseTest {
-    function test_createGroup_CachesModuleAddressFromRouter() public {
-        externalModule.mock_setNodeOperatorsCount(1);
-        _setExternalNodeOperator(0, 1, 2);
+contract MetaRegistryExternalModulesTest is MetaRegistryGroupsBaseTest {
+    uint8 internal constant ANOTHER_EXTERNAL_MODULE_ID = EXTERNAL_MODULE_ID + 1;
 
-        vm.expectCall(
-            address(stakingRouter),
-            abi.encodeWithSelector(IStakingRouter.getStakingModule.selector, EXTERNAL_MODULE_ID)
-        );
-        vm.prank(groupManager);
-        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr1(_norData(EXTERNAL_MODULE_ID, 0)));
+    function test_setExternalModuleAllowed_Allow() public {
+        NodeOperatorsRegistryMock anotherModule = new NodeOperatorsRegistryMock();
+        stakingRouter.addModule(ANOTHER_EXTERNAL_MODULE_ID, address(anotherModule));
 
-        assertEq(registry.mock_getModuleAddressInCache(EXTERNAL_MODULE_ID), address(externalModule));
+        vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.requestFullDepositInfoUpdate.selector), 0);
+        vm.expectEmit(address(registry));
+        emit IMetaRegistry.ExternalModuleSet(ANOTHER_EXTERNAL_MODULE_ID, address(anotherModule));
+        vm.prank(admin);
+        registry.setExternalModuleAllowed(ANOTHER_EXTERNAL_MODULE_ID, true);
+
+        assertEq(registry.getExternalModuleAddress(ANOTHER_EXTERNAL_MODULE_ID), address(anotherModule));
     }
 
-    function test_createGroup_UsesCachedModuleAddressOnCacheHit() public {
-        externalModule.mock_setNodeOperatorsCount(2);
-        _setBondCurveWeight(0, CURVE_WEIGHT);
-        _setExternalNodeOperator(0, 1, 10);
-        _setExternalNodeOperator(1, 2, 20);
+    function test_setExternalModuleAllowed_Disallow() public {
+        vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.requestFullDepositInfoUpdate.selector), 0);
+        vm.expectEmit(address(registry));
+        emit IMetaRegistry.ExternalModuleSet(EXTERNAL_MODULE_ID, address(0));
+        vm.prank(admin);
+        registry.setExternalModuleAllowed(EXTERNAL_MODULE_ID, false);
 
-        // Pre-populate the cache for EXTERNAL_MODULE_ID.
-        registry.mock_setModuleAddressInCache(EXTERNAL_MODULE_ID, address(externalModule));
-
-        // Remove the module from the router. If the cache is bypassed
-        // during group creation, this will revert.
-        address[] memory modules = new address[](1);
-        modules[0] = address(module);
-        stakingRouter.setModules(modules);
-
-        vm.prank(groupManager);
-        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr1(_norData(EXTERNAL_MODULE_ID, 0)));
+        assertEq(registry.getExternalModuleAddress(EXTERNAL_MODULE_ID), address(0));
     }
 
-    function test_getNodeOperatorWeightAndExternalStake_RevertWhen_ModuleAddressNotCached() public {
-        externalModule.mock_setNodeOperatorsCount(1);
+    function test_setExternalModuleAllowed_DisallowZeroesExternalStake() public {
+        _setExternalNodeOperator(0, 2, 10);
         _setBondCurveWeight(0, CURVE_WEIGHT);
-        _setExternalNodeOperator(0, 1, 2);
+        _createDefaultGroupWithExternal(0, MAX_BP, 0);
+
+        vm.prank(admin);
+        registry.setExternalModuleAllowed(EXTERNAL_MODULE_ID, false);
+
+        (uint256 weight, uint256 externalStake) = registry.getNodeOperatorWeightAndExternalStake(0);
+        assertEq(weight, CURVE_WEIGHT);
+        assertEq(externalStake, 0);
+    }
+
+    function test_setExternalModuleAllowed_ReAllowRestoresExternalStake() public {
+        _setExternalNodeOperator(0, 2, 10);
+        _setBondCurveWeight(0, CURVE_WEIGHT);
+        _createDefaultGroupWithExternal(0, MAX_BP, 0);
+
+        vm.startPrank(admin);
+        registry.setExternalModuleAllowed(EXTERNAL_MODULE_ID, false);
+        registry.setExternalModuleAllowed(EXTERNAL_MODULE_ID, true);
+        vm.stopPrank();
+
+        (, uint256 externalStake) = registry.getNodeOperatorWeightAndExternalStake(0);
+        assertEq(externalStake, 256 ether);
+    }
+
+    function test_updateGroup_RemovesDisallowedModuleReference() public {
+        uint256 groupId = _nextGroupId();
+        _createDefaultGroupWithExternal(0, MAX_BP, 0);
+
+        vm.prank(admin);
+        registry.setExternalModuleAllowed(EXTERNAL_MODULE_ID, false);
 
         vm.prank(groupManager);
-        _createGroup(_subOperatorsArr1(0, MAX_BP), _extOperatorsArr1(_norData(EXTERNAL_MODULE_ID, 0)));
+        _updateGroup(groupId, _subOperatorsArr1(0, MAX_BP), _extOperatorsArr0());
 
-        // Clear the cache entry to simulate the invariant violation.
-        registry.mock_setModuleAddressInCache(EXTERNAL_MODULE_ID, address(0));
+        assertEq(registry.getOperatorGroup(groupId).externalOperators.length, 0);
+    }
 
-        vm.expectRevert(IMetaRegistry.ModuleAddressNotCached.selector);
-        registry.getNodeOperatorWeightAndExternalStake(0);
+    function test_setExternalModuleAllowed_RevertWhen_NotAdmin() public {
+        expectRoleRevert(stranger, registry.DEFAULT_ADMIN_ROLE());
+        vm.prank(stranger);
+        registry.setExternalModuleAllowed(EXTERNAL_MODULE_ID, true);
+    }
+
+    function test_setExternalModuleAllowed_RevertWhen_ModuleUnregistered() public {
+        vm.expectRevert(StakingRouterMock.StakingModuleUnregistered.selector);
+        vm.prank(admin);
+        registry.setExternalModuleAllowed(ANOTHER_EXTERNAL_MODULE_ID, true);
+    }
+
+    function test_setExternalModuleAllowed_RevertWhen_ServedModule() public {
+        vm.expectRevert(IMetaRegistry.InvalidExternalModule.selector);
+        vm.prank(admin);
+        registry.setExternalModuleAllowed(MODULE_ID, true);
+    }
+
+    function test_setExternalModuleAllowed_RevertWhen_AlreadyAllowed() public {
+        vm.expectRevert(IMetaRegistry.ExternalModuleAlreadySet.selector);
+        vm.prank(admin);
+        registry.setExternalModuleAllowed(EXTERNAL_MODULE_ID, true);
+    }
+
+    function test_setExternalModuleAllowed_RevertWhen_NotAllowed() public {
+        vm.expectRevert(IMetaRegistry.ExternalModuleAlreadySet.selector);
+        vm.prank(admin);
+        registry.setExternalModuleAllowed(ANOTHER_EXTERNAL_MODULE_ID, false);
+    }
+
+    function test_updateGroup_RevertWhen_ExternalModuleDisallowed() public {
+        uint256 groupId = _nextGroupId();
+        bytes memory externalData = _createDefaultGroupWithExternal(0, MAX_BP, 0);
+
+        vm.prank(admin);
+        registry.setExternalModuleAllowed(EXTERNAL_MODULE_ID, false);
+
+        vm.expectRevert(IMetaRegistry.ExternalModuleNotAllowed.selector);
+        vm.prank(groupManager);
+        _updateGroup(groupId, _subOperatorsArr1(0, MAX_BP), _extOperatorsArr1(externalData));
     }
 }
 

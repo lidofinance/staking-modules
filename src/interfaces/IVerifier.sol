@@ -29,7 +29,7 @@ interface IVerifier {
     struct ValidatorWitness {
         uint64 index; // Index of a validator in a Beacon state.
         uint32 nodeOperatorId;
-        uint32 keyIndex; // Index of the withdrawn key in the Node Operator's keys storage.
+        uint32 keyIndex; // Index of the key in the Node Operator's keys storage.
         Validator object;
         bytes32[] proof;
     }
@@ -40,6 +40,11 @@ interface IVerifier {
     }
 
     struct ProcessSlashedInput {
+        ValidatorWitness validator;
+        RecentHeaderWitness recentBlock;
+    }
+
+    struct ProcessExitInput {
         ValidatorWitness validator;
         RecentHeaderWitness recentBlock;
     }
@@ -76,6 +81,7 @@ interface IVerifier {
     error PartialWithdrawal();
     error ValidatorIsSlashed();
     error ValidatorIsNotSlashed();
+    error ValidatorIsNotExiting();
     error ValidatorIsNotWithdrawable();
     error ValidatorIsWithdrawable();
     error InvalidWithdrawalCredentials();
@@ -95,6 +101,8 @@ interface IVerifier {
     function BEACON_ROOTS() external view returns (address);
 
     function SLOTS_PER_EPOCH() external view returns (uint64);
+
+    function SECONDS_PER_SLOT() external view returns (uint64);
 
     function SLOTS_PER_HISTORICAL_ROOT() external view returns (uint64);
 
@@ -136,20 +144,23 @@ interface IVerifier {
     function MODULE() external view returns (IBaseModule);
 
     /// @notice Verify proof of a slashed validator and report it to the module
+    /// @dev The time left until the proven `withdrawableEpoch` is passed to the module to lock the bond claims
+    ///      until the slashing settlement period has passed.
     /// @param data @see ProcessSlashedInput
     function processSlashedProof(ProcessSlashedInput calldata data) external;
 
+    /// @notice Verify a validator's scheduled exit and report it to the module.
+    /// @dev The proven `exitEpoch` must differ from `FAR_FUTURE_EPOCH` and may still be in the future.
+    /// @param data Validator proof and its recent beacon block header.
+    function processExitProof(ProcessExitInput calldata data) external;
+
     /// @notice Verify a withdrawal block through recent state `block_roots` and report the withdrawal to the module.
-    /// @notice The method doesn't accept proofs for slashed validators. A dedicated committee is responsible for
-    /// determining the exact penalty amounts and calling the `IBaseModule.reportSlashedWithdrawnValidators` method via
-    /// an EasyTrack motion.
+    /// @dev Slashed validators are settled by `processSlashedProof`.
     /// @param data @see ProcessWithdrawalInput
     function processWithdrawalProof(ProcessWithdrawalInput calldata data) external;
 
     /// @notice Verify a withdrawal block through recent state `historical_summaries` and report the withdrawal to the module.
-    /// @notice The method doesn't accept proofs for slashed validators. A dedicated committee is responsible for
-    /// determining the exact penalty amounts and calling the `IBaseModule.reportSlashedWithdrawnValidators` method via
-    /// an EasyTrack motion.
+    /// @dev Slashed validators are settled by `processSlashedProof`.
     /// @param data @see ProcessWithdrawalInput
     function processHistoricalWithdrawalProof(ProcessWithdrawalInput calldata data) external;
 

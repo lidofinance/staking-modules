@@ -11,13 +11,14 @@ import { ModuleLinearStorage } from "../../abstract/ModuleLinearStorage.sol";
 import { AllocationState, DepositAllocatorGreedy } from "./DepositAllocatorGreedy.sol";
 import { TransientUintUintMap, TransientUintUintMapLib } from "../TransientUintUintMapLib.sol";
 import { ValidatorBalanceLimits } from "../ValidatorBalanceLimits.sol";
+import { NodeOperatorOps } from "../NodeOperatorOps.sol";
 import { StakeTracker } from "../StakeTracker.sol";
 import { TopUpAllocationLib } from "../TopUpAllocationLib.sol";
 
 /// @notice Curated deposit allocation helpers.
 /// @dev External deployment-linked library used by CuratedModule for bytecode savings.
 ///      Invariants assumed by this library:
-///      - totalWithdrawnKeys <= totalDepositedKeys per operator.
+///      - totalExitedKeys <= totalDepositedKeys per operator.
 ///      - each operatorId < operatorsCount.
 library CuratedDepositAllocator {
     struct DepositableOperatorsData {
@@ -66,12 +67,12 @@ library CuratedDepositAllocator {
 
     /// @dev Returns operator-level top-up allocations for the provided operators.
     ///      - Duplicated operator ids are not expected (caller guarantees uniqueness).
-    ///      - Only operators with allocation enabled, non-zero allocation weight and usable top-up capacity are included.
-    ///      - Shares are computed across all eligible operators in the module
-    ///        (allocation enabled, non-zero weight, non-zero quantized top-up capacity),
+    ///      - Only enabled operators outside a slashing settlement period with non-zero weight and usable capacity
+    ///        below their target limit are included.
+    ///      - Shares are computed across all eligible operators in the module,
     ///        so a subset cannot bias its share by omitting other eligible operators.
     ///      - Per-operator capacity is computed as:
-    ///        `(active_validators * 2048 ETH) - current_operator_balance`, floored at zero.
+    ///        `(non_exited_keys * 2048 ETH) - current_operator_balance`, floored at zero.
     ///      - `current_operator_balance` here is the module's tracked stake view, not a live decrementing oracle value:
     ///        active balance decreases are intentionally reflected later via withdrawal reporting.
     /// @param $ Base module storage pointer.
@@ -93,20 +94,24 @@ library CuratedDepositAllocator {
     ///      - Raw operator ids may contain duplicates; they are deduplicated before operator-level allocation
     ///        to avoid overweighting operators that appear on multiple requested keys.
     ///      - Shares are computed across all eligible operators in the module
-    ///        (allocation enabled, non-zero weight, non-zero quantized top-up capacity),
+    ///        (allocation enabled, outside a slashing settlement period, non-zero weight and quantized capacity,
+    ///        explicit target limit not reached),
     ///        so a subset cannot bias its share by omitting other eligible operators.
     ///      - Per-operator capacity is computed as:
-    ///        `(active_validators * 2048 ETH) - current_operator_balance`, floored at zero.
+    ///        `(non_exited_keys * 2048 ETH) - current_operator_balance`, floored at zero.
     ///      - `current_operator_balance` is intentionally based on tracked stake that preserves prior observed highs
     ///        until withdrawal settlement, so active slashing/leakage is accounted when penalties are finalized.
     ///      - Per-key top-up limits are not used as caps for operator-level allocation; they are
     ///        applied during key-level distribution and may leave unallocated remainder.
+    /// @return allocations Per-key allocations aligned to the input keys.
+    /// @return changed Whether any tracked stake was increased.
     function allocateAndDistributeTopUps(
         ModuleLinearStorage.BaseModuleStorage storage $,
         uint256 allocationAmount,
         uint256[] calldata operatorIds,
+        uint256[] calldata keyIndices,
         uint256[] calldata topUpLimits
-    ) external returns (uint256[] memory allocations) {
+    ) external returns (uint256[] memory allocations, bool changed) {
         uint256[] memory allocatedOperatorIds;
         uint256[] memory uniqueOperatorIds = _uniqueOperatorIds(operatorIds);
         uint256[] memory remainingOperatorAllocations;
@@ -115,14 +120,20 @@ library CuratedDepositAllocator {
             allocationAmount,
             uniqueOperatorIds
         );
-        if (allocatedOperatorIds.length == 0) return new uint256[](operatorIds.length);
-        return
-            _distributeAllocationsWithinLimits({
-                operatorIds: operatorIds,
-                topUpLimits: topUpLimits,
-                allocatedOperatorIds: allocatedOperatorIds,
-                remainingOperatorAllocations: remainingOperatorAllocations
-            });
+        if (allocatedOperatorIds.length == 0) return (new uint256[](operatorIds.length), false);
+        allocations = _distributeAllocationsWithinLimits({
+            operatorIds: operatorIds,
+            topUpLimits: topUpLimits,
+            allocatedOperatorIds: allocatedOperatorIds,
+            remainingOperatorAllocations: remainingOperatorAllocations
+        });
+        changed = _applyTopUpAllocations({
+            $: $,
+            operatorIds: operatorIds,
+            keyIndices: keyIndices,
+            allocations: allocations,
+            allocatedOperatorIds: allocatedOperatorIds
+        });
     }
 
     function _uniqueOperatorIds(uint256[] calldata operatorIds) private returns (uint256[] memory uniqueOperatorIds) {
@@ -188,7 +199,7 @@ library CuratedDepositAllocator {
             // allocation for, we divide the external stake by the maximum stake a validator might have in this
             // module. Since the CuratedModule supports 0x02 validators, the maximum value is MAX_EFFECTIVE_BALANCE.
             unchecked {
-                uint256 current = no.totalDepositedKeys - no.totalWithdrawnKeys;
+                uint256 current = StakeTracker.getOperatorNonExitedKeysCount(no);
                 if (externalStake > 0) current += externalStake / ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
 
                 data.alloc.sharesX96[eligibleCount] = weight;
@@ -271,37 +282,56 @@ library CuratedDepositAllocator {
 
         IMetaRegistry metaRegistry = ICuratedModule(address(this)).META_REGISTRY();
 
-        // Build the global share baseline across operators with allocation enabled, non-zero weight and usable capacity.
+        // Build the global share baseline across eligible operators.
         for (uint256 i; i < operatorsCount; ++i) {
-            if (!TopUpAllocationLib.isEnabled(i)) continue;
-
-            uint256 balance = StakeTracker.getOperatorBalance($, i);
-            uint256 capacity = quantizeForTopUp(_topUpCapacity($.nodeOperators[i], balance));
+            (uint256 capacity, uint256 weight, uint256 currentStake) = _topUpCandidate($, metaRegistry, i);
             if (capacity == 0) continue;
-            capacitiesByOperatorId[i] = capacity;
 
-            (uint256 weight, uint256 externalStake) = metaRegistry.getNodeOperatorWeightAndExternalStake(i);
-            if (weight == 0) continue;
+            capacitiesByOperatorId[i] = capacity;
             weightsByOperatorId[i] = weight;
             weightSum += weight;
 
-            // NOTE: Ongoing consolidation might lower the `currentStake` relative to the balance observed on CL. This
-            // is because external stake is decreased as soon as a validator is reported as exited, but the operator
-            // balance tracked by the module changes only when the consolidation from the exited validator lands on the
-            // target validator and the balance change proof is delivered via the Verifier.
-            uint256 currentStake = balance + externalStake;
             currentStakeByOperatorId[i] = currentStake;
             totalCurrent += currentStake;
         }
     }
 
-    /// @dev Maximum top-up capacity for an operator:
-    ///      (active validators * 2048 ETH) - current balance, floored at zero.
-    function _topUpCapacity(NodeOperator storage no, uint256 balanceWei) internal view returns (uint256 capacity) {
+    /// @dev Returns the quantized top-up capacity of an operator with its weight and current stake.
+    ///      All the values are zero for an operator left out of the top-up allocation.
+    function _topUpCandidate(
+        ModuleLinearStorage.BaseModuleStorage storage $,
+        IMetaRegistry metaRegistry,
+        uint256 operatorId
+    ) private view returns (uint256 capacity, uint256 weight, uint256 currentStake) {
+        if (!TopUpAllocationLib.isEnabled(operatorId)) return (0, 0, 0);
+        if (block.timestamp < $.slashingSettleDeadline[operatorId]) return (0, 0, 0);
+
+        NodeOperator storage no = $.nodeOperators[operatorId];
+        uint256 balance = StakeTracker.getOperatorBalance($, operatorId);
+        capacity = quantizeForTopUp(_topUpHeadroomWei(no, balance));
+        if (capacity == 0) return (0, 0, 0);
+
+        uint256 externalStake;
+        (weight, externalStake) = metaRegistry.getNodeOperatorWeightAndExternalStake(operatorId);
+        if (weight == 0) return (0, 0, 0);
+        if (NodeOperatorOps.isTargetLimitReached(no)) return (0, 0, 0);
+
+        // NOTE: Ongoing consolidation might lower the `currentStake` relative to the balance observed on CL. This
+        // is because external stake is decreased as soon as a validator is reported as exited, but the operator
+        // balance tracked by the module changes only when the consolidation from the exited validator lands on the
+        // target validator and the balance change proof is delivered via the Verifier.
+        currentStake = balance + externalStake;
+    }
+
+    /// @dev Returns the operator's remaining top-up headroom in wei, before quantization.
+    function _topUpHeadroomWei(
+        NodeOperator storage no,
+        uint256 balanceWei
+    ) internal view returns (uint256 headroomWei) {
         unchecked {
-            uint256 maxTotal = (no.totalDepositedKeys - no.totalWithdrawnKeys) *
+            uint256 maxTotal = StakeTracker.getOperatorNonExitedKeysCount(no) *
                 ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
-            if (maxTotal > balanceWei) capacity = maxTotal - balanceWei;
+            if (maxTotal > balanceWei) headroomWei = maxTotal - balanceWei;
         }
     }
 
@@ -334,7 +364,7 @@ library CuratedDepositAllocator {
             if (weight == 0) continue;
 
             unchecked {
-                uint256 current = no.totalDepositedKeys - no.totalWithdrawnKeys;
+                uint256 current = StakeTracker.getOperatorNonExitedKeysCount(no);
                 if (externalStake > 0) current += externalStake / ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
 
                 currentValidators[i] = current;
@@ -355,8 +385,9 @@ library CuratedDepositAllocator {
 
     /// @notice Returns current top-up allocation targets for all operators.
     /// @dev Target = totalCurrent * operatorWeight / totalWeight (in wei).
-    ///      Includes operators regardless of top-up capacity or whether allocation is enabled for informational purposes.
-    ///      Actual allocation recalculates shares only across operators with allocation enabled and usable capacity,
+    ///      Includes operators regardless of whether allocation is enabled or they have usable capacity.
+    ///      Actual allocation recalculates shares only across enabled operators outside a slashing settlement period
+    ///      with usable capacity whose explicit target limit has not been reached,
     ///      so real per-operator amounts may differ from the targets shown here.
     ///      Arrays are indexed by operator id; zero-weight operators have zero values.
     /// @param $ Base module storage pointer.
@@ -395,6 +426,17 @@ library CuratedDepositAllocator {
         }
     }
 
+    /// @notice Returns the top-up capacity of an operator as the top-up allocation counts it.
+    /// @param $ Base module storage pointer.
+    /// @param operatorId Operator id.
+    /// @return capacity Capacity in wei, a multiple of TOP_UP_STEP. Zero for an operator left out of the allocation.
+    function getOperatorTopUpCapacity(
+        ModuleLinearStorage.BaseModuleStorage storage $,
+        uint256 operatorId
+    ) external view returns (uint256 capacity) {
+        (capacity, , ) = _topUpCandidate($, ICuratedModule(address(this)).META_REGISTRY(), operatorId);
+    }
+
     /// @dev Quantizes a value down to the nearest multiple of TOP_UP_STEP.
     function quantizeForTopUp(uint256 value) internal pure returns (uint256) {
         return DepositAllocatorGreedy._quantize(value, TOP_UP_STEP);
@@ -429,6 +471,38 @@ library CuratedDepositAllocator {
                 allocations[i] = amount;
                 remainingOperatorAllocations[allocationIndex] = remaining - amount;
             }
+        }
+    }
+
+    function _applyTopUpAllocations(
+        ModuleLinearStorage.BaseModuleStorage storage $,
+        uint256[] calldata operatorIds,
+        uint256[] calldata keyIndices,
+        uint256[] memory allocations,
+        uint256[] memory allocatedOperatorIds
+    ) private returns (bool changed) {
+        uint256[] memory appliedIncrements = new uint256[](allocatedOperatorIds.length);
+        TransientUintUintMap operatorIndexes = TransientUintUintMapLib.create();
+        for (uint256 i; i < allocatedOperatorIds.length; ++i) {
+            operatorIndexes.set(allocatedOperatorIds[i], i + 1);
+        }
+
+        for (uint256 i; i < allocations.length; ++i) {
+            if (allocations[i] == 0) continue;
+            uint256 operatorIndex = operatorIndexes.get(operatorIds[i]) - 1;
+            appliedIncrements[operatorIndex] += StakeTracker.applyKeyTopUp(
+                $.keyAllocatedBalance,
+                operatorIds[i],
+                keyIndices[i],
+                allocations[i]
+            );
+        }
+
+        for (uint256 i; i < allocatedOperatorIds.length; ++i) {
+            // Per-key limits can reduce an operator's preliminary allocation to zero.
+            if (appliedIncrements[i] == 0) continue;
+            StakeTracker.increaseOperatorBalance($, allocatedOperatorIds[i], appliedIncrements[i]);
+            changed = true;
         }
     }
 

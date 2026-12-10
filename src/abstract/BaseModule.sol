@@ -11,17 +11,18 @@ import { IStETH } from "../interfaces/IStETH.sol";
 import { IParametersRegistry } from "../interfaces/IParametersRegistry.sol";
 import { IAccounting } from "../interfaces/IAccounting.sol";
 import { IExitPenalties } from "../interfaces/IExitPenalties.sol";
-import { NodeOperator, NodeOperatorManagementProperties, WithdrawnValidatorInfo } from "../interfaces/IBaseModule.sol";
+import { ExitStatus, NodeOperator, NodeOperatorManagementProperties, WithdrawnValidatorInfo } from "../interfaces/IBaseModule.sol";
 import { IBaseModule } from "../interfaces/IBaseModule.sol";
 
 import { SigningKeys } from "../lib/SigningKeys.sol";
 import { GeneralPenalty } from "../lib/GeneralPenaltyLib.sol";
 import { PausableUntil } from "../lib/utils/PausableUntil.sol";
-import { WithdrawnValidatorLib } from "../lib/WithdrawnValidatorLib.sol";
 import { NOAddresses } from "../lib/NOAddresses.sol";
 import { NodeOperatorOps } from "../lib/NodeOperatorOps.sol";
 import { KeyPointerLib } from "../lib/KeyPointerLib.sol";
 import { StakeTracker } from "../lib/StakeTracker.sol";
+import { ValidatorBalanceLimits } from "../lib/ValidatorBalanceLimits.sol";
+import { WithdrawnValidatorLib } from "../lib/WithdrawnValidatorLib.sol";
 
 import { AssetRecoverer } from "./AssetRecoverer.sol";
 import { ModuleLinearStorage } from "./ModuleLinearStorage.sol";
@@ -41,10 +42,13 @@ abstract contract BaseModule is
     bytes32 public constant VERIFIER_ROLE = keccak256("VERIFIER_ROLE");
     bytes32 public constant REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE =
         keccak256("REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE");
-    bytes32 public constant REPORT_SLASHED_WITHDRAWN_VALIDATORS_ROLE =
-        keccak256("REPORT_SLASHED_WITHDRAWN_VALIDATORS_ROLE");
     bytes32 public constant CREATE_NODE_OPERATOR_ROLE = keccak256("CREATE_NODE_OPERATOR_ROLE");
     bytes32 public constant OPERATOR_ADDRESSES_ADMIN_ROLE = keccak256("OPERATOR_ADDRESSES_ADMIN_ROLE");
+
+    /// @dev How long bond claims stay restricted after a slashed key becomes withdrawable,
+    ///      giving the committee time to apply extra penalties.
+    uint256 public constant SLASHING_SETTLE_DELAY = 14 days;
+
     ILidoLocator public immutable LIDO_LOCATOR;
     IStETH public immutable STETH;
     IParametersRegistry public immutable PARAMETERS_REGISTRY;
@@ -229,26 +233,17 @@ abstract contract BaseModule is
         STETH.transferShares(FEE_DISTRIBUTOR, totalShares);
     }
 
-    /// @dev exitedValidatorsCount is not used inside the module, but SR still expects this data to be stored and
-    /// returned. The method should be removed once there are no legacy modules in the Lido protocol and SR no longer
-    /// calls this method.
     /// @inheritdoc IStakingModule
     function updateExitedValidatorsCount(
-        bytes calldata nodeOperatorIds,
-        bytes calldata exitedValidatorsCounts
-    ) external {
-        _checkStakingRouterRole();
-        NodeOperatorOps.updateExitedValidatorsCount(_baseStorage(), nodeOperatorIds, exitedValidatorsCounts);
-    }
+        bytes calldata /* nodeOperatorIds */,
+        bytes calldata /* exitedValidatorsCounts */
+    ) external pure {} // solhint-disable-line no-empty-blocks
 
-    /// @dev exitedValidatorsCount is not used inside the module, but SR still expects this data to be stored and
-    /// returned. The method should be removed once there are no legacy modules in the Lido protocol and SR no longer
-    /// calls this method.
     /// @inheritdoc IStakingModule
-    function unsafeUpdateValidatorsCount(uint256 nodeOperatorId, uint256 exitedValidatorsCount) external {
-        _checkStakingRouterRole();
-        NodeOperatorOps.unsafeUpdateValidatorsCount(_baseStorage(), nodeOperatorId, exitedValidatorsCount);
-    }
+    function unsafeUpdateValidatorsCount(
+        uint256 /* nodeOperatorId */,
+        uint256 /* exitedValidatorsCount */
+    ) external pure {} // solhint-disable-line no-empty-blocks
 
     /// @inheritdoc IStakingModule
     function updateTargetValidatorsLimits(
@@ -270,7 +265,15 @@ abstract contract BaseModule is
         bytes calldata vettedSigningKeysCounts
     ) external {
         _checkStakingRouterRole();
-        NodeOperatorOps.decreaseVettedSigningKeysCount(_baseStorage(), nodeOperatorIds, vettedSigningKeysCounts);
+        bool changed = NodeOperatorOps.decreaseVettedSigningKeysCount(
+            _baseStorage(),
+            nodeOperatorIds,
+            vettedSigningKeysCounts
+        );
+        // Unvetting changes the keys state even when depositable capacity stays unchanged.
+        // Capacity updates may increment the nonce once per operator.
+        // The additional batch increment here is intentional.
+        if (changed) _incrementModuleNonce();
     }
 
     /// @inheritdoc IBaseModule
@@ -325,12 +328,12 @@ abstract contract BaseModule is
 
     /// @inheritdoc IBaseModule
     function compensateGeneralDelayedPenalty(uint256 nodeOperatorId) external {
-        _onlyNodeOperatorManager(nodeOperatorId, msg.sender);
+        _onlyNodeOperatorOwner(nodeOperatorId, msg.sender);
         GeneralPenalty.compensateGeneralDelayedPenalty(nodeOperatorId);
     }
 
     /// @inheritdoc IBaseModule
-    function reportValidatorSlashing(uint256 nodeOperatorId, uint256 keyIndex) external {
+    function reportValidatorSlashing(uint256 nodeOperatorId, uint256 keyIndex, uint256 timeToWithdrawable) external {
         _checkVerifierRole();
         _onlyExistingNodeOperator(nodeOperatorId);
         BaseModuleStorage storage $ = _baseStorage();
@@ -338,67 +341,42 @@ abstract contract BaseModule is
         if (keyIndex >= no.totalDepositedKeys) revert SigningKeysInvalidOffset();
 
         uint256 pointer = KeyPointerLib.keyPointer(nodeOperatorId, keyIndex);
-        if ($.isValidatorSlashed[pointer]) revert ValidatorSlashingAlreadyReported();
-        $.isValidatorSlashed[pointer] = true;
 
-        bytes memory pubkey = SigningKeys.loadKeys(nodeOperatorId, keyIndex, 1);
-        emit ValidatorSlashingReported(nodeOperatorId, keyIndex, pubkey);
-    }
+        if ($.keyStatus[pointer] == ExitStatus.WITHDRAWN) revert SlashingPenaltyIsNotApplicable();
 
-    /// @inheritdoc IBaseModule
-    function reportValidatorBalance(
-        uint256 nodeOperatorId,
-        uint256 keyIndex,
-        uint256 currentBalanceWei
-    ) public virtual {
-        _checkVerifierRole();
+        if (!$.isValidatorSlashed[pointer]) {
+            $.isValidatorSlashed[pointer] = true;
 
-        NodeOperatorOps.reportValidatorBalance({
-            $: _baseStorage(),
+            bytes memory pubkey = SigningKeys.loadKeys(nodeOperatorId, keyIndex, 1);
+            emit ValidatorSlashingReported(nodeOperatorId, keyIndex, pubkey);
+        }
+
+        uint256 deadline = block.timestamp + timeToWithdrawable + SLASHING_SETTLE_DELAY;
+        if (deadline > $.slashingSettleDeadline[nodeOperatorId]) {
+            $.slashingSettleDeadline[nodeOperatorId] = deadline;
+            emit SlashingSettleDeadlineChanged(nodeOperatorId, deadline);
+        }
+
+        WithdrawnValidatorInfo memory info = WithdrawnValidatorInfo({
             nodeOperatorId: nodeOperatorId,
             keyIndex: keyIndex,
-            currentBalanceWei: currentBalanceWei
+            // The tracked key balance stands for the pre-slashing one to scale the penalty by.
+            exitBalance: ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + $.keyAllocatedBalance[pointer]
         });
-
-        // NOTE: We do not increment nonce because individual validator balances don't change the distribution
-        // returned by the module. The distribution from `allocateDeposits` might change but still meets
-        // expectations of StakingRouter.
+        _reportWithdrawnValidator(info, true);
     }
 
     /// @inheritdoc IBaseModule
-    function reportSlashedWithdrawnValidators(WithdrawnValidatorInfo[] calldata validatorInfos) external {
-        _checkRole(REPORT_SLASHED_WITHDRAWN_VALIDATORS_ROLE);
-        _reportWithdrawnValidators(validatorInfos, true);
-    }
-
-    /// @inheritdoc IBaseModule
-    function reportRegularWithdrawnValidators(WithdrawnValidatorInfo[] calldata validatorInfos) external {
+    function reportRegularWithdrawnValidator(WithdrawnValidatorInfo calldata info) external {
         _checkRole(REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE);
-        _reportWithdrawnValidators(validatorInfos, false);
+        _reportWithdrawnValidator(info, false);
     }
 
-    /// @inheritdoc IStakingModule
-    function reportValidatorExitDelay(
-        uint256 nodeOperatorId,
-        uint256 proofSlotTimestamp, // solhint-disable-line no-unused-vars
-        bytes calldata publicKey,
-        uint256 eligibleToExitInSec
-    ) external {
-        _checkStakingRouterRole();
-        _onlyExistingNodeOperator(nodeOperatorId);
-        _exitPenalties().processExitDelayReport(nodeOperatorId, publicKey, eligibleToExitInSec);
-    }
-
-    /// @inheritdoc IStakingModule
-    function onValidatorExitTriggered(
-        uint256 nodeOperatorId,
-        bytes calldata publicKey,
-        uint256 elWithdrawalRequestFeePaid,
-        uint256 exitType
-    ) external {
-        _checkStakingRouterRole();
-        _onlyExistingNodeOperator(nodeOperatorId);
-        _exitPenalties().processTriggeredExit(nodeOperatorId, publicKey, elWithdrawalRequestFeePaid, exitType);
+    /// @inheritdoc IBaseModule
+    function reportValidatorExited(uint256 nodeOperatorId, uint256 keyIndex) external {
+        _checkVerifierRole();
+        NodeOperatorOps.reportValidatorExited(_baseStorage(), nodeOperatorId, keyIndex);
+        _updateDepositableValidatorsCount({ nodeOperatorId: nodeOperatorId, incrementNonceIfUpdated: true });
     }
 
     /// @inheritdoc IBaseModule
@@ -476,8 +454,13 @@ abstract contract BaseModule is
 
     /// @inheritdoc IBaseModule
     function isValidatorWithdrawn(uint256 nodeOperatorId, uint256 keyIndex) external view returns (bool) {
+        return getKeyExitStatus(nodeOperatorId, keyIndex) == ExitStatus.WITHDRAWN;
+    }
+
+    /// @inheritdoc IBaseModule
+    function getKeyExitStatus(uint256 nodeOperatorId, uint256 keyIndex) public view returns (ExitStatus) {
         _onlyValidKeyIndex(nodeOperatorId, keyIndex);
-        return _baseStorage().isValidatorWithdrawn[KeyPointerLib.keyPointer(nodeOperatorId, keyIndex)];
+        return _baseStorage().keyStatus[KeyPointerLib.keyPointer(nodeOperatorId, keyIndex)];
     }
 
     /// @inheritdoc IStakingModule
@@ -491,6 +474,11 @@ abstract contract BaseModule is
     }
 
     /// @inheritdoc IBaseModule
+    function getNodeOperatorFirstDepositAt(uint256 nodeOperatorId) external view returns (uint256 firstDepositAt) {
+        return _baseStorage().nodeOperatorFirstDepositAt[nodeOperatorId];
+    }
+
+    /// @inheritdoc IBaseModule
     function getNodeOperatorManagementProperties(
         uint256 nodeOperatorId
     ) external view returns (NodeOperatorManagementProperties memory) {
@@ -500,8 +488,7 @@ abstract contract BaseModule is
 
     /// @inheritdoc IBaseModule
     function getNodeOperatorOwner(uint256 nodeOperatorId) external view returns (address) {
-        NodeOperator storage no = _baseStorage().nodeOperators[nodeOperatorId];
-        return no.extendedManagerPermissions ? no.managerAddress : no.rewardAddress;
+        return _getNodeOperatorOwner(nodeOperatorId);
     }
 
     /// @inheritdoc IBaseModule
@@ -510,6 +497,16 @@ abstract contract BaseModule is
         unchecked {
             return no.totalAddedKeys - no.totalWithdrawnKeys;
         }
+    }
+
+    /// @inheritdoc IBaseModule
+    function getNodeOperatorTotalDepositedKeys(uint256 nodeOperatorId) external view returns (uint256) {
+        return _baseStorage().nodeOperators[nodeOperatorId].totalDepositedKeys;
+    }
+
+    /// @inheritdoc IBaseModule
+    function getSlashingSettleDeadline(uint256 nodeOperatorId) external view returns (uint256) {
+        return _baseStorage().slashingSettleDeadline[nodeOperatorId];
     }
 
     /// @inheritdoc IBaseModule
@@ -604,23 +601,6 @@ abstract contract BaseModule is
         return NodeOperatorOps.getNodeOperatorIds(_baseStorage().nodeOperatorsCount, offset, limit);
     }
 
-    /// @inheritdoc IStakingModule
-    function isValidatorExitDelayPenaltyApplicable(
-        uint256 nodeOperatorId,
-        uint256 proofSlotTimestamp, // solhint-disable-line no-unused-vars
-        bytes calldata publicKey,
-        uint256 eligibleToExitInSec
-    ) external view returns (bool) {
-        _onlyExistingNodeOperator(nodeOperatorId);
-        return _exitPenalties().isValidatorExitDelayPenaltyApplicable(nodeOperatorId, publicKey, eligibleToExitInSec);
-    }
-
-    /// @inheritdoc IStakingModule
-    function exitDeadlineThreshold(uint256 nodeOperatorId) external view returns (uint256) {
-        _onlyExistingNodeOperator(nodeOperatorId);
-        return _parametersRegistry().getAllowedExitDelay(_getBondCurveId(nodeOperatorId));
-    }
-
     /// @inheritdoc IBaseModule
     function getKeyAllocatedBalances(
         uint256 nodeOperatorId,
@@ -631,19 +611,14 @@ abstract contract BaseModule is
         return NodeOperatorOps.getKeyAllocatedBalances(_baseStorage(), nodeOperatorId, startIndex, keysCount);
     }
 
-    /// @inheritdoc IBaseModule
-    function getKeyConfirmedBalances(
-        uint256 nodeOperatorId,
-        uint256 startIndex,
-        uint256 keysCount
-    ) external view returns (uint256[] memory balances) {
-        _onlyValidIndexRange(nodeOperatorId, startIndex, keysCount);
-        return NodeOperatorOps.getKeyConfirmedBalances(_baseStorage(), nodeOperatorId, startIndex, keysCount);
+    /// @inheritdoc IStakingModuleV2
+    function getTotalModuleStake() external view returns (uint256) {
+        return StakeTracker.getTotalModuleStake(_baseStorage());
     }
 
     /// @inheritdoc IStakingModuleV2
-    function getTotalModuleStake() public view override returns (uint256) {
-        return StakeTracker.getTotalModuleStake(_baseStorage());
+    function getTopUpCapacity() external view returns (uint256) {
+        return StakeTracker.getModuleNonExitedKeysCount(_baseStorage());
     }
 
     /// @inheritdoc IBaseModule
@@ -667,28 +642,26 @@ abstract contract BaseModule is
         _updateDepositableValidatorsCount({ nodeOperatorId: nodeOperatorId, incrementNonceIfUpdated: true });
     }
 
-    function _reportWithdrawnValidators(WithdrawnValidatorInfo[] calldata validatorInfos, bool slashed) internal {
-        (
-            uint256[] memory touchedOperatorIds,
-            uint256[] memory trackedBalanceDecreases,
-            uint256 touchedCount
-        ) = WithdrawnValidatorLib.processBatch(validatorInfos, slashed, _baseStorage());
+    function _reportWithdrawnValidator(WithdrawnValidatorInfo memory info, bool slashed) internal {
+        WithdrawnValidatorLib.PenaltyBasis memory penaltyBasis = _getWithdrawalPenaltyBasis(info);
 
-        if (touchedCount == 0) return;
+        WithdrawnValidatorLib.processWithdrawal({
+            penaltyBasis: penaltyBasis,
+            info: info,
+            slashed: slashed,
+            $: _baseStorage()
+        });
 
-        unchecked {
-            _baseStorage().totalWithdrawnValidators += touchedCount;
-        }
-        for (uint256 i; i < touchedCount; ++i) {
-            StakeTracker.decreaseOperatorBalance(_baseStorage(), touchedOperatorIds[i], trackedBalanceDecreases[i]);
-            _updateDepositableValidatorsCount({
-                nodeOperatorId: touchedOperatorIds[i],
-                incrementNonceIfUpdated: false
-            });
-        }
+        _updateDepositableValidatorsCount({ nodeOperatorId: info.nodeOperatorId, incrementNonceIfUpdated: false });
 
         _incrementModuleNonce();
     }
+
+    /// @dev Returns the module-specific multiplier and balance shortage for regular withdrawals.
+    ///      The withdrawal library ignores the shortage in the automatic slashing flow.
+    function _getWithdrawalPenaltyBasis(
+        WithdrawnValidatorInfo memory info
+    ) internal view virtual returns (WithdrawnValidatorLib.PenaltyBasis memory penaltyBasis);
 
     function _incrementModuleNonce() internal {
         unchecked {
@@ -789,6 +762,17 @@ abstract contract BaseModule is
         if (managerAddress != from) revert SenderIsNotEligible();
     }
 
+    function _onlyNodeOperatorOwner(uint256 nodeOperatorId, address from) internal view {
+        if (_baseStorage().nodeOperators[nodeOperatorId].managerAddress == address(0))
+            revert NodeOperatorDoesNotExist();
+        if (_getNodeOperatorOwner(nodeOperatorId) != from) revert SenderIsNotEligible();
+    }
+
+    function _getNodeOperatorOwner(uint256 nodeOperatorId) internal view returns (address) {
+        NodeOperator storage no = _baseStorage().nodeOperators[nodeOperatorId];
+        return no.extendedManagerPermissions ? no.managerAddress : no.rewardAddress;
+    }
+
     function _nodeOperatorExists(uint256 nodeOperatorId) internal view returns (bool) {
         return nodeOperatorId < _baseStorage().nodeOperatorsCount;
     }
@@ -842,11 +826,6 @@ abstract contract BaseModule is
     /// @dev This function is used to get the accounting contract from immutables to save bytecode.
     function _accounting() internal view returns (IAccounting) {
         return ACCOUNTING;
-    }
-
-    /// @dev This function is used to get the exit penalties contract from immutables to save bytecode.
-    function _exitPenalties() internal view returns (IExitPenalties) {
-        return EXIT_PENALTIES;
     }
 
     /// @dev This function is used to get the parameters registry contract from immutables to save bytecode.

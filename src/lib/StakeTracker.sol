@@ -9,13 +9,9 @@ import { IBaseModule, NodeOperator } from "../interfaces/IBaseModule.sol";
 import { ModuleLinearStorage } from "../abstract/ModuleLinearStorage.sol";
 import { ValidatorBalanceLimits } from "./ValidatorBalanceLimits.sol";
 import { KeyPointerLib } from "./KeyPointerLib.sol";
-import { TransientUintUintMap, TransientUintUintMapLib } from "./TransientUintUintMapLib.sol";
 
-/// @dev Centralizes tracked stake updates for operator extra balances, total extra stake, and key balance transitions.
-///      External deployment-linked library used by BaseModule-compatible modules.
+/// @dev Internal primitives for key balances, operator extra balances, and total module stake accounting.
 library StakeTracker {
-    using TransientUintUintMapLib for TransientUintUintMap;
-
     /// @dev Increases tracked operator extra balance and total extra stake by the given delta.
     function increaseOperatorBalance(
         ModuleLinearStorage.BaseModuleStorage storage $,
@@ -40,99 +36,94 @@ library StakeTracker {
         $.totalExtraStake -= decrementWei;
     }
 
-    /// @dev Applies per-key top-up allocations, updates key allocated balances, and aggregates stake deltas per operator.
-    function increaseKeyBalances(
+    /// @dev Removes stake once, when a key first enters EXITED or WITHDRAWN.
+    function recordValidatorExit(
         ModuleLinearStorage.BaseModuleStorage storage $,
-        uint256[] calldata operatorIds,
-        uint256[] calldata keyIndices,
-        uint256[] calldata allocations
-    ) external {
-        uint256[] memory allocatedOperatorIds = new uint256[](operatorIds.length);
-        uint256[] memory increments = new uint256[](operatorIds.length);
-        TransientUintUintMap operatorIndexes = TransientUintUintMapLib.create();
-        uint256 touchedOperatorsCount;
+        uint256 nodeOperatorId,
+        uint256 pointer
+    ) internal {
+        NodeOperator storage no = $.nodeOperators[nodeOperatorId];
+        uint32 exitedCount = no.totalExitedKeys + 1;
+        no.totalExitedKeys = exitedCount;
+        $.totalExitedValidators += 1;
+        emit IBaseModule.ExitedSigningKeysCountChanged(nodeOperatorId, exitedCount);
 
-        for (uint256 i; i < allocations.length; ++i) {
-            uint256 allocationWei = allocations[i];
-            if (allocationWei == 0) continue;
-            // Current allocators cap per-key top-ups before they reach StakeTracker, so a partial
-            // application here is a defensive safeguard for unreachable-by-design inputs.
-            uint256 appliedIncrementWei = _increaseKeyAllocatedBalance(
-                $.keyAllocatedBalance,
-                operatorIds[i],
-                keyIndices[i],
-                allocationWei
-            );
-            if (appliedIncrementWei == 0) continue;
+        // Retain the per-key balance for withdrawal and slashing penalty calculation.
+        decreaseOperatorBalance($, nodeOperatorId, $.keyAllocatedBalance[pointer]);
+    }
 
-            uint256 operatorIndex = operatorIndexes.get(operatorIds[i]);
-            if (operatorIndex == 0) {
-                operatorIndex = touchedOperatorsCount;
-                allocatedOperatorIds[operatorIndex] = operatorIds[i];
-                increments[operatorIndex] = appliedIncrementWei;
-                unchecked {
-                    ++touchedOperatorsCount;
-                }
-                // Store index + 1 so zero can remain the "not seen yet" sentinel in the transient map.
-                operatorIndexes.set(operatorIds[i], touchedOperatorsCount);
-            } else {
-                unchecked {
-                    increments[operatorIndex - 1] += appliedIncrementWei;
-                }
-            }
-        }
+    /// @dev Replaces a key's allocated balance and applies the same delta to operator and module aggregates.
+    function setKeyAllocatedBalance(
+        ModuleLinearStorage.BaseModuleStorage storage $,
+        uint256 operatorId,
+        uint256 keyIndex,
+        uint256 balanceWei
+    ) internal {
+        if (balanceWei > ValidatorBalanceLimits.MAX_EXTRA_BALANCE) revert IBaseModule.InvalidInput();
 
-        for (uint256 i; i < touchedOperatorsCount; ++i) {
-            increaseOperatorBalance($, allocatedOperatorIds[i], increments[i]);
+        uint256 pointer = KeyPointerLib.keyPointer(operatorId, keyIndex);
+        uint256 oldBalance = $.keyAllocatedBalance[pointer];
+        if (oldBalance == balanceWei) return;
+
+        $.keyAllocatedBalance[pointer] = balanceWei;
+        emit IBaseModule.KeyAllocatedBalanceChanged(operatorId, keyIndex, balanceWei);
+
+        if (oldBalance < balanceWei) {
+            increaseOperatorBalance($, operatorId, balanceWei - oldBalance);
+        } else {
+            decreaseOperatorBalance($, operatorId, oldBalance - balanceWei);
         }
     }
 
-    /// @dev Returns the total tracked stake for the given operator: base 32 ETH per active validator plus stored extra.
+    /// @dev Applies a top-up to per-key allocated balance and returns the increment that fits under the key cap.
+    ///      Does not update operator or module aggregates; the caller must apply the returned increment separately.
+    function applyKeyTopUp(
+        mapping(uint256 => uint256) storage keyAllocatedBalance,
+        uint256 nodeOperatorId,
+        uint256 keyIndex,
+        uint256 incrementWei
+    ) internal returns (uint256 appliedIncrementWei) {
+        uint256 pointer = KeyPointerLib.keyPointer(nodeOperatorId, keyIndex);
+        uint256 oldAllocated = keyAllocatedBalance[pointer];
+        uint256 updated = Math.min(ValidatorBalanceLimits.MAX_EXTRA_BALANCE, oldAllocated + incrementWei);
+        unchecked {
+            appliedIncrementWei = updated - oldAllocated;
+        }
+        if (appliedIncrementWei > 0) {
+            keyAllocatedBalance[pointer] = updated;
+            emit IBaseModule.KeyAllocatedBalanceChanged(nodeOperatorId, keyIndex, updated);
+        }
+    }
+
+    /// @dev Returns the operator's tracked stake: base 32 ETH per deposited key without a recorded exit plus stored extra.
     function getOperatorBalance(
         ModuleLinearStorage.BaseModuleStorage storage $,
         uint256 operatorId
     ) internal view returns (uint256) {
         return
-            _activeValidatorsCount($.nodeOperators[operatorId]) *
+            getOperatorNonExitedKeysCount($.nodeOperators[operatorId]) *
             ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE +
             $.operatorBalances[operatorId];
     }
 
-    /// @dev Returns the total tracked module stake: base 32 ETH per active validator plus stored extra.
     function getTotalModuleStake(ModuleLinearStorage.BaseModuleStorage storage $) internal view returns (uint256) {
         unchecked {
-            return _activeModuleValidatorsCount($) * ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + $.totalExtraStake;
+            return getModuleNonExitedKeysCount($) * ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + $.totalExtraStake;
         }
     }
 
-    /// @dev Raises confirmed key balance and also raises allocated balance when the confirmed value overtakes it.
-    ///      Returns the implied operator/module stake delta via the internal helper path.
-    ///      Decreases for active validators are intentionally not applied here: the tracked extra stays at the
-    ///      highest observed level until withdrawal reporting settles any loss for penalty accounting.
-    function reportValidatorBalance(
-        ModuleLinearStorage.BaseModuleStorage storage $,
-        uint256 nodeOperatorId,
-        uint256 keyIndex,
-        uint256 newConfirmed
-    ) internal {
-        uint256 pointer = KeyPointerLib.keyPointer(nodeOperatorId, keyIndex);
-        if ($.isValidatorWithdrawn[pointer]) revert IBaseModule.UnreportableBalance();
-
-        uint256 oldConfirmed = $.keyConfirmedBalance[pointer];
-        if (newConfirmed <= oldConfirmed) revert IBaseModule.UnreportableBalance();
-
-        uint256 allocatedIncrementWei;
-        uint256 oldAllocated = $.keyAllocatedBalance[pointer];
-        if (oldAllocated < newConfirmed) {
-            allocatedIncrementWei = newConfirmed - oldAllocated;
-            $.keyAllocatedBalance[pointer] = newConfirmed;
-            emit IBaseModule.KeyAllocatedBalanceChanged(nodeOperatorId, keyIndex, newConfirmed);
+    function getOperatorNonExitedKeysCount(NodeOperator storage no) internal view returns (uint256) {
+        unchecked {
+            return no.totalDepositedKeys - no.totalExitedKeys;
         }
+    }
 
-        $.keyConfirmedBalance[pointer] = newConfirmed;
-        emit IBaseModule.KeyConfirmedBalanceChanged(nodeOperatorId, keyIndex, newConfirmed);
-
-        increaseOperatorBalance($, nodeOperatorId, allocatedIncrementWei);
+    function getModuleNonExitedKeysCount(
+        ModuleLinearStorage.BaseModuleStorage storage $
+    ) internal view returns (uint256) {
+        unchecked {
+            return uint256($.totalDepositedValidators) - $.totalExitedValidators;
+        }
     }
 
     function _setOperatorBalance(
@@ -143,40 +134,5 @@ library StakeTracker {
         if ($.operatorBalances[operatorId] == balanceWei) return;
         $.operatorBalances[operatorId] = balanceWei;
         emit IBaseModule.NodeOperatorBalanceUpdated(operatorId, getOperatorBalance($, operatorId));
-    }
-
-    function _increaseKeyAllocatedBalance(
-        mapping(uint256 => uint256) storage keyAllocatedBalance,
-        uint256 nodeOperatorId,
-        uint256 keyIndex,
-        uint256 incrementWei
-    ) private returns (uint256 appliedIncrementWei) {
-        uint256 pointer = KeyPointerLib.keyPointer(nodeOperatorId, keyIndex);
-        uint256 oldAllocated = keyAllocatedBalance[pointer];
-        uint256 updated = Math.min(
-            ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
-            oldAllocated + incrementWei
-        );
-        unchecked {
-            appliedIncrementWei = updated - oldAllocated;
-        }
-        if (appliedIncrementWei > 0) {
-            keyAllocatedBalance[pointer] = updated;
-            emit IBaseModule.KeyAllocatedBalanceChanged(nodeOperatorId, keyIndex, updated);
-        }
-    }
-
-    function _activeValidatorsCount(NodeOperator storage no) private view returns (uint256) {
-        unchecked {
-            return no.totalDepositedKeys - no.totalWithdrawnKeys;
-        }
-    }
-
-    function _activeModuleValidatorsCount(
-        ModuleLinearStorage.BaseModuleStorage storage $
-    ) private view returns (uint256) {
-        unchecked {
-            return uint256($.totalDepositedValidators) - $.totalWithdrawnValidators;
-        }
     }
 }

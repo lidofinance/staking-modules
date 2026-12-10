@@ -31,12 +31,19 @@ import { Verifier } from "src/Verifier.sol";
 import { CuratedModule } from "src/CuratedModule.sol";
 import { MetaRegistry } from "src/MetaRegistry.sol";
 import { IMetaRegistry } from "src/interfaces/IMetaRegistry.sol";
+import { AdditionalBondRegistry } from "src/AdditionalBondRegistry.sol";
+import { NodeOperatorStrikes } from "src/NodeOperatorStrikes.sol";
+import { ERC20LockBoostProvider } from "src/ERC20LockBoostProvider.sol";
+import { LidoGovernanceLockVault } from "src/LidoGovernanceLockVault.sol";
+import { CustomFeeRegistry } from "src/CustomFeeRegistry.sol";
 import { ICuratedModule } from "src/interfaces/ICuratedModule.sol";
 import { IVerifier } from "src/interfaces/IVerifier.sol";
 import { CuratedGate } from "src/CuratedGate.sol";
+import { UpgradeableBeacon } from "@openzeppelin/contracts/proxy/beacon/UpgradeableBeacon.sol";
 import { DeployParams } from "script/csm/DeployBase.s.sol";
 import { DeployCSM0x02Params } from "script/csm0x02/DeployCSM0x02Base.s.sol";
 import { CuratedDeployParams } from "script/curated/DeployBase.s.sol";
+import { CommonDeployParams } from "script/utils/CommonDeployParams.sol";
 import { JsonBindings } from "script/utils/JsonBindings.sol";
 import { WCType } from "script/utils/WithdrawalCredentials.sol";
 import { GIndex } from "src/lib/GIndex.sol";
@@ -110,55 +117,6 @@ contract DeploymentHelpers is Asserts {
         uint256 VOTE_PREV_BLOCK;
     }
 
-    // Intersection of DeployParams and CuratedDeployParams
-    struct CommonDeployParams {
-        address lidoLocatorAddress;
-        address aragonAgent;
-        address proxyAdmin;
-        address easyTrackEVMScriptExecutor;
-        address generalDelayedPenaltyReporter;
-        address resealManager;
-        address secondAdminAddress;
-        address chargePenaltyRecipient;
-        address setResetBondCurveAddress;
-        bytes32 moduleType;
-        uint256 queueLowestPriority;
-        uint256 bondLockPeriod;
-        uint256 minBondLockPeriod;
-        uint256 maxBondLockPeriod;
-        uint256 secondsPerSlot;
-        uint256 slotsPerEpoch;
-        uint256 clGenesisTime;
-        uint256 oracleReportEpochsPerFrame;
-        uint256 fastLaneLengthSlots;
-        uint256 consensusVersion;
-        address[] oracleMembers;
-        uint256 hashConsensusQuorum;
-        uint256 verifierFirstSupportedSlot;
-        uint256 verifierGloasSlot;
-        WCType verifierWcType;
-        uint256 capellaSlot;
-        uint256 minWithdrawalRatio;
-        uint256[2][] defaultBondCurve;
-        uint256 defaultKeyRemovalCharge;
-        uint256 defaultGeneralDelayedPenaltyAdditionalFine;
-        uint256 defaultKeysLimit;
-        uint256 defaultAvgPerfLeewayBP;
-        uint256 defaultRewardShareBP;
-        uint256 defaultStrikesLifetimeFrames;
-        uint256 defaultStrikesThreshold;
-        uint256 defaultQueuePriority;
-        uint256 defaultQueueMaxDeposits;
-        uint256 defaultBadPerformancePenalty;
-        uint256 defaultAttestationsWeight;
-        uint256 defaultBlocksWeight;
-        uint256 defaultSyncWeight;
-        uint256 defaultAllowedExitDelay;
-        uint256 defaultExitDelayFee;
-        uint256 defaultMaxElWithdrawalRequestFee;
-        address penaltiesManager;
-    }
-
     struct DeploymentConfig {
         uint256 chainId;
         address csm;
@@ -211,6 +169,16 @@ contract DeploymentHelpers is Asserts {
         address hashConsensus;
         address metaRegistry;
         address metaRegistryImpl;
+        address additionalBondRegistry;
+        address additionalBondRegistryImpl;
+        address nodeOperatorStrikes;
+        address nodeOperatorStrikesImpl;
+        address ldoLockBoostProvider;
+        address ldoLockBoostProviderImpl;
+        address ldoLockVaultImpl;
+        address ldoLockVaultBeacon;
+        address customFeeRegistry;
+        address customFeeRegistryImpl;
         address curatedGateFactory;
         address curatedGateImpl;
         address[] curatedGates;
@@ -381,6 +349,36 @@ contract DeploymentHelpers is Asserts {
         deploymentConfig.metaRegistryImpl = vm.parseJsonAddress(config, ".MetaRegistryImpl");
         vm.label(deploymentConfig.metaRegistryImpl, "metaRegistryImpl");
 
+        deploymentConfig.additionalBondRegistry = vm.parseJsonAddress(config, ".AdditionalBondRegistry");
+        vm.label(deploymentConfig.additionalBondRegistry, "additionalBondRegistry");
+
+        deploymentConfig.additionalBondRegistryImpl = vm.parseJsonAddress(config, ".AdditionalBondRegistryImpl");
+        vm.label(deploymentConfig.additionalBondRegistryImpl, "additionalBondRegistryImpl");
+
+        deploymentConfig.nodeOperatorStrikes = vm.parseJsonAddress(config, ".NodeOperatorStrikes");
+        vm.label(deploymentConfig.nodeOperatorStrikes, "nodeOperatorStrikes");
+
+        deploymentConfig.nodeOperatorStrikesImpl = vm.parseJsonAddress(config, ".NodeOperatorStrikesImpl");
+        vm.label(deploymentConfig.nodeOperatorStrikesImpl, "nodeOperatorStrikesImpl");
+
+        deploymentConfig.ldoLockBoostProvider = vm.parseJsonAddress(config, ".LDOLockBoostProvider");
+        vm.label(deploymentConfig.ldoLockBoostProvider, "ldoLockBoostProvider");
+
+        deploymentConfig.ldoLockBoostProviderImpl = vm.parseJsonAddress(config, ".LDOLockBoostProviderImpl");
+        vm.label(deploymentConfig.ldoLockBoostProviderImpl, "ldoLockBoostProviderImpl");
+
+        deploymentConfig.ldoLockVaultImpl = vm.parseJsonAddress(config, ".LDOLockVaultImpl");
+        vm.label(deploymentConfig.ldoLockVaultImpl, "ldoLockVaultImpl");
+
+        deploymentConfig.ldoLockVaultBeacon = vm.parseJsonAddress(config, ".LDOLockVaultBeacon");
+        vm.label(deploymentConfig.ldoLockVaultBeacon, "ldoLockVaultBeacon");
+
+        deploymentConfig.customFeeRegistry = vm.parseJsonAddress(config, ".CustomFeeRegistry");
+        vm.label(deploymentConfig.customFeeRegistry, "customFeeRegistry");
+
+        deploymentConfig.customFeeRegistryImpl = vm.parseJsonAddress(config, ".CustomFeeRegistryImpl");
+        vm.label(deploymentConfig.customFeeRegistryImpl, "customFeeRegistryImpl");
+
         if (vm.keyExistsJson(config, ".CuratedGateFactory")) {
             deploymentConfig.curatedGateFactory = vm.parseJsonAddress(config, ".CuratedGateFactory");
         }
@@ -489,6 +487,8 @@ contract DeploymentHelpers is Asserts {
         dst.defaultAllowedExitDelay = src.defaultAllowedExitDelay;
         dst.defaultExitDelayFee = src.defaultExitDelayFee;
         dst.defaultMaxElWithdrawalRequestFee = src.defaultMaxElWithdrawalRequestFee;
+        dst.defaultSlashingPenalty = src.defaultSlashingPenalty;
+        dst.defaultLivenessThresholdBP = src.defaultLivenessThresholdBP;
         dst.penaltiesManager = src.penaltiesManager;
 
         // Curated gates
@@ -509,189 +509,45 @@ contract DeploymentHelpers is Asserts {
 
         // Testnet stuff
         dst.secondAdminAddress = src.secondAdminAddress;
+
+        // AdditionalBondRegistry
+        dst.additionalBondRegistryConfig.curveMultiplierReductionCooldown = src
+            .additionalBondRegistryConfig
+            .curveMultiplierReductionCooldown;
+        for (uint256 i; i < src.additionalBondRegistryConfig.boostSteps.length; ++i) {
+            dst.additionalBondRegistryConfig.boostSteps.push(src.additionalBondRegistryConfig.boostSteps[i]);
+        }
+
+        // NodeOperatorStrikes
+        dst.nodeOperatorStrikesConfig.committee = src.nodeOperatorStrikesConfig.committee;
+        for (uint256 i; i < src.nodeOperatorStrikesConfig.thresholds.length; ++i) {
+            dst.nodeOperatorStrikesConfig.thresholds.push(src.nodeOperatorStrikesConfig.thresholds[i]);
+        }
+
+        // LDO lock boost provider
+        dst.ldoLockBoostProviderConfig.token = src.ldoLockBoostProviderConfig.token;
+        dst.ldoLockBoostProviderConfig.votingContract = src.ldoLockBoostProviderConfig.votingContract;
+        dst.ldoLockBoostProviderConfig.snapshotDelegation = src.ldoLockBoostProviderConfig.snapshotDelegation;
+        dst.ldoLockBoostProviderConfig.minLockPeriod = src.ldoLockBoostProviderConfig.minLockPeriod;
+        dst.ldoLockBoostProviderConfig.lockPeriod = src.ldoLockBoostProviderConfig.lockPeriod;
+        for (uint256 i; i < src.ldoLockBoostProviderConfig.lockBoostSteps.length; ++i) {
+            dst.ldoLockBoostProviderConfig.lockBoostSteps.push(src.ldoLockBoostProviderConfig.lockBoostSteps[i]);
+        }
+
+        // CustomFeeRegistry
+        dst.customFeeRegistryConfig.feeShareDiscountCutCooldown = src
+            .customFeeRegistryConfig
+            .feeShareDiscountCutCooldown;
+        for (uint256 i; i < src.customFeeRegistryConfig.boostSteps.length; ++i) {
+            dst.customFeeRegistryConfig.boostSteps.push(src.customFeeRegistryConfig.boostSteps[i]);
+        }
     }
 
     function parseCommonDeployParams(string memory config) internal view returns (CommonDeployParams memory params) {
         if (bytes(config).length == 0) return params;
 
-        if (vm.keyExistsJson(config, ".CuratedModule")) {
-            CuratedDeployParams memory decoded = JsonBindings.deserializeCuratedDeployParams(
-                config,
-                ".CuratedDeployParams"
-            );
-            return _fillCommonFromCurated(params, decoded);
-        } else {
-            address vettedGateFactory = vm.parseJsonAddress(config, ".VettedGateFactory");
-            address vettedGate = vm.parseJsonAddress(config, ".VettedGate");
-            address vettedGateImpl = vm.parseJsonAddress(config, ".VettedGateImpl");
-            bool isCsm0x02 = vettedGateFactory == address(0) &&
-                vettedGate == address(0) &&
-                vettedGateImpl == address(0);
-            if (isCsm0x02) {
-                DeployCSM0x02Params memory decoded = JsonBindings.deserializeDeployCSM0x02Params(
-                    config,
-                    ".DeployParams"
-                );
-                return _fillCommonFromCommunity0x02(params, decoded);
-            } else {
-                DeployParams memory decoded = JsonBindings.deserializeDeployParams(config, ".DeployParams");
-                return _fillCommonFromCommunity(params, decoded);
-            }
-        }
-    }
-
-    function _fillCommonFromCurated(
-        CommonDeployParams memory params,
-        CuratedDeployParams memory decoded
-    ) internal pure returns (CommonDeployParams memory) {
-        params.lidoLocatorAddress = decoded.lidoLocatorAddress;
-        params.aragonAgent = decoded.aragonAgent;
-        params.proxyAdmin = decoded.proxyAdmin;
-        params.easyTrackEVMScriptExecutor = decoded.easyTrackEVMScriptExecutor;
-        params.generalDelayedPenaltyReporter = decoded.generalDelayedPenaltyReporter;
-        params.resealManager = decoded.resealManager;
-        params.secondAdminAddress = decoded.secondAdminAddress;
-        params.chargePenaltyRecipient = decoded.chargePenaltyRecipient;
-        params.moduleType = decoded.moduleType;
-        params.queueLowestPriority = decoded.queueLowestPriority;
-        params.bondLockPeriod = decoded.bondLockPeriod;
-        params.minBondLockPeriod = decoded.minBondLockPeriod;
-        params.maxBondLockPeriod = decoded.maxBondLockPeriod;
-        params.secondsPerSlot = decoded.secondsPerSlot;
-        params.slotsPerEpoch = decoded.slotsPerEpoch;
-        params.clGenesisTime = decoded.clGenesisTime;
-        params.oracleReportEpochsPerFrame = decoded.oracleReportEpochsPerFrame;
-        params.fastLaneLengthSlots = decoded.fastLaneLengthSlots;
-        params.consensusVersion = decoded.consensusVersion;
-        params.oracleMembers = decoded.oracleMembers;
-        params.hashConsensusQuorum = decoded.hashConsensusQuorum;
-        params.verifierFirstSupportedSlot = decoded.verifierFirstSupportedSlot;
-        params.verifierGloasSlot = decoded.verifierGloasSlot;
-        params.verifierWcType = decoded.verifierWcType;
-        params.capellaSlot = decoded.capellaSlot;
-        params.minWithdrawalRatio = decoded.minWithdrawalRatio;
-        params.defaultBondCurve = decoded.defaultBondCurve;
-        params.defaultKeyRemovalCharge = decoded.defaultKeyRemovalCharge;
-        params.defaultGeneralDelayedPenaltyAdditionalFine = decoded.defaultGeneralDelayedPenaltyAdditionalFine;
-        params.defaultKeysLimit = decoded.defaultKeysLimit;
-        params.defaultAvgPerfLeewayBP = decoded.defaultAvgPerfLeewayBP;
-        params.defaultRewardShareBP = decoded.defaultRewardShareBP;
-        params.defaultStrikesLifetimeFrames = decoded.defaultStrikesLifetimeFrames;
-        params.defaultStrikesThreshold = decoded.defaultStrikesThreshold;
-        params.defaultQueuePriority = decoded.defaultQueuePriority;
-        params.defaultQueueMaxDeposits = decoded.defaultQueueMaxDeposits;
-        params.defaultBadPerformancePenalty = decoded.defaultBadPerformancePenalty;
-        params.defaultAttestationsWeight = decoded.defaultAttestationsWeight;
-        params.defaultBlocksWeight = decoded.defaultBlocksWeight;
-        params.defaultSyncWeight = decoded.defaultSyncWeight;
-        params.defaultAllowedExitDelay = decoded.defaultAllowedExitDelay;
-        params.defaultExitDelayFee = decoded.defaultExitDelayFee;
-        params.defaultMaxElWithdrawalRequestFee = decoded.defaultMaxElWithdrawalRequestFee;
-        params.penaltiesManager = decoded.penaltiesManager;
-        return params;
-    }
-
-    function _fillCommonFromCommunity(
-        CommonDeployParams memory params,
-        DeployParams memory decoded
-    ) internal pure returns (CommonDeployParams memory) {
-        params.lidoLocatorAddress = decoded.lidoLocatorAddress;
-        params.aragonAgent = decoded.aragonAgent;
-        params.proxyAdmin = decoded.proxyAdmin;
-        params.easyTrackEVMScriptExecutor = decoded.easyTrackEVMScriptExecutor;
-        params.generalDelayedPenaltyReporter = decoded.generalDelayedPenaltyReporter;
-        params.resealManager = decoded.resealManager;
-        params.secondAdminAddress = decoded.secondAdminAddress;
-        params.chargePenaltyRecipient = decoded.chargePenaltyRecipient;
-        params.setResetBondCurveAddress = decoded.setResetBondCurveAddress;
-        params.moduleType = decoded.moduleType;
-        params.queueLowestPriority = decoded.queueLowestPriority;
-        params.bondLockPeriod = decoded.bondLockPeriod;
-        params.minBondLockPeriod = decoded.minBondLockPeriod;
-        params.maxBondLockPeriod = decoded.maxBondLockPeriod;
-        params.secondsPerSlot = decoded.secondsPerSlot;
-        params.slotsPerEpoch = decoded.slotsPerEpoch;
-        params.clGenesisTime = decoded.clGenesisTime;
-        params.oracleReportEpochsPerFrame = decoded.oracleReportEpochsPerFrame;
-        params.fastLaneLengthSlots = decoded.fastLaneLengthSlots;
-        params.consensusVersion = decoded.consensusVersion;
-        params.oracleMembers = decoded.oracleMembers;
-        params.hashConsensusQuorum = decoded.hashConsensusQuorum;
-        params.verifierFirstSupportedSlot = decoded.verifierFirstSupportedSlot;
-        params.verifierGloasSlot = decoded.verifierGloasSlot;
-        params.verifierWcType = decoded.verifierWcType;
-        params.capellaSlot = decoded.capellaSlot;
-        params.minWithdrawalRatio = decoded.minWithdrawalRatio;
-        params.defaultBondCurve = decoded.defaultBondCurve;
-        params.defaultKeyRemovalCharge = decoded.defaultKeyRemovalCharge;
-        params.defaultGeneralDelayedPenaltyAdditionalFine = decoded.defaultGeneralDelayedPenaltyAdditionalFine;
-        params.defaultKeysLimit = decoded.defaultKeysLimit;
-        params.defaultAvgPerfLeewayBP = decoded.defaultAvgPerfLeewayBP;
-        params.defaultRewardShareBP = decoded.defaultRewardShareBP;
-        params.defaultStrikesLifetimeFrames = decoded.defaultStrikesLifetimeFrames;
-        params.defaultStrikesThreshold = decoded.defaultStrikesThreshold;
-        params.defaultQueuePriority = decoded.defaultQueuePriority;
-        params.defaultQueueMaxDeposits = decoded.defaultQueueMaxDeposits;
-        params.defaultBadPerformancePenalty = decoded.defaultBadPerformancePenalty;
-        params.defaultAttestationsWeight = decoded.defaultAttestationsWeight;
-        params.defaultBlocksWeight = decoded.defaultBlocksWeight;
-        params.defaultSyncWeight = decoded.defaultSyncWeight;
-        params.defaultAllowedExitDelay = decoded.defaultAllowedExitDelay;
-        params.defaultExitDelayFee = decoded.defaultExitDelayFee;
-        params.defaultMaxElWithdrawalRequestFee = decoded.defaultMaxElWithdrawalRequestFee;
-        params.penaltiesManager = decoded.penaltiesManager;
-        return params;
-    }
-
-    function _fillCommonFromCommunity0x02(
-        CommonDeployParams memory params,
-        DeployCSM0x02Params memory decoded
-    ) internal pure returns (CommonDeployParams memory) {
-        params.lidoLocatorAddress = decoded.lidoLocatorAddress;
-        params.aragonAgent = decoded.aragonAgent;
-        params.proxyAdmin = decoded.proxyAdmin;
-        params.easyTrackEVMScriptExecutor = decoded.easyTrackEVMScriptExecutor;
-        params.generalDelayedPenaltyReporter = decoded.generalDelayedPenaltyReporter;
-        params.resealManager = decoded.resealManager;
-        params.secondAdminAddress = decoded.secondAdminAddress;
-        params.chargePenaltyRecipient = decoded.chargePenaltyRecipient;
-        params.moduleType = decoded.moduleType;
-        params.queueLowestPriority = decoded.queueLowestPriority;
-        params.bondLockPeriod = decoded.bondLockPeriod;
-        params.minBondLockPeriod = decoded.minBondLockPeriod;
-        params.maxBondLockPeriod = decoded.maxBondLockPeriod;
-        params.secondsPerSlot = decoded.secondsPerSlot;
-        params.slotsPerEpoch = decoded.slotsPerEpoch;
-        params.clGenesisTime = decoded.clGenesisTime;
-        params.oracleReportEpochsPerFrame = decoded.oracleReportEpochsPerFrame;
-        params.fastLaneLengthSlots = decoded.fastLaneLengthSlots;
-        params.consensusVersion = decoded.consensusVersion;
-        params.oracleMembers = decoded.oracleMembers;
-        params.hashConsensusQuorum = decoded.hashConsensusQuorum;
-        params.verifierFirstSupportedSlot = decoded.verifierFirstSupportedSlot;
-        params.verifierGloasSlot = decoded.verifierGloasSlot;
-        params.verifierWcType = decoded.verifierWcType;
-        params.capellaSlot = decoded.capellaSlot;
-        params.minWithdrawalRatio = decoded.minWithdrawalRatio;
-        params.defaultBondCurve = decoded.defaultBondCurve;
-        params.defaultKeyRemovalCharge = decoded.defaultKeyRemovalCharge;
-        params.defaultGeneralDelayedPenaltyAdditionalFine = decoded.defaultGeneralDelayedPenaltyAdditionalFine;
-        params.defaultKeysLimit = decoded.defaultKeysLimit;
-        params.defaultAvgPerfLeewayBP = decoded.defaultAvgPerfLeewayBP;
-        params.defaultRewardShareBP = decoded.defaultRewardShareBP;
-        params.defaultStrikesLifetimeFrames = decoded.defaultStrikesLifetimeFrames;
-        params.defaultStrikesThreshold = decoded.defaultStrikesThreshold;
-        params.defaultQueuePriority = decoded.defaultQueuePriority;
-        params.defaultQueueMaxDeposits = decoded.defaultQueueMaxDeposits;
-        params.defaultBadPerformancePenalty = decoded.defaultBadPerformancePenalty;
-        params.defaultAttestationsWeight = decoded.defaultAttestationsWeight;
-        params.defaultBlocksWeight = decoded.defaultBlocksWeight;
-        params.defaultSyncWeight = decoded.defaultSyncWeight;
-        params.defaultAllowedExitDelay = decoded.defaultAllowedExitDelay;
-        params.defaultExitDelayFee = decoded.defaultExitDelayFee;
-        params.defaultMaxElWithdrawalRequestFee = decoded.defaultMaxElWithdrawalRequestFee;
-        params.penaltiesManager = decoded.penaltiesManager;
-        return params;
+        string memory key = vm.keyExistsJson(config, ".CuratedDeployParams") ? ".CuratedDeployParams" : ".DeployParams";
+        return JsonBindings.deserializeCommonDeployParams(config, key);
     }
 
     function _isEmpty(string memory s) internal pure returns (bool) {
@@ -741,6 +597,16 @@ abstract contract DeploymentFixturesBase is StdCheats, DeploymentHelpers {
     CuratedModule public curatedModule;
     CuratedModule public curatedModuleImpl;
     MetaRegistry public metaRegistry;
+    AdditionalBondRegistry public additionalBondRegistry;
+    AdditionalBondRegistry public additionalBondRegistryImpl;
+    NodeOperatorStrikes public nodeOperatorStrikes;
+    NodeOperatorStrikes public nodeOperatorStrikesImpl;
+    ERC20LockBoostProvider public ldoLockBoostProvider;
+    ERC20LockBoostProvider public ldoLockBoostProviderImpl;
+    LidoGovernanceLockVault public ldoLockVaultImpl;
+    UpgradeableBeacon public ldoLockVaultBeacon;
+    CustomFeeRegistry public customFeeRegistry;
+    CustomFeeRegistry public customFeeRegistryImpl;
     CuratedGate public curatedGateImpl;
     address[] public curatedGates;
 
@@ -844,6 +710,16 @@ abstract contract DeploymentFixturesBase is StdCheats, DeploymentHelpers {
         burner = IBurner(locator.burner());
 
         metaRegistry = MetaRegistry(deploymentConfig.metaRegistry);
+        additionalBondRegistry = AdditionalBondRegistry(deploymentConfig.additionalBondRegistry);
+        additionalBondRegistryImpl = AdditionalBondRegistry(deploymentConfig.additionalBondRegistryImpl);
+        nodeOperatorStrikes = NodeOperatorStrikes(deploymentConfig.nodeOperatorStrikes);
+        nodeOperatorStrikesImpl = NodeOperatorStrikes(deploymentConfig.nodeOperatorStrikesImpl);
+        ldoLockBoostProvider = ERC20LockBoostProvider(deploymentConfig.ldoLockBoostProvider);
+        ldoLockBoostProviderImpl = ERC20LockBoostProvider(deploymentConfig.ldoLockBoostProviderImpl);
+        ldoLockVaultImpl = LidoGovernanceLockVault(deploymentConfig.ldoLockVaultImpl);
+        ldoLockVaultBeacon = UpgradeableBeacon(deploymentConfig.ldoLockVaultBeacon);
+        customFeeRegistry = CustomFeeRegistry(deploymentConfig.customFeeRegistry);
+        customFeeRegistryImpl = CustomFeeRegistry(deploymentConfig.customFeeRegistryImpl);
         curatedGateImpl = CuratedGate(deploymentConfig.curatedGateImpl);
         curatedGates = deploymentConfig.curatedGates;
     }

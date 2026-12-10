@@ -3,28 +3,40 @@
 
 pragma solidity 0.8.33;
 
+import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
+
 import { ICuratedModule } from "./interfaces/ICuratedModule.sol";
 import { IMetaRegistry } from "./interfaces/IMetaRegistry.sol";
 import { IStakingModule, IStakingModuleV2 } from "./interfaces/IStakingModule.sol";
-import { NodeOperator } from "./interfaces/IBaseModule.sol";
+import { NodeOperator, WithdrawnValidatorInfo } from "./interfaces/IBaseModule.sol";
 
 import { BaseModule } from "./abstract/BaseModule.sol";
 
 import { SigningKeys } from "./lib/SigningKeys.sol";
+import { CheckpointBalanceTracker } from "./lib/CheckpointBalanceTracker.sol";
 import { CuratedDepositAllocator } from "./lib/allocator/CuratedDepositAllocator.sol";
 import { NodeOperatorOps } from "./lib/NodeOperatorOps.sol";
-import { StakeTracker } from "./lib/StakeTracker.sol";
+import { WithdrawnValidatorLib } from "./lib/WithdrawnValidatorLib.sol";
+import { KeyPointerLib } from "./lib/KeyPointerLib.sol";
+import { ValidatorBalanceLimits } from "./lib/ValidatorBalanceLimits.sol";
 import { TopUpAllocationLib } from "./lib/TopUpAllocationLib.sol";
 
 contract CuratedModule is ICuratedModule, BaseModule {
-    // TopUpAllocationLib stores per-operator top-up allocation flags in this module's unstructured storage.
+    /// @custom:storage-location erc7201:CuratedModule
+    struct CuratedModuleStorage {
+        mapping(uint256 noKeyIndexPacked => BalanceCheckpoint) lastBalanceCheckpoint;
+    }
 
     /// @inheritdoc ICuratedModule
     bytes32 public constant ENABLE_TOP_UP_ALLOCATION_ROLE = keccak256("ENABLE_TOP_UP_ALLOCATION_ROLE");
 
-    uint64 internal constant INITIALIZED_VERSION = 2;
+    uint64 internal constant INITIALIZED_VERSION = 3;
 
     IMetaRegistry public immutable META_REGISTRY;
+
+    // keccak256(abi.encode(uint256(keccak256("CuratedModule")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant CURATEDMODULE_STORAGE_LOCATION =
+        0x748416948424a2a643c796b7b8213bcf41155fd3a072f0851ad0a3d6ca632500;
 
     constructor(
         bytes32 moduleType,
@@ -47,16 +59,8 @@ contract CuratedModule is ICuratedModule, BaseModule {
     }
 
     /// @inheritdoc ICuratedModule
-    function finalizeUpgradeV2() external reinitializer(INITIALIZED_VERSION) {
-        BaseModuleStorage storage $ = _baseStorage();
-        // Operators without non-withdrawn deposited keys stay disabled, even after new initial deposits.
-        for (uint256 i; i < $.nodeOperatorsCount; ++i) {
-            NodeOperator storage no = $.nodeOperators[i];
-            if (no.totalDepositedKeys == no.totalWithdrawnKeys) continue;
-            TopUpAllocationLib.setState(i, true);
-            emit TopUpAllocationEnabled(i);
-        }
-
+    function finalizeUpgradeV3() external reinitializer(INITIALIZED_VERSION) {
+        NodeOperatorOps.migrateExitedValidatorsCount(_baseStorage());
         _incrementModuleNonce();
     }
 
@@ -110,6 +114,8 @@ contract CuratedModule is ICuratedModule, BaseModule {
 
             loadedKeysCount += allocation;
 
+            if (no.totalDepositedKeys == 0) $.nodeOperatorFirstDepositAt[operatorId] = block.timestamp;
+
             // `allocation` is capped by depositableValidatorsCount which is uint32.
             // forge-lint: disable-next-line(unsafe-typecast)
             uint32 totalDepositedKeys = no.totalDepositedKeys + uint32(allocation);
@@ -137,29 +143,21 @@ contract CuratedModule is ICuratedModule, BaseModule {
     /// @inheritdoc IStakingModuleV2
     function allocateDeposits(
         uint256 maxDepositAmount,
-        bytes[] calldata pubkeys,
         uint256[] calldata keyIndices,
         uint256[] calldata operatorIds,
         uint256[] calldata topUpLimits
-    ) external returns (uint256[] memory allocations) {
+    ) external returns (bytes[] memory pubkeys, uint256[] memory allocations) {
         _checkStakingRouterRole();
         _requireDepositInfoUpToDate();
 
-        if (maxDepositAmount == 0) return new uint256[](0);
-        if (
-            pubkeys.length != keyIndices.length ||
-            pubkeys.length != topUpLimits.length ||
-            pubkeys.length != operatorIds.length
-        ) {
-            revert InvalidInput();
-        }
+        if (keyIndices.length != operatorIds.length || keyIndices.length != topUpLimits.length) revert InvalidInput();
 
-        // NOTE: StakingRouter is expected to avoid duplicate (operatorId, keyIndex)
-        // entries in a single request.
-
-        _validateTopUpPublicKeys(pubkeys, keyIndices, operatorIds);
+        pubkeys = _loadTopUpPublicKeys(keyIndices, operatorIds);
+        if (maxDepositAmount == 0) return (pubkeys, new uint256[](keyIndices.length));
 
         // Cap top-ups so we don't over-allocate to keys that lost balance due to CL penalties.
+        // Repeated (operatorId, keyIndex) pairs share the key's remaining headroom and the operator's allocation.
+        // The depositor can request the same total for the key in a single entry.
         uint256[] memory cappedTopUpLimits = NodeOperatorOps.capTopUpLimitsByKeyBalance(
             _baseStorage(),
             operatorIds,
@@ -167,7 +165,56 @@ contract CuratedModule is ICuratedModule, BaseModule {
             topUpLimits
         );
 
-        allocations = _allocateTopUps(maxDepositAmount, operatorIds, keyIndices, cappedTopUpLimits);
+        bool changed;
+        (allocations, changed) = CuratedDepositAllocator.allocateAndDistributeTopUps({
+            $: _baseStorage(),
+            allocationAmount: maxDepositAmount,
+            operatorIds: operatorIds,
+            keyIndices: keyIndices,
+            topUpLimits: cappedTopUpLimits
+        });
+
+        if (changed) _incrementModuleNonce();
+    }
+
+    /// @inheritdoc ICuratedModule
+    function syncValidatorBalance(
+        uint256 nodeOperatorId,
+        uint256 keyIndex,
+        uint256 currentBalanceWei,
+        uint64 balanceSlot
+    ) external {
+        _checkVerifierRole();
+        CheckpointBalanceTracker.syncValidatorBalance({
+            $: _baseStorage(),
+            lastBalanceCheckpoint: _curatedStorage().lastBalanceCheckpoint,
+            nodeOperatorId: nodeOperatorId,
+            keyIndex: keyIndex,
+            currentBalanceWei: currentBalanceWei,
+            balanceSlot: balanceSlot
+        });
+    }
+
+    /// @inheritdoc ICuratedModule
+    function reportPartialWithdrawal(
+        uint256 nodeOperatorId,
+        uint256 keyIndex,
+        uint64 withdrawalIndex,
+        uint64 withdrawalSlot,
+        uint256 currentBalanceWei,
+        uint64 balanceSlot
+    ) external {
+        _checkVerifierRole();
+        CheckpointBalanceTracker.reportPartialWithdrawal({
+            $: _baseStorage(),
+            lastBalanceCheckpoint: _curatedStorage().lastBalanceCheckpoint,
+            nodeOperatorId: nodeOperatorId,
+            keyIndex: keyIndex,
+            withdrawalIndex: withdrawalIndex,
+            withdrawalSlot: withdrawalSlot,
+            currentBalanceWei: currentBalanceWei,
+            balanceSlot: balanceSlot
+        });
     }
 
     /// @inheritdoc ICuratedModule
@@ -194,6 +241,18 @@ contract CuratedModule is ICuratedModule, BaseModule {
     }
 
     /// @inheritdoc ICuratedModule
+    function getLastBalanceCheckpoint(
+        uint256 nodeOperatorId,
+        uint256 keyIndex
+    ) external view returns (uint64 slot, uint64 withdrawalIndex) {
+        _onlyValidKeyIndex(nodeOperatorId, keyIndex);
+        BalanceCheckpoint storage checkpoint = _curatedStorage().lastBalanceCheckpoint[
+            KeyPointerLib.keyPointer(nodeOperatorId, keyIndex)
+        ];
+        return (checkpoint.slot, checkpoint.withdrawalIndex);
+    }
+
+    /// @inheritdoc ICuratedModule
     function getOperatorWeights(
         uint256[] calldata operatorIds
     ) external view returns (uint256[] memory operatorWeights) {
@@ -207,6 +266,12 @@ contract CuratedModule is ICuratedModule, BaseModule {
     ) external view returns (uint256 weight, uint256 externalStake) {
         _requireDepositInfoUpToDate();
         return _metaRegistry().getNodeOperatorWeightAndExternalStake(nodeOperatorId);
+    }
+
+    /// @inheritdoc ICuratedModule
+    function getNodeOperatorTopUpCapacity(uint256 nodeOperatorId) external view returns (uint256) {
+        _requireDepositInfoUpToDate();
+        return CuratedDepositAllocator.getOperatorTopUpCapacity(_baseStorage(), nodeOperatorId);
     }
 
     /// @inheritdoc ICuratedModule
@@ -237,7 +302,7 @@ contract CuratedModule is ICuratedModule, BaseModule {
         _requireDepositInfoUpToDate();
         BaseModuleStorage storage $ = _baseStorage();
         uint256 operatorsCount = $.nodeOperatorsCount;
-        if (maxDepositAmount == 0 || operatorsCount == 0) return (0, new uint256[](0), new uint256[](0));
+        if (maxDepositAmount == 0 || operatorsCount == 0) return (allocated, operatorIds, allocations);
 
         uint256[] memory allOperatorIds = new uint256[](operatorsCount);
         for (uint256 i; i < operatorsCount; ++i) {
@@ -254,6 +319,20 @@ contract CuratedModule is ICuratedModule, BaseModule {
     function _updateDepositInfo(uint256 nodeOperatorId) internal override {
         _metaRegistry().refreshOperatorWeight(nodeOperatorId);
         super._updateDepositInfo(nodeOperatorId);
+    }
+
+    function _getWithdrawalPenaltyBasis(
+        WithdrawnValidatorInfo memory info
+    ) internal view override returns (WithdrawnValidatorLib.PenaltyBasis memory penaltyBasis) {
+        uint256 pointer = KeyPointerLib.keyPointer(info.nodeOperatorId, info.keyIndex);
+        uint256 balance = ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + _baseStorage().keyAllocatedBalance[pointer];
+
+        // Use the allocation estimate before finalization, irrespective of the withdrawal amount.
+        // Proof ordering can affect this estimate and the final penalty, but scaling is capped at 2048 ETH.
+        penaltyBasis.penaltyMultiplier = WithdrawnValidatorLib._getPenaltyMultiplier(
+            Math.min(balance, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE)
+        );
+        // Regular withdrawal shortages require manual penalties.
     }
 
     function _applyDepositableValidatorsCount(
@@ -275,34 +354,17 @@ contract CuratedModule is ICuratedModule, BaseModule {
         });
     }
 
-    function _allocateTopUps(
-        uint256 maxDepositAmount,
-        uint256[] calldata operatorIds,
-        uint256[] calldata keyIndices,
-        uint256[] memory topUpLimits
-    ) internal returns (uint256[] memory allocations) {
-        BaseModuleStorage storage $ = _baseStorage();
-        allocations = CuratedDepositAllocator.allocateAndDistributeTopUps({
-            $: $,
-            allocationAmount: maxDepositAmount,
-            operatorIds: operatorIds,
-            topUpLimits: topUpLimits
-        });
-
-        StakeTracker.increaseKeyBalances($, operatorIds, keyIndices, allocations);
-    }
-
-    function _validateTopUpPublicKeys(
-        bytes[] calldata pubkeys,
+    function _loadTopUpPublicKeys(
         uint256[] calldata keyIndices,
         uint256[] calldata operatorIds
-    ) internal view {
-        for (uint256 i; i < pubkeys.length; ++i) {
+    ) internal view returns (bytes[] memory pubkeys) {
+        BaseModuleStorage storage $ = _baseStorage();
+        pubkeys = new bytes[](keyIndices.length);
+        for (uint256 i; i < keyIndices.length; ++i) {
             uint256 operatorId = operatorIds[i];
             uint256 keyIndex = keyIndices[i];
-            if (keyIndex >= _baseStorage().nodeOperators[operatorId].totalDepositedKeys)
-                revert SigningKeysInvalidOffset();
-            SigningKeys.verifySigningKey(operatorId, keyIndex, pubkeys[i]);
+            if (keyIndex >= $.nodeOperators[operatorId].totalDepositedKeys) revert SigningKeysInvalidOffset();
+            pubkeys[i] = SigningKeys.loadKeys(operatorId, keyIndex, 1);
         }
     }
 
@@ -313,6 +375,12 @@ contract CuratedModule is ICuratedModule, BaseModule {
     function _canRequestDepositInfoUpdate() internal view override {
         if (msg.sender != address(_accounting()) && msg.sender != address(_metaRegistry())) {
             revert SenderIsNotEligible();
+        }
+    }
+
+    function _curatedStorage() internal pure returns (CuratedModuleStorage storage $) {
+        assembly ("memory-safe") {
+            $.slot := CURATEDMODULE_STORAGE_LOCATION
         }
     }
 }
