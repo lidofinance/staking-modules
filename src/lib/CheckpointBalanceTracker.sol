@@ -13,15 +13,64 @@ import { ValidatorBalanceLimits } from "./ValidatorBalanceLimits.sol";
 
 /// @dev Applies slot-ordered balance checkpoints with an explicit balance-decrease policy.
 library CheckpointBalanceTracker {
-    function updateValidatorBalance(
+    function syncValidatorBalance(
         ModuleLinearStorage.BaseModuleStorage storage $,
-        mapping(uint256 noKeyIndexPacked => uint64) storage lastBalanceCheckpointSlot,
+        mapping(uint256 noKeyIndexPacked => ICuratedModule.BalanceCheckpoint) storage lastBalanceCheckpoint,
+        uint256 nodeOperatorId,
+        uint256 keyIndex,
+        uint256 currentBalanceWei,
+        uint64 balanceSlot
+    ) external {
+        _update({
+            $: $,
+            lastBalanceCheckpoint: lastBalanceCheckpoint,
+            nodeOperatorId: nodeOperatorId,
+            keyIndex: keyIndex,
+            currentBalanceWei: currentBalanceWei,
+            balanceSlot: balanceSlot,
+            allowDecrease: false
+        });
+    }
+
+    function reportPartialWithdrawal(
+        ModuleLinearStorage.BaseModuleStorage storage $,
+        mapping(uint256 noKeyIndexPacked => ICuratedModule.BalanceCheckpoint) storage lastBalanceCheckpoint,
+        uint256 nodeOperatorId,
+        uint256 keyIndex,
+        uint64 withdrawalIndex,
+        uint64 withdrawalSlot,
+        uint256 currentBalanceWei,
+        uint64 balanceSlot
+    ) external {
+        ICuratedModule.BalanceCheckpoint storage checkpoint = lastBalanceCheckpoint[
+            KeyPointerLib.keyPointer(nodeOperatorId, keyIndex)
+        ];
+        if (withdrawalSlot <= checkpoint.slot || withdrawalIndex <= checkpoint.withdrawalIndex) {
+            revert ICuratedModule.StaleWithdrawal();
+        }
+        _update({
+            $: $,
+            lastBalanceCheckpoint: lastBalanceCheckpoint,
+            nodeOperatorId: nodeOperatorId,
+            keyIndex: keyIndex,
+            currentBalanceWei: currentBalanceWei,
+            balanceSlot: balanceSlot,
+            allowDecrease: true
+        });
+        checkpoint.withdrawalIndex = withdrawalIndex;
+
+        emit ICuratedModule.PartialWithdrawalReported(nodeOperatorId, keyIndex, withdrawalIndex);
+    }
+
+    function _update(
+        ModuleLinearStorage.BaseModuleStorage storage $,
+        mapping(uint256 noKeyIndexPacked => ICuratedModule.BalanceCheckpoint) storage lastBalanceCheckpoint,
         uint256 nodeOperatorId,
         uint256 keyIndex,
         uint256 currentBalanceWei,
         uint64 balanceSlot,
         bool allowDecrease
-    ) external {
+    ) private {
         if (nodeOperatorId >= $.nodeOperatorsCount) revert IBaseModule.NodeOperatorDoesNotExist();
 
         NodeOperator storage no = $.nodeOperators[nodeOperatorId];
@@ -31,7 +80,7 @@ library CheckpointBalanceTracker {
         if ($.keyStatus[pointer] != ExitStatus.NONE || $.isValidatorSlashed[pointer]) {
             revert IBaseModule.UnreportableBalance();
         }
-        if (balanceSlot <= lastBalanceCheckpointSlot[pointer]) revert ICuratedModule.StaleBalanceUpdate();
+        if (balanceSlot <= lastBalanceCheckpoint[pointer].slot) revert ICuratedModule.StaleBalanceUpdate();
 
         uint256 normalizedBalance = ValidatorBalanceLimits.normalizeExtraBalance(currentBalanceWei);
         if (!allowDecrease && normalizedBalance < $.keyAllocatedBalance[pointer]) {
@@ -40,7 +89,7 @@ library CheckpointBalanceTracker {
 
         if (normalizedBalance == $.keyAllocatedBalance[pointer]) revert IBaseModule.UnreportableBalance();
 
-        lastBalanceCheckpointSlot[pointer] = balanceSlot;
+        lastBalanceCheckpoint[pointer].slot = balanceSlot;
         StakeTracker.setKeyAllocatedBalance($, nodeOperatorId, keyIndex, normalizedBalance);
 
         emit ICuratedModule.ValidatorBalanceSynced(nodeOperatorId, keyIndex, balanceSlot, normalizedBalance);

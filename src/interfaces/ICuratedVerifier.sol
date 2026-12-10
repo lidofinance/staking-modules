@@ -3,7 +3,7 @@
 
 pragma solidity 0.8.33;
 
-import { BeaconBlockHeader, Slot, Validator } from "../lib/Types.sol";
+import { BeaconBlockHeader, Slot, Validator, Withdrawal } from "../lib/Types.sol";
 import { GIndex } from "../lib/GIndex.sol";
 
 import { IBaseModule } from "./IBaseModule.sol";
@@ -17,6 +17,12 @@ interface ICuratedVerifier {
     // A witness for a block header which root is accessible either via historical_summaries or block_roots.
     struct HistoricalHeaderWitness {
         BeaconBlockHeader header;
+        bytes32[] proof;
+    }
+
+    struct WithdrawalWitness {
+        uint8 offset; // In the withdrawals list.
+        Withdrawal object;
         bytes32[] proof;
     }
 
@@ -56,11 +62,13 @@ interface ICuratedVerifier {
         BalanceWitness balance;
     }
 
-    struct ProcessHistoricalBalanceProofInput {
-        RecentHeaderWitness recentBlock;
-        HistoricalHeaderWitness historicalBlock;
+    struct ProcessPartialWithdrawalInput {
+        WithdrawalWitness withdrawal;
         ValidatorWitness validator;
         BalanceWitness balance;
+        RecentHeaderWitness recentBlock;
+        // The block whose state holds the withdrawal.
+        HistoricalHeaderWitness withdrawalBlock;
     }
 
     error RootNotFound();
@@ -72,7 +80,10 @@ interface ICuratedVerifier {
     error ValidatorIsNotWithdrawable();
     error ValidatorIsWithdrawable();
     error InvalidWithdrawalCredentials();
+    error InvalidWithdrawalAddress();
     error InvalidPublicKey();
+    error InvalidValidatorIndex();
+    error NotPartialWithdrawal();
     error UnsupportedSlot(Slot slot);
     error ZeroModuleAddress();
     error ZeroWithdrawalCredentials();
@@ -89,6 +100,10 @@ interface ICuratedVerifier {
     function SECONDS_PER_SLOT() external view returns (uint64);
 
     function SLOTS_PER_HISTORICAL_ROOT() external view returns (uint64);
+
+    function GI_WITHDRAWALS_PRE_GLOAS() external view returns (GIndex);
+
+    function GI_WITHDRAWALS() external view returns (GIndex);
 
     function GI_VALIDATORS_PRE_GLOAS() external view returns (GIndex);
 
@@ -140,7 +155,13 @@ interface ICuratedVerifier {
     /// @param data The balance proof input containing recent and balance block headers and proof witnesses.
     function processBalanceProof(ProcessBalanceProofInput calldata data) external;
 
-    /// @notice Verify a historical validator balance and apply an increasing checkpoint at the proven slot.
-    /// @param data The balance proof input containing recent + historical block headers, validator witness, and balance witness.
-    function processHistoricalBalanceProof(ProcessHistoricalBalanceProofInput calldata data) external;
+    /// @notice Verify a partial withdrawal in a beacon block available through recent state block roots and sync the
+    ///         key's allocated balance to the validator's balance in the recent block, which may decrease it.
+    /// @param data @see ProcessPartialWithdrawalInput
+    function processPartialWithdrawalProof(ProcessPartialWithdrawalInput calldata data) external;
+
+    /// @notice Verify a partial withdrawal in a beacon block available through historical summaries and sync the
+    ///         key's allocated balance to the validator's balance in the recent block, which may decrease it.
+    /// @param data @see ProcessPartialWithdrawalInput
+    function processHistoricalPartialWithdrawalProof(ProcessPartialWithdrawalInput calldata data) external;
 }

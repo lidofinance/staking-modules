@@ -24,7 +24,7 @@ import { TopUpAllocationLib } from "./lib/TopUpAllocationLib.sol";
 contract CuratedModule is ICuratedModule, BaseModule {
     /// @custom:storage-location erc7201:CuratedModule
     struct CuratedModuleStorage {
-        mapping(uint256 noKeyIndexPacked => uint64) lastBalanceCheckpointSlot;
+        mapping(uint256 noKeyIndexPacked => BalanceCheckpoint) lastBalanceCheckpoint;
     }
 
     /// @inheritdoc ICuratedModule
@@ -166,7 +166,13 @@ contract CuratedModule is ICuratedModule, BaseModule {
         );
 
         bool changed;
-        (allocations, changed) = _allocateTopUps(maxDepositAmount, operatorIds, keyIndices, cappedTopUpLimits);
+        (allocations, changed) = CuratedDepositAllocator.allocateAndDistributeTopUps({
+            $: _baseStorage(),
+            allocationAmount: maxDepositAmount,
+            operatorIds: operatorIds,
+            keyIndices: keyIndices,
+            topUpLimits: cappedTopUpLimits
+        });
 
         if (changed) _incrementModuleNonce();
     }
@@ -176,18 +182,38 @@ contract CuratedModule is ICuratedModule, BaseModule {
         uint256 nodeOperatorId,
         uint256 keyIndex,
         uint256 currentBalanceWei,
-        uint64 balanceSlot,
-        bool allowDecrease
+        uint64 balanceSlot
     ) external {
         _checkVerifierRole();
-        CheckpointBalanceTracker.updateValidatorBalance({
+        CheckpointBalanceTracker.syncValidatorBalance({
             $: _baseStorage(),
-            lastBalanceCheckpointSlot: _curatedStorage().lastBalanceCheckpointSlot,
+            lastBalanceCheckpoint: _curatedStorage().lastBalanceCheckpoint,
             nodeOperatorId: nodeOperatorId,
             keyIndex: keyIndex,
             currentBalanceWei: currentBalanceWei,
-            balanceSlot: balanceSlot,
-            allowDecrease: allowDecrease
+            balanceSlot: balanceSlot
+        });
+    }
+
+    /// @inheritdoc ICuratedModule
+    function reportPartialWithdrawal(
+        uint256 nodeOperatorId,
+        uint256 keyIndex,
+        uint64 withdrawalIndex,
+        uint64 withdrawalSlot,
+        uint256 currentBalanceWei,
+        uint64 balanceSlot
+    ) external {
+        _checkVerifierRole();
+        CheckpointBalanceTracker.reportPartialWithdrawal({
+            $: _baseStorage(),
+            lastBalanceCheckpoint: _curatedStorage().lastBalanceCheckpoint,
+            nodeOperatorId: nodeOperatorId,
+            keyIndex: keyIndex,
+            withdrawalIndex: withdrawalIndex,
+            withdrawalSlot: withdrawalSlot,
+            currentBalanceWei: currentBalanceWei,
+            balanceSlot: balanceSlot
         });
     }
 
@@ -212,6 +238,18 @@ contract CuratedModule is ICuratedModule, BaseModule {
     /// @inheritdoc ICuratedModule
     function isTopUpAllocationEnabled(uint256 nodeOperatorId) external view returns (bool enabled) {
         return TopUpAllocationLib.isEnabled(nodeOperatorId);
+    }
+
+    /// @inheritdoc ICuratedModule
+    function getLastBalanceCheckpoint(
+        uint256 nodeOperatorId,
+        uint256 keyIndex
+    ) external view returns (uint64 slot, uint64 withdrawalIndex) {
+        _onlyValidKeyIndex(nodeOperatorId, keyIndex);
+        BalanceCheckpoint storage checkpoint = _curatedStorage().lastBalanceCheckpoint[
+            KeyPointerLib.keyPointer(nodeOperatorId, keyIndex)
+        ];
+        return (checkpoint.slot, checkpoint.withdrawalIndex);
     }
 
     /// @inheritdoc ICuratedModule
@@ -264,7 +302,7 @@ contract CuratedModule is ICuratedModule, BaseModule {
         _requireDepositInfoUpToDate();
         BaseModuleStorage storage $ = _baseStorage();
         uint256 operatorsCount = $.nodeOperatorsCount;
-        if (maxDepositAmount == 0 || operatorsCount == 0) return (0, new uint256[](0), new uint256[](0));
+        if (maxDepositAmount == 0 || operatorsCount == 0) return (allocated, operatorIds, allocations);
 
         uint256[] memory allOperatorIds = new uint256[](operatorsCount);
         for (uint256 i; i < operatorsCount; ++i) {
@@ -314,23 +352,6 @@ contract CuratedModule is ICuratedModule, BaseModule {
             newCount: newCount,
             incrementNonceIfUpdated: incrementNonceIfUpdated
         });
-    }
-
-    function _allocateTopUps(
-        uint256 maxDepositAmount,
-        uint256[] calldata operatorIds,
-        uint256[] calldata keyIndices,
-        uint256[] memory topUpLimits
-    ) internal returns (uint256[] memory allocations, bool changed) {
-        BaseModuleStorage storage $ = _baseStorage();
-        return
-            CuratedDepositAllocator.allocateAndDistributeTopUps({
-                $: $,
-                allocationAmount: maxDepositAmount,
-                operatorIds: operatorIds,
-                keyIndices: keyIndices,
-                topUpLimits: topUpLimits
-            });
     }
 
     function _loadTopUpPublicKeys(
