@@ -4,10 +4,10 @@ pragma solidity 0.8.33;
 
 import { Test } from "forge-std/Test.sol";
 
+import { IBaseVerifier } from "src/interfaces/IBaseVerifier.sol";
 import { IVerifier } from "src/interfaces/IVerifier.sol";
 import { IBaseModule, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
 import { ICSModule } from "src/interfaces/ICSModule.sol";
-import { GIndex } from "src/lib/GIndex.sol";
 
 import { Verifier } from "src/Verifier.sol";
 import { Slot } from "src/lib/Types.sol";
@@ -29,8 +29,6 @@ function inc(Slot self) pure returns (Slot slot) {
 }
 
 using { dec, inc } for Slot;
-
-GIndex constant NULL_GINDEX = GIndex.wrap(0);
 
 contract VerifierHistoricalBase is Test, Utilities {
     struct Fixture {
@@ -122,7 +120,7 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
         fixture.data.withdrawalBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
 
         vm.expectRevert(
-            abi.encodeWithSelector(IVerifier.UnsupportedSlot.selector, fixture.data.withdrawalBlock.header.slot)
+            abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.withdrawalBlock.header.slot)
         );
 
         verifier.processHistoricalWithdrawalProof(fixture.data);
@@ -132,7 +130,7 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
         fixture.data.recentBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
 
         vm.expectRevert(
-            abi.encodeWithSelector(IVerifier.UnsupportedSlot.selector, fixture.data.recentBlock.header.slot)
+            abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.recentBlock.header.slot)
         );
 
         verifier.processHistoricalWithdrawalProof(fixture.data);
@@ -145,7 +143,7 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
             abi.encode(hex"deadbeef")
         );
 
-        vm.expectRevert(IVerifier.InvalidBlockHeader.selector);
+        vm.expectRevert(IBaseVerifier.InvalidBlockHeader.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
@@ -168,42 +166,42 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
             abi.encode(hex"deadbeef")
         );
 
-        vm.expectRevert(IVerifier.InvalidPublicKey.selector);
+        vm.expectRevert(IBaseVerifier.InvalidPublicKey.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
     function test_processHistoricalWithdrawalProof_RevertWhen_InvalidWithdrawalCredentials() public {
         fixture.data.validator.object.withdrawalCredentials = someBytes32();
 
-        vm.expectRevert(IVerifier.InvalidWithdrawalCredentials.selector);
+        vm.expectRevert(IBaseVerifier.InvalidWithdrawalCredentials.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
     function test_processHistoricalWithdrawalProof_RevertWhen_InvalidWithdrawalAddress() public {
         fixture.data.withdrawal.object.withdrawalAddress = nextAddress();
 
-        vm.expectRevert(IVerifier.InvalidWithdrawalAddress.selector);
+        vm.expectRevert(IBaseVerifier.InvalidWithdrawalAddress.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
     function test_processHistoricalWithdrawalProof_RevertWhen_ValidatorIsNotWithdrawable() public {
         fixture.data.validator.object.withdrawableEpoch = fixture.data.recentBlock.header.slot.unwrap() / 32 + 1;
 
-        vm.expectRevert(IVerifier.ValidatorIsNotWithdrawable.selector);
+        vm.expectRevert(IBaseVerifier.ValidatorIsNotWithdrawable.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
     function test_processHistoricalWithdrawalProof_RevertWhen_ValidatorSlashed() public {
         fixture.data.validator.object.slashed = true;
 
-        vm.expectRevert(IVerifier.ValidatorIsSlashed.selector);
+        vm.expectRevert(IBaseVerifier.ValidatorIsSlashed.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
     function test_processHistoricalWithdrawalProof_RevertWhen_ValidatorIndexDoesNotMatch() public {
         fixture.data.withdrawal.object.validatorIndex = fixture.data.validator.index + 1;
 
-        vm.expectRevert(IVerifier.InvalidValidatorIndex.selector);
+        vm.expectRevert(IBaseVerifier.InvalidValidatorIndex.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
@@ -478,7 +476,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
         fixture.data.recentBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
 
         vm.expectRevert(
-            abi.encodeWithSelector(IVerifier.UnsupportedSlot.selector, fixture.data.recentBlock.header.slot)
+            abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.recentBlock.header.slot)
         );
 
         verifier.processHistoricalBalanceProof(fixture.data);
@@ -488,7 +486,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
         fixture.data.historicalBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
 
         vm.expectRevert(
-            abi.encodeWithSelector(IVerifier.UnsupportedSlot.selector, fixture.data.historicalBlock.header.slot)
+            abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.historicalBlock.header.slot)
         );
 
         verifier.processHistoricalBalanceProof(fixture.data);
@@ -501,7 +499,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
             abi.encode(hex"deadbeef")
         );
 
-        vm.expectRevert(IVerifier.InvalidBlockHeader.selector);
+        vm.expectRevert(IBaseVerifier.InvalidBlockHeader.selector);
         verifier.processHistoricalBalanceProof(fixture.data);
     }
 
@@ -510,7 +508,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
             fixture.data.historicalBlock.header.slot.unwrap() / 32
         );
 
-        vm.expectRevert(IVerifier.ValidatorIsWithdrawable.selector);
+        vm.expectRevert(IBaseVerifier.ValidatorIsWithdrawable.selector);
         verifier.processHistoricalBalanceProof(fixture.data);
     }
 
@@ -539,7 +537,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
             abi.encode(hex"deadbeef")
         );
 
-        vm.expectRevert(IVerifier.InvalidPublicKey.selector);
+        vm.expectRevert(IBaseVerifier.InvalidPublicKey.selector);
         verifier.processHistoricalBalanceProof(fixture.data);
     }
 

@@ -7,6 +7,7 @@ import { Script } from "forge-std/Script.sol";
 
 import { Verifier } from "../src/Verifier.sol";
 import { CuratedVerifier } from "../src/CuratedVerifier.sol";
+import { BaseVerifier } from "../src/abstract/BaseVerifier.sol";
 import { ICircuitBreaker } from "../src/interfaces/ICircuitBreaker.sol";
 import { ILidoLocator } from "../src/interfaces/ILidoLocator.sol";
 import { Slot } from "../src/lib/Types.sol";
@@ -123,8 +124,7 @@ abstract contract DeployGloasVerifierBase is Script {
             );
         }
 
-        // Both verifiers share the role ids and the access control interface.
-        Verifier verifier = Verifier(addr);
+        BaseVerifier verifier = BaseVerifier(addr);
 
         if (config.secondAdminAddress != address(0)) {
             if (config.secondAdminAddress == deployer) revert InvalidSecondAdmin();

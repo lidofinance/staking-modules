@@ -27,7 +27,7 @@ import { FeeDistributor } from "src/FeeDistributor.sol";
 import { Ejector } from "src/Ejector.sol";
 import { ExitPenalties } from "src/ExitPenalties.sol";
 import { ValidatorStrikes } from "src/ValidatorStrikes.sol";
-import { Verifier } from "src/Verifier.sol";
+import { BaseVerifier } from "src/abstract/BaseVerifier.sol";
 import { CuratedModule } from "src/CuratedModule.sol";
 import { MetaRegistry } from "src/MetaRegistry.sol";
 import { IMetaRegistry } from "src/interfaces/IMetaRegistry.sol";
@@ -37,7 +37,6 @@ import { ERC20LockBoostProvider } from "src/ERC20LockBoostProvider.sol";
 import { LidoGovernanceLockVault } from "src/LidoGovernanceLockVault.sol";
 import { CustomFeeRegistry } from "src/CustomFeeRegistry.sol";
 import { ICuratedModule } from "src/interfaces/ICuratedModule.sol";
-import { IVerifier } from "src/interfaces/IVerifier.sol";
 import { CuratedGate } from "src/CuratedGate.sol";
 import { UpgradeableBeacon } from "@openzeppelin/contracts/proxy/beacon/UpgradeableBeacon.sol";
 import { DeployParams } from "script/csm/DeployBase.s.sol";
@@ -586,7 +585,7 @@ abstract contract DeploymentFixturesBase is StdCheats, DeploymentHelpers {
     ValidatorStrikes public strikes;
     ValidatorStrikes public strikesImpl;
     Ejector public ejector;
-    Verifier public verifier;
+    BaseVerifier public verifier;
     HashConsensus public hashConsensus;
     ILidoLocator public locator;
     IWstETH public wstETH;
@@ -660,7 +659,7 @@ abstract contract DeploymentFixturesBase is StdCheats, DeploymentHelpers {
         ejector = Ejector(payable(deploymentConfig.ejector));
         strikes = ValidatorStrikes(deploymentConfig.strikes);
         strikesImpl = ValidatorStrikes(deploymentConfig.strikesImpl);
-        verifier = Verifier(deploymentConfig.verifier);
+        verifier = BaseVerifier(deploymentConfig.verifier);
         hashConsensus = HashConsensus(deploymentConfig.hashConsensus);
         locator = ILidoLocator(deploymentConfig.lidoLocator);
         lido = ILido(locator.lido());
@@ -699,8 +698,7 @@ abstract contract DeploymentFixturesBase is StdCheats, DeploymentHelpers {
         ejector = Ejector(payable(deploymentConfig.ejector));
         strikes = ValidatorStrikes(deploymentConfig.strikes);
         strikesImpl = ValidatorStrikes(deploymentConfig.strikesImpl);
-        // The Curated module runs `CuratedVerifier`, it shares the role and pause interface used by the tests.
-        verifier = Verifier(deploymentConfig.verifier);
+        verifier = BaseVerifier(deploymentConfig.verifier);
         hashConsensus = HashConsensus(deploymentConfig.hashConsensus);
         locator = ILidoLocator(deploymentConfig.lidoLocator);
         lido = ILido(locator.lido());
