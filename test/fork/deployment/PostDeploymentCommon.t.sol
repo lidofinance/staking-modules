@@ -17,6 +17,7 @@ import { IBondCurve } from "../../../src/interfaces/IBondCurve.sol";
 import { IParametersRegistry } from "../../../src/interfaces/IParametersRegistry.sol";
 import { BaseOracle } from "../../../src/lib/base-oracle/BaseOracle.sol";
 import { Slot } from "../../../src/lib/Types.sol";
+import { Verifier } from "../../../src/Verifier.sol";
 import { toWC } from "../../../script/utils/WithdrawalCredentials.sol";
 import { Versioned } from "../../../src/lib/utils/Versioned.sol";
 
@@ -374,7 +375,7 @@ contract VerifierDeploymentTest is DeploymentBaseTest {
         assertEq(Slot.unwrap(verifier.CAPELLA_SLOT()), deployParams.capellaSlot);
         // `CuratedVerifier` has no withdrawal proofs.
         if (moduleType != ModuleType.Curated) {
-            assertEq(verifier.MIN_WITHDRAWAL_RATIO(), deployParams.minWithdrawalRatio);
+            assertEq(Verifier(address(verifier)).MIN_WITHDRAWAL_RATIO(), deployParams.minWithdrawalRatio);
         }
     }
 

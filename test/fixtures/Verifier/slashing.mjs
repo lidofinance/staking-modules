@@ -7,7 +7,7 @@ import { ssz } from "@lodestar/types";
 import { createProof, ProofType } from "@chainsafe/persistent-merkle-tree";
 import { encodeParameters } from "web3-eth-abi";
 
-import VerifierSlashingTest from "../../../out/Verifier.t.sol/VerifierSlashingTest.json" with { type: "json" };
+import BaseVerifierSlashingTest from "../../../out/BaseVerifier.t.sol/BaseVerifierSlashingTest.json" with { type: "json" };
 
 const SLOTS_PER_EPOCH = 32;
 const EPOCHS_PER_SLASHINGS_VECTOR = 8192;
@@ -94,7 +94,7 @@ function main(opts) {
     },
   };
 
-  const ffi_interface = VerifierSlashingTest.abi.find((e) => e.name == "ffi_interface");
+  const ffi_interface = BaseVerifierSlashingTest.abi.find((e) => e.name == "ffi_interface");
   assert(ffi_interface);
 
   const calldata = encodeParameters(ffi_interface.inputs, [fixture]);

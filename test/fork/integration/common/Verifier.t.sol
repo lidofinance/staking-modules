@@ -6,8 +6,10 @@ pragma solidity 0.8.33;
 import { ExitStatus } from "../../../../src/interfaces/IBaseModule.sol";
 import { ICSModule } from "../../../../src/interfaces/ICSModule.sol";
 import { CuratedVerifier } from "../../../../src/CuratedVerifier.sol";
+import { Verifier } from "../../../../src/Verifier.sol";
 import { ValidatorBalanceLimits } from "../../../../src/lib/ValidatorBalanceLimits.sol";
 
+import { BaseVerifierProofs } from "../../../helpers/BaseVerifierProofs.sol";
 import { CuratedVerifierProofs } from "../../../helpers/CuratedVerifierProofs.sol";
 import { VerifierProofs } from "../../../helpers/VerifierProofs.sol";
 import { ModuleTypeBase, CSMIntegrationBase, CSM0x02IntegrationBase, CuratedIntegrationBase } from "./ModuleTypeBase.sol";
@@ -29,7 +31,7 @@ abstract contract VerifierIntegrationTestBase is ModuleTypeBase {
         uint256 noId = integrationHelpers.addDepositedNodeOperator(nextAddress(), 1);
         (uint256 exitedBefore, , ) = module.getStakingModuleSummary();
 
-        verifier.processExitProof(VerifierProofs.exitProof(verifier, noId, 0));
+        verifier.processExitProof(BaseVerifierProofs.exitProof(verifier, noId, 0));
 
         (uint256 exitedAfter, , ) = module.getStakingModuleSummary();
         assertEq(exitedAfter, exitedBefore + 1, "module exited validators");
@@ -46,13 +48,19 @@ abstract contract VerifierIntegrationTestBase is ModuleTypeBase {
         assertEq(module.getNodeOperator(noId).totalWithdrawnKeys, 1, "withdrawn keys");
     }
 
-    function _processSlashedProof(uint256 noId, uint256 keyIndex) internal virtual {
-        verifier.processSlashedProof(VerifierProofs.slashedProof(verifier, noId, keyIndex));
+    function _processSlashedProof(uint256 noId, uint256 keyIndex) internal {
+        verifier.processSlashedProof(BaseVerifierProofs.slashedProof(verifier, noId, keyIndex));
     }
 
     function _processWithdrawalProof(uint256 noId, uint256 keyIndex) internal virtual {
-        verifier.processWithdrawalProof(
-            VerifierProofs.withdrawalProof(verifier, noId, keyIndex, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE)
+        Verifier fullWithdrawalVerifier = Verifier(address(verifier));
+        fullWithdrawalVerifier.processWithdrawalProof(
+            VerifierProofs.withdrawalProof(
+                fullWithdrawalVerifier,
+                noId,
+                keyIndex,
+                ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE
+            )
         );
     }
 }
@@ -73,7 +81,7 @@ abstract contract VerifierBalanceIntegrationTestBase is VerifierIntegrationTestB
     }
 
     function _processBalanceProof(uint256 noId, uint256 keyIndex, uint256 balance) internal virtual {
-        verifier.processBalanceProof(VerifierProofs.balanceProof(verifier, noId, keyIndex, balance));
+        verifier.processBalanceProof(BaseVerifierProofs.balanceProof(verifier, noId, keyIndex, balance));
         assertEq(
             ICSModule(address(module)).getKeyConfirmedBalances(noId, keyIndex, 1)[0],
             balance - ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE,
@@ -88,21 +96,14 @@ contract VerifierIntegrationTestCSM0x02 is VerifierBalanceIntegrationTestBase, C
 
 /// @dev Curated verifies withdrawability and updates slot-ordered balances.
 contract VerifierIntegrationTestCurated is VerifierBalanceIntegrationTestBase, CuratedIntegrationBase {
-    function _processSlashedProof(uint256 noId, uint256 keyIndex) internal override {
-        CuratedVerifier curatedVerifier = CuratedVerifier(address(verifier));
-        curatedVerifier.processSlashedProof(CuratedVerifierProofs.slashedProof(curatedVerifier, noId, keyIndex));
-    }
-
     /// @dev `CuratedVerifier` proves that the validator has reached the withdrawable epoch, not the withdrawal itself.
     function _processWithdrawalProof(uint256 noId, uint256 keyIndex) internal override {
         CuratedVerifier curatedVerifier = CuratedVerifier(address(verifier));
         curatedVerifier.processWithdrawnProof(CuratedVerifierProofs.withdrawnProof(curatedVerifier, noId, keyIndex));
     }
 
+    /// @dev Curated keeps no confirmed balances, the allocated balance is checked by the base test.
     function _processBalanceProof(uint256 noId, uint256 keyIndex, uint256 balance) internal override {
-        CuratedVerifier curatedVerifier = CuratedVerifier(address(verifier));
-        curatedVerifier.processBalanceProof(
-            CuratedVerifierProofs.balanceProof(curatedVerifier, noId, keyIndex, balance)
-        );
+        verifier.processBalanceProof(BaseVerifierProofs.balanceProof(verifier, noId, keyIndex, balance));
     }
 }
