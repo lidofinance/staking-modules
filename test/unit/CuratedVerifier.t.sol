@@ -539,8 +539,7 @@ contract CuratedVerifierBalanceProofTest is CuratedVerifierTestBase {
                     fixture.data.validator.nodeOperatorId,
                     fixture.data.validator.keyIndex,
                     64 ether,
-                    fixture.data.balanceBlock.header.slot.unwrap(),
-                    false
+                    fixture.data.balanceBlock.header.slot.unwrap()
                 )
             )
         );
@@ -695,34 +694,21 @@ contract CuratedVerifierPartialWithdrawalBase is CuratedVerifierTestBase {
             ),
             abi.encode(fixture.data.validator.object.pubkey)
         );
-        vm.mockCall(address(module), abi.encodeWithSelector(ICuratedModule.syncValidatorBalance.selector), "");
-        vm.mockCall(
-            address(module),
-            abi.encodeWithSelector(ICuratedModule.getLastBalanceCheckpointSlot.selector),
-            abi.encode(uint64(0))
-        );
+        vm.mockCall(address(module), abi.encodeWithSelector(ICuratedModule.reportPartialWithdrawal.selector), "");
     }
 
-    function _setCheckpoint(uint64 slot) internal {
-        bytes memory callData = abi.encodeCall(
-            ICuratedModule.getLastBalanceCheckpointSlot,
-            (fixture.data.validator.nodeOperatorId, fixture.data.validator.keyIndex)
-        );
-        vm.mockCall(address(module), callData, abi.encode(slot));
-        vm.expectCall(address(module), callData);
-    }
-
-    function _expectSync(uint256 balanceGwei) internal {
+    function _expectReport(uint256 balanceGwei) internal {
         vm.expectCall(
             address(module),
             abi.encodeCall(
-                ICuratedModule.syncValidatorBalance,
+                ICuratedModule.reportPartialWithdrawal,
                 (
                     fixture.data.validator.nodeOperatorId,
                     fixture.data.validator.keyIndex,
+                    fixture.data.withdrawal.object.index,
+                    fixture.data.withdrawalBlock.header.slot.unwrap(),
                     balanceGwei * 1 gwei,
-                    fixture.data.recentBlock.header.slot.unwrap(),
-                    true
+                    fixture.data.recentBlock.header.slot.unwrap()
                 )
             )
         );
@@ -783,7 +769,7 @@ contract CuratedVerifierPartialWithdrawalTest is CuratedVerifierPartialWithdrawa
     }
 
     function test_processPartialWithdrawalProof_HappyPath() public {
-        _expectSync(BALANCE_GWEI);
+        _expectReport(BALANCE_GWEI);
 
         verifier.processPartialWithdrawalProof(fixture.data);
     }
@@ -827,14 +813,7 @@ contract CuratedVerifierPartialWithdrawalTest is CuratedVerifierPartialWithdrawa
         _loadFixture("recent", "gloas", "gloas", balanceGwei);
         _setMocks();
 
-        _expectSync(balanceGwei);
-
-        verifier.processPartialWithdrawalProof(fixture.data);
-    }
-
-    function test_processPartialWithdrawalProof_HappyPath_CheckpointBelowWithdrawalSlot() public {
-        _setCheckpoint(fixture.data.withdrawalBlock.header.slot.unwrap() - 1);
-        _expectSync(BALANCE_GWEI);
+        _expectReport(balanceGwei);
 
         verifier.processPartialWithdrawalProof(fixture.data);
     }
@@ -983,22 +962,6 @@ contract CuratedVerifierPartialWithdrawalTest is CuratedVerifierPartialWithdrawa
         verifier.processPartialWithdrawalProof(fixture.data);
     }
 
-    function test_processPartialWithdrawalProof_RevertWhen_StaleWithdrawal_CheckpointAtWithdrawalSlot() public {
-        _setCheckpoint(fixture.data.withdrawalBlock.header.slot.unwrap());
-
-        vm.expectRevert(ICuratedVerifier.StaleWithdrawal.selector);
-        verifier.processPartialWithdrawalProof(fixture.data);
-    }
-
-    function test_processPartialWithdrawalProof_RevertWhen_StaleWithdrawal_CheckpointAboveWithdrawalSlot() public {
-        uint64 checkpoint = fixture.data.withdrawalBlock.header.slot.unwrap() + 1;
-        assertLt(checkpoint, fixture.data.recentBlock.header.slot.unwrap());
-        _setCheckpoint(checkpoint);
-
-        vm.expectRevert(ICuratedVerifier.StaleWithdrawal.selector);
-        verifier.processPartialWithdrawalProof(fixture.data);
-    }
-
     function test_processPartialWithdrawalProof_RevertWhen_Paused() public {
         _pause();
 
@@ -1021,7 +984,7 @@ contract CuratedVerifierHistoricalPartialWithdrawalTest is CuratedVerifierPartia
     }
 
     function test_processHistoricalPartialWithdrawalProof_HappyPath() public {
-        _expectSync(BALANCE_GWEI);
+        _expectReport(BALANCE_GWEI);
 
         verifier.processHistoricalPartialWithdrawalProof(fixture.data);
     }

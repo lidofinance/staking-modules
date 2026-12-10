@@ -8,12 +8,18 @@ import { IStakingModuleV2 } from "./IStakingModule.sol";
 import { IMetaRegistry } from "./IMetaRegistry.sol";
 
 interface ICuratedModule is IBaseModule, IStakingModuleV2 {
+    struct BalanceCheckpoint {
+        uint64 slot; // Slot of the beacon state of the last synced balance.
+        uint64 withdrawalIndex; // Index of the last reported partial withdrawal.
+    }
+
     event ValidatorBalanceSynced(
         uint256 indexed nodeOperatorId,
         uint256 indexed keyIndex,
         uint64 balanceSlot,
         uint256 normalizedBalance
     );
+    event PartialWithdrawalReported(uint256 indexed nodeOperatorId, uint256 indexed keyIndex, uint64 withdrawalIndex);
     event TopUpAllocationEnabled(uint256 indexed nodeOperatorId);
     event TopUpAllocationDisabled(uint256 indexed nodeOperatorId);
 
@@ -21,6 +27,7 @@ interface ICuratedModule is IBaseModule, IStakingModuleV2 {
     error SenderIsNotMetaRegistry();
     error BalanceDecreaseNotAllowed();
     error StaleBalanceUpdate();
+    error StaleWithdrawal();
 
     /// @notice Role allowed to enable top-up allocation for node operators.
     function ENABLE_TOP_UP_ALLOCATION_ROLE() external view returns (bytes32);
@@ -30,25 +37,46 @@ interface ICuratedModule is IBaseModule, IStakingModuleV2 {
     function initialize(address admin) external;
 
     /// @notice Synchronizes a key's allocated balance to a verified consensus-layer balance.
-    /// @dev Requires a newer balance slot and a changed normalized balance.
+    /// @dev Requires a newer balance slot and a higher normalized balance.
     /// @param nodeOperatorId ID of the Node Operator.
     /// @param keyIndex Index of the key in the Node Operator's keys storage.
     /// @param currentBalanceWei Verified consensus-layer validator balance in wei.
     /// @param balanceSlot Slot of the beacon state containing the verified balance.
-    /// @param allowDecrease Whether the proof permits decreasing the allocated balance.
     function syncValidatorBalance(
         uint256 nodeOperatorId,
         uint256 keyIndex,
         uint256 currentBalanceWei,
-        uint64 balanceSlot,
-        bool allowDecrease
+        uint64 balanceSlot
     ) external;
 
-    /// @notice Returns the slot of the last balance checkpoint of a key.
+    /// @notice Reports a partial withdrawal of a key and synchronizes its allocated balance to a verified
+    ///         consensus-layer balance.
+    /// @dev Requires a withdrawal slot above the last balance checkpoint, a withdrawal index above the last reported
+    ///      one, a newer balance slot and a changed normalized balance.
     /// @param nodeOperatorId ID of the Node Operator.
     /// @param keyIndex Index of the key in the Node Operator's keys storage.
-    /// @return slot Slot of the last balance checkpoint, zero if there is none.
-    function getLastBalanceCheckpointSlot(uint256 nodeOperatorId, uint256 keyIndex) external view returns (uint64 slot);
+    /// @param withdrawalIndex Index of the proven withdrawal.
+    /// @param withdrawalSlot Slot of the beacon state containing the proven withdrawal.
+    /// @param currentBalanceWei Verified consensus-layer validator balance in wei.
+    /// @param balanceSlot Slot of the beacon state containing the verified balance.
+    function reportPartialWithdrawal(
+        uint256 nodeOperatorId,
+        uint256 keyIndex,
+        uint64 withdrawalIndex,
+        uint64 withdrawalSlot,
+        uint256 currentBalanceWei,
+        uint64 balanceSlot
+    ) external;
+
+    /// @notice Returns the last balance checkpoint of a key.
+    /// @param nodeOperatorId ID of the Node Operator.
+    /// @param keyIndex Index of the key in the Node Operator's keys storage.
+    /// @return slot Slot of the beacon state of the last synced balance, zero if there is none.
+    /// @return withdrawalIndex Index of the last reported partial withdrawal, zero if there is none.
+    function getLastBalanceCheckpoint(
+        uint256 nodeOperatorId,
+        uint256 keyIndex
+    ) external view returns (uint64 slot, uint64 withdrawalIndex);
 
     /// @notice Migrates a V2 proxy to proof-based exit accounting.
     /// @dev Must be called atomically with the proxy upgrade.
