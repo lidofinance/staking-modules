@@ -134,6 +134,8 @@ def sync_galxe() -> None:
         data = response.json()["data"]["space"]["loyaltyPointsRanks"]
         for edge in data["edges"]:
             node = edge["node"]
+            if node["address"] is None:
+                continue
             rows.append([node["address"]["address"].lower(), int(node["points"])])
         if not data["pageInfo"]["hasNextPage"]:
             break

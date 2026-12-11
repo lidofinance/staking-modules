@@ -61,7 +61,9 @@ class PerformanceFrame:
                 (assigned for _, assigned in performance),
                 default=0,
             )
-            if performance and all(meets_threshold for meets_threshold, _ in performance):
+            if sum(meets_threshold for meets_threshold, _ in performance) * 2 > len(
+                performance
+            ):
                 eligible.add(operator_id)
 
         return cls(
