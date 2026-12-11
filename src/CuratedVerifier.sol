@@ -79,10 +79,7 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
     /// @dev Historical summaries started accumulating from the slot of Capella fork.
     Slot public immutable CAPELLA_SLOT;
 
-    /// @dev Withdrawal credentials validators are supposed to have.
-    bytes32 public immutable WITHDRAWAL_CREDENTIALS;
-
-    /// @dev Withdrawal address encoded in the configured withdrawal credentials.
+    /// @dev An address withdrawals are supposed to happen to (Lido withdrawal credentials).
     address public immutable WITHDRAWAL_ADDRESS;
 
     /// @dev Staking module contract.
@@ -90,7 +87,7 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
 
     /// @dev The verifier serves the pre-Gloas and Gloas state layouts only, @see `GLOAS_SLOT`.
     constructor(
-        bytes32 withdrawalCredentials,
+        address withdrawalAddress,
         address module,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
@@ -99,7 +96,7 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
         Slot capellaSlot,
         address admin
     ) {
-        if (withdrawalCredentials == bytes32(0)) revert ZeroWithdrawalCredentials();
+        if (withdrawalAddress == address(0)) revert ZeroWithdrawalAddress();
         if (module == address(0)) revert ZeroModuleAddress();
         if (admin == address(0)) revert ZeroAdminAddress();
         if (slotsPerEpoch == 0 || secondsPerSlot == 0) revert InvalidChainConfig();
@@ -107,8 +104,7 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
         if (capellaSlot > firstSupportedSlot) revert InvalidCapellaSlot();
         if (capellaSlot.unwrap() % SLOTS_PER_HISTORICAL_ROOT != 0) revert InvalidCapellaSlot();
 
-        WITHDRAWAL_CREDENTIALS = withdrawalCredentials;
-        WITHDRAWAL_ADDRESS = address(uint160(uint256(withdrawalCredentials)));
+        WITHDRAWAL_ADDRESS = withdrawalAddress;
         MODULE = IBaseModule(module);
 
         SLOTS_PER_EPOCH = slotsPerEpoch;
@@ -191,10 +187,6 @@ contract CuratedVerifier is ICuratedVerifier, AccessControlEnumerable, PausableW
         {
             bytes32 trustedHeaderRoot = _getParentBlockRoot(data.recentBlock.rootsTimestamp);
             if (trustedHeaderRoot != data.recentBlock.header.hashTreeRoot()) revert InvalidBlockHeader();
-        }
-
-        if (data.validator.object.withdrawalCredentials != WITHDRAWAL_CREDENTIALS) {
-            revert InvalidWithdrawalCredentials();
         }
 
         if (data.validator.object.slashed) revert ValidatorIsSlashed();

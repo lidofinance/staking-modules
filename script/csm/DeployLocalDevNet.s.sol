@@ -7,7 +7,6 @@ import { DeployBase } from "./DeployBase.s.sol";
 import { BaseOracle } from "../../src/lib/base-oracle/BaseOracle.sol";
 import { HashConsensus } from "../../src/lib/base-oracle/HashConsensus.sol";
 import { ILidoLocator } from "../../src/interfaces/ILidoLocator.sol";
-import { WCType } from "../utils/WithdrawalCredentials.sol";
 
 contract DeployLocalDevNet is DeployBase {
     constructor() DeployBase("local-devnet", vm.envUint("DEVNET_CHAIN_ID")) {
@@ -28,7 +27,6 @@ contract DeployLocalDevNet is DeployBase {
         // Verifier
         config.verifierFirstSupportedSlot = vm.envUint("DEVNET_ELECTRA_EPOCH") * config.slotsPerEpoch;
         config.verifierGloasSlot = vm.envUint("DEVNET_GLOAS_EPOCH") * config.slotsPerEpoch;
-        config.verifierWcType = WCType.Eth1;
         config.capellaSlot = vm.envUint("DEVNET_CAPELLA_EPOCH") * config.slotsPerEpoch;
         config.minWithdrawalRatio = 9900;
 

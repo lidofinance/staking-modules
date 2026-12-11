@@ -82,10 +82,7 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
     /// @dev Historical summaries started accumulating from the slot of Capella fork.
     Slot public immutable CAPELLA_SLOT;
 
-    /// @dev Withdrawal credentials validators are supposed to have.
-    bytes32 public immutable WITHDRAWAL_CREDENTIALS;
-
-    /// @dev Withdrawal address encoded in the configured withdrawal credentials.
+    /// @dev An address withdrawals are supposed to happen to (Lido withdrawal credentials).
     address public immutable WITHDRAWAL_ADDRESS;
 
     /// @dev Staking module contract.
@@ -93,7 +90,7 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
 
     /// @dev The verifier serves the pre-Gloas and Gloas state layouts only, @see `GLOAS_SLOT`.
     constructor(
-        bytes32 withdrawalCredentials,
+        address withdrawalAddress,
         address module,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
@@ -103,7 +100,7 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
         uint256 minWithdrawalRatio,
         address admin
     ) {
-        if (withdrawalCredentials == bytes32(0)) revert ZeroWithdrawalCredentials();
+        if (withdrawalAddress == address(0)) revert ZeroWithdrawalAddress();
         if (module == address(0)) revert ZeroModuleAddress();
         if (admin == address(0)) revert ZeroAdminAddress();
         if (slotsPerEpoch == 0 || secondsPerSlot == 0) revert InvalidChainConfig();
@@ -112,8 +109,7 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
         if (capellaSlot.unwrap() % SLOTS_PER_HISTORICAL_ROOT != 0) revert InvalidCapellaSlot();
         if (minWithdrawalRatio == 0 || minWithdrawalRatio > MAX_BP) revert InvalidMinWithdrawalRatio();
 
-        WITHDRAWAL_CREDENTIALS = withdrawalCredentials;
-        WITHDRAWAL_ADDRESS = address(uint160(uint256(withdrawalCredentials)));
+        WITHDRAWAL_ADDRESS = withdrawalAddress;
         MODULE = IBaseModule(module);
         MIN_WITHDRAWAL_RATIO = minWithdrawalRatio;
 
@@ -355,9 +351,6 @@ contract Verifier is IVerifier, AccessControlEnumerable, PausableWithRoles {
         uint256 nodeOperatorId,
         uint256 keyIndex
     ) internal view returns (uint256 withdrawalAmount) {
-        if (validator.object.withdrawalCredentials != WITHDRAWAL_CREDENTIALS) {
-            revert InvalidWithdrawalCredentials();
-        }
         if (withdrawal.object.withdrawalAddress != WITHDRAWAL_ADDRESS) {
             revert InvalidWithdrawalAddress();
         }

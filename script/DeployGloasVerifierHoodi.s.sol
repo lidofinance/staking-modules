@@ -4,7 +4,6 @@
 pragma solidity 0.8.33;
 
 import { DeployGloasVerifierBase } from "./DeployGloasVerifier.s.sol";
-import { WCType } from "./utils/WithdrawalCredentials.sol";
 
 abstract contract DeployGloasVerifierHoodi is DeployGloasVerifierBase {
     constructor() DeployGloasVerifierBase("hoodi", 560048) {
@@ -37,7 +36,6 @@ contract DeployGloasVerifierHoodiCSM is DeployGloasVerifierHoodi {
     constructor() {
         module = 0x79CEf36D84743222f37765204Bec41E92a93E59d;
 
-        config.verifierWcType = WCType.Eth1;
         config.minWithdrawalRatio = 9900;
     }
 }
@@ -46,7 +44,6 @@ contract DeployGloasVerifierHoodiCSM0x02 is DeployGloasVerifierHoodi {
     constructor() {
         module = 0xbb7dd81FAC80f3Effa10eA8b973c15AE65a4CAf9;
 
-        config.verifierWcType = WCType.Compounding;
         config.minWithdrawalRatio = 9900;
     }
 }
@@ -56,7 +53,5 @@ contract DeployGloasVerifierHoodiCurated is DeployGloasVerifierHoodi {
         module = 0x87EB69Ae51317405FD285efD2326a4a11f6173b9;
 
         curated = true;
-
-        config.verifierWcType = WCType.Compounding;
     }
 }
