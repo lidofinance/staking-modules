@@ -11,7 +11,6 @@ import { BaseVerifier } from "src/abstract/BaseVerifier.sol";
 import { Verifier } from "src/Verifier.sol";
 import { BeaconBlockHeader, Slot } from "src/lib/Types.sol";
 import { SSZ } from "src/lib/SSZ.sol";
-import { WCType, toWC } from "script/utils/WithdrawalCredentials.sol";
 
 import { IBaseVerifier } from "src/interfaces/IBaseVerifier.sol";
 import { IVerifier } from "src/interfaces/IVerifier.sol";
@@ -30,7 +29,7 @@ uint256 constant MIN_WITHDRAWAL_RATIO = 9000;
 /// @dev Runs the `BaseVerifier` suites against `Verifier`.
 abstract contract VerifierDeployer is BaseVerifierTestBase {
     function _newVerifier(
-        bytes32 withdrawalCredentials,
+        address withdrawalAddress,
         address moduleAddress,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
@@ -41,7 +40,7 @@ abstract contract VerifierDeployer is BaseVerifierTestBase {
     ) internal override returns (BaseVerifier) {
         return
             new Verifier({
-                withdrawalCredentials: withdrawalCredentials,
+                withdrawalAddress: withdrawalAddress,
                 module: moduleAddress,
                 slotsPerEpoch: slotsPerEpoch,
                 secondsPerSlot: secondsPerSlot,
@@ -56,7 +55,7 @@ abstract contract VerifierDeployer is BaseVerifierTestBase {
 
 contract VerifierConstructorTest is BaseVerifierConstructorTest, VerifierDeployer {
     function test_constructor_MinWithdrawalRatio() public {
-        verifier = _newVerifier(someBytes32(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
+        verifier = _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
 
         assertEq(Verifier(address(verifier)).MIN_WITHDRAWAL_RATIO(), MIN_WITHDRAWAL_RATIO);
     }
@@ -74,7 +73,7 @@ contract VerifierConstructorTest is BaseVerifierConstructorTest, VerifierDeploye
     function _newVerifierWithRatio(uint256 minWithdrawalRatio) internal returns (Verifier) {
         return
             new Verifier({
-                withdrawalCredentials: someBytes32(),
+                withdrawalAddress: nextAddress(),
                 module: address(module),
                 slotsPerEpoch: 32,
                 secondsPerSlot: 12,
@@ -170,7 +169,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         admin = nextAddress("ADMIN");
 
         verifier = new Verifier({
-            withdrawalCredentials: fixture.data.validator.object.withdrawalCredentials,
+            withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -253,15 +252,6 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         fixture.data.withdrawalBlock.header.slot = Slot.wrap(recentBlock.slot.unwrap() - 8192 - 1);
 
         vm.expectRevert(IBaseVerifier.BlockRootNotInRange.selector);
-        verifier.processWithdrawalProof(fixture.data);
-    }
-
-    function test_processWithdrawalProof_RevertWhen_VerifierEth1AndValidatorCompounding() public {
-        address withdrawalAddress = fixture.data.withdrawal.object.withdrawalAddress;
-        assertEq(verifier.WITHDRAWAL_CREDENTIALS(), toWC(withdrawalAddress, WCType.Eth1));
-        fixture.data.validator.object.withdrawalCredentials = toWC(withdrawalAddress, WCType.Compounding);
-
-        vm.expectRevert(IBaseVerifier.InvalidWithdrawalCredentials.selector);
         verifier.processWithdrawalProof(fixture.data);
     }
 
@@ -432,7 +422,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         }
 
         verifier = new Verifier({
-            withdrawalCredentials: fixture.data.validator.object.withdrawalCredentials,
+            withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -453,7 +443,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         }
 
         verifier = new Verifier({
-            withdrawalCredentials: fixture.data.validator.object.withdrawalCredentials,
+            withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -474,7 +464,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         }
 
         verifier = new Verifier({
-            withdrawalCredentials: fixture.data.validator.object.withdrawalCredentials,
+            withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,

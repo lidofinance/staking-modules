@@ -5,7 +5,6 @@ pragma solidity 0.8.33;
 
 import { IBaseVerifier } from "./IBaseVerifier.sol";
 
-/// @notice Verifier of the modules settling withdrawals by the full withdrawal amount.
 interface IVerifier is IBaseVerifier {
     /// @notice Withdrawal proof input shared by the recent and historical withdrawal flows.
     /// @dev `withdrawalBlock.proof` proves the withdrawal block against `recentBlock` state. The recent flow resolves

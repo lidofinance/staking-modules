@@ -8,8 +8,7 @@ import { GIndex } from "../lib/GIndex.sol";
 
 import { IBaseModule } from "./IBaseModule.sol";
 
-/// @notice Proofs shared by the module verifiers. The withdrawal proofs differ per module and live in the
-///         module verifier interfaces.
+/// @notice Proofs shared by the module verifiers.
 interface IBaseVerifier {
     struct RecentHeaderWitness {
         BeaconBlockHeader header; // Header of a block which root is a root at rootsTimestamp.
@@ -67,13 +66,12 @@ interface IBaseVerifier {
     error ValidatorIsNotExiting();
     error ValidatorIsNotWithdrawable();
     error ValidatorIsWithdrawable();
-    error InvalidWithdrawalCredentials();
     error InvalidWithdrawalAddress();
     error InvalidPublicKey();
     error InvalidValidatorIndex();
     error UnsupportedSlot(Slot slot);
     error ZeroModuleAddress();
-    error ZeroWithdrawalCredentials();
+    error ZeroWithdrawalAddress();
     error ZeroAdminAddress();
     error InvalidGloasSlot();
     error InvalidCapellaSlot();
@@ -116,9 +114,7 @@ interface IBaseVerifier {
 
     function CAPELLA_SLOT() external view returns (Slot);
 
-    function WITHDRAWAL_CREDENTIALS() external view returns (bytes32);
-
-    /// @notice Withdrawal address encoded in the configured withdrawal credentials.
+    /// @notice An address withdrawals are supposed to happen to (Lido withdrawal credentials).
     function WITHDRAWAL_ADDRESS() external view returns (address);
 
     function MODULE() external view returns (IBaseModule);

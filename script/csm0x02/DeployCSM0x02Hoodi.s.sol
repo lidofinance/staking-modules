@@ -4,7 +4,6 @@
 pragma solidity 0.8.33;
 
 import { DeployCSM0x02Base } from "./DeployCSM0x02Base.s.sol";
-import { WCType } from "../utils/WithdrawalCredentials.sol";
 
 contract DeployCSM0x02Hoodi is DeployCSM0x02Base {
     constructor() DeployCSM0x02Base("hoodi", 560048) {
@@ -39,7 +38,6 @@ contract DeployCSM0x02Hoodi is DeployCSM0x02Base {
         // TODO: set to GLOAS_FORK_EPOCH * config.slotsPerEpoch once the Hoodi fork is scheduled
         // @see https://github.com/eth-clients/hoodi/blob/main/metadata/config.yaml
         config.verifierGloasSlot = type(uint64).max;
-        config.verifierWcType = WCType.Compounding;
         config.capellaSlot = 0; // @see https://github.com/eth-clients/hoodi/blob/main/metadata/config.yaml#L33
         config.minWithdrawalRatio = 9900;
 

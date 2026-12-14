@@ -10,7 +10,6 @@ import { GIndex } from "src/lib/GIndex.sol";
 import { GIndices } from "src/lib/GIndices.sol";
 import { BeaconBlockHeader, FAR_FUTURE_EPOCH, Slot } from "src/lib/Types.sol";
 import { SSZ } from "src/lib/SSZ.sol";
-import { WCType, toWC } from "script/utils/WithdrawalCredentials.sol";
 
 import { IBaseVerifier } from "src/interfaces/IBaseVerifier.sol";
 import { IBaseModule } from "src/interfaces/IBaseModule.sol";
@@ -48,7 +47,7 @@ abstract contract BaseVerifierTestBase is Test, Utilities {
     address internal stranger;
 
     function _newVerifier(
-        bytes32 withdrawalCredentials,
+        address withdrawalAddress,
         address moduleAddress,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
@@ -64,9 +63,9 @@ abstract contract BaseVerifierTestBase is Test, Utilities {
         stranger = nextAddress("STRANGER");
     }
 
-    function _deployVerifier(bytes32 withdrawalCredentials, Slot firstSupportedSlot, Slot gloasSlot) internal {
+    function _deployVerifier(address withdrawalAddress, Slot firstSupportedSlot, Slot gloasSlot) internal {
         verifier = _newVerifier({
-            withdrawalCredentials: withdrawalCredentials,
+            withdrawalAddress: withdrawalAddress,
             moduleAddress: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -97,10 +96,9 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
 
     function test_constructor_HappyPath() public {
         address withdrawalAddress = nextAddress("WITHDRAWAL_ADDRESS");
-        bytes32 withdrawalCredentials = toWC(withdrawalAddress, WCType.Compounding);
 
         verifier = _newVerifier({
-            withdrawalCredentials: withdrawalCredentials,
+            withdrawalAddress: withdrawalAddress,
             moduleAddress: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -110,7 +108,6 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
             adminAddress: admin
         });
 
-        assertEq(verifier.WITHDRAWAL_CREDENTIALS(), withdrawalCredentials);
         assertEq(verifier.WITHDRAWAL_ADDRESS(), withdrawalAddress);
         assertEq(address(verifier.MODULE()), address(module));
         assertEq(verifier.SLOTS_PER_EPOCH(), 32);
@@ -137,7 +134,7 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
     function test_constructor_AlignedCapellaSlot(uint64 slot) public {
         Slot capellaSlot = Slot.wrap(slot - (slot % 8192));
         verifier = _newVerifier({
-            withdrawalCredentials: someBytes32(),
+            withdrawalAddress: nextAddress(),
             moduleAddress: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -152,23 +149,23 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
 
     function test_constructor_RevertWhen_InvalidChainConfig_SlotsPerEpoch() public {
         vm.expectRevert(IBaseVerifier.InvalidChainConfig.selector);
-        _newVerifier(someBytes32(), address(module), 0, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
+        _newVerifier(nextAddress(), address(module), 0, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
     }
 
     function test_constructor_RevertWhen_InvalidChainConfig_SecondsPerSlot() public {
         vm.expectRevert(IBaseVerifier.InvalidChainConfig.selector);
-        _newVerifier(someBytes32(), address(module), 32, 0, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
+        _newVerifier(nextAddress(), address(module), 32, 0, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
     }
 
     function test_constructor_RevertWhen_InvalidGloasSlot() public {
         vm.expectRevert(IBaseVerifier.InvalidGloasSlot.selector);
-        _newVerifier(someBytes32(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT.dec(), Slot.wrap(8192), admin);
+        _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT.dec(), Slot.wrap(8192), admin);
     }
 
     function test_constructor_RevertWhen_InvalidCapellaSlot() public {
         vm.expectRevert(IBaseVerifier.InvalidCapellaSlot.selector);
         // The first multiple of 8192 above `FIRST_SLOT`.
-        _newVerifier(someBytes32(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(106_496), admin);
+        _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(106_496), admin);
     }
 
     function test_constructor_RevertWhen_UnalignedCapellaSlot(uint64 slot) public {
@@ -176,22 +173,22 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
         vm.assume(slot % 8192 != 0);
 
         vm.expectRevert(IBaseVerifier.InvalidCapellaSlot.selector);
-        _newVerifier(someBytes32(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(slot), admin);
+        _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(slot), admin);
     }
 
     function test_constructor_RevertWhen_ZeroModuleAddress() public {
         vm.expectRevert(IBaseVerifier.ZeroModuleAddress.selector);
-        _newVerifier(someBytes32(), address(0), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
+        _newVerifier(nextAddress(), address(0), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
     }
 
-    function test_constructor_RevertWhen_ZeroWithdrawalCredentials() public {
-        vm.expectRevert(IBaseVerifier.ZeroWithdrawalCredentials.selector);
-        _newVerifier(bytes32(0), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
+    function test_constructor_RevertWhen_ZeroWithdrawalAddress() public {
+        vm.expectRevert(IBaseVerifier.ZeroWithdrawalAddress.selector);
+        _newVerifier(address(0), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
     }
 
     function test_constructor_RevertWhen_ZeroAdminAddress() public {
         vm.expectRevert(IBaseVerifier.ZeroAdminAddress.selector);
-        _newVerifier(someBytes32(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), address(0));
+        _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), address(0));
     }
 
     function _assertEq(GIndex actual, GIndex expected) internal pure {
@@ -202,7 +199,7 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
 abstract contract BaseVerifierPauseTest is BaseVerifierTestBase {
     function setUp() public {
         _setUpActors();
-        _deployVerifier(someBytes32(), Slot.wrap(100_500), Slot.wrap(100_500));
+        _deployVerifier(nextAddress(), Slot.wrap(100_500), Slot.wrap(100_500));
     }
 
     function test_pause() public {
@@ -288,7 +285,7 @@ abstract contract BaseVerifierSlashingTest is BaseVerifierTestBase {
 
         // Both the initial slashing and the withdrawable-slot fixture use the pre-Gloas layout.
         _deployVerifier(
-            someBytes32(),
+            nextAddress(),
             Slot.wrap(8192),
             Slot.wrap(fixture.data.validator.object.withdrawableEpoch * 32 + 1)
         );
@@ -419,13 +416,13 @@ abstract contract BaseVerifierSlashingTest is BaseVerifierTestBase {
 abstract contract BaseVerifierExitProofTest is BaseVerifierTestBase {
     Slot internal constant FIRST_SLOT = Slot.wrap(16_384);
     Slot internal constant GLOAS_SLOT = Slot.wrap(32_768);
-    bytes32 internal constant WITHDRAWAL_CREDENTIALS = bytes32(uint256(1));
+    address internal constant WITHDRAWAL_ADDRESS = address(1);
     uint32 internal constant OPERATOR_ID = 3;
     uint32 internal constant KEY_INDEX = 7;
 
     function setUp() public {
         _setUpActors();
-        _deployVerifier(WITHDRAWAL_CREDENTIALS, FIRST_SLOT, GLOAS_SLOT);
+        _deployVerifier(WITHDRAWAL_ADDRESS, FIRST_SLOT, GLOAS_SLOT);
         vm.mockCall(address(module), abi.encodeCall(IBaseModule.reportValidatorExited, (OPERATOR_ID, KEY_INDEX)), "");
     }
 
@@ -500,7 +497,7 @@ abstract contract BaseVerifierExitProofTest is BaseVerifierTestBase {
         bytes memory pubkey = new bytes(48);
         BeaconProofs.ValidatorProof memory proof = BeaconProofs.getValidatorProof({
             pubkey: pubkey,
-            withdrawalCredentials: WITHDRAWAL_CREDENTIALS,
+            withdrawalAddress: WITHDRAWAL_ADDRESS,
             firstSupportedSlot: FIRST_SLOT,
             gloasSlot: gloas ? GLOAS_SLOT : Slot.wrap(BeaconProofs.GLOAS_NOT_SCHEDULED),
             balance: 32 ether,
@@ -545,7 +542,7 @@ abstract contract BaseVerifierBalanceProofTest is BaseVerifierTestBase {
         _setUpActors();
 
         Slot slot = fixture.data.balanceBlock.header.slot;
-        _deployVerifier(someBytes32(), slot.dec(), slot.dec());
+        _deployVerifier(nextAddress(), slot.dec(), slot.dec());
 
         _setMocks();
     }
@@ -585,7 +582,7 @@ abstract contract BaseVerifierBalanceProofTest is BaseVerifierTestBase {
     }
 
     function test_processBalanceProof_RevertWhen_BlockRootNotInRange() public {
-        _deployVerifier(someBytes32(), Slot.wrap(0), Slot.wrap(0));
+        _deployVerifier(nextAddress(), Slot.wrap(0), Slot.wrap(0));
         _setMocks();
 
         fixture.data.balanceBlock.header.slot = fixture.data.recentBlock.header.slot;
@@ -658,7 +655,7 @@ abstract contract BaseVerifierBalanceProofTest is BaseVerifierTestBase {
     function _setUpForkBeforeGloas() internal {
         _loadFixture("electra");
         _deployVerifier(
-            someBytes32(),
+            nextAddress(),
             fixture.data.balanceBlock.header.slot.dec(),
             fixture.data.recentBlock.header.slot.inc()
         );
@@ -668,7 +665,7 @@ abstract contract BaseVerifierBalanceProofTest is BaseVerifierTestBase {
     /// @dev Proves the state of the first Gloas slot.
     function _setUpForkAtGloas() internal {
         Slot slot = fixture.data.balanceBlock.header.slot;
-        _deployVerifier(someBytes32(), slot.dec(), slot);
+        _deployVerifier(nextAddress(), slot.dec(), slot);
         _setMocks();
     }
 
@@ -686,7 +683,7 @@ abstract contract BaseVerifierBalanceProofTest is BaseVerifierTestBase {
 
 contract BaseVerifierTestable is BaseVerifier {
     constructor(
-        bytes32 withdrawalCredentials,
+        address withdrawalAddress,
         address module,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
@@ -696,7 +693,7 @@ contract BaseVerifierTestable is BaseVerifier {
         address admin
     )
         BaseVerifier(
-            withdrawalCredentials,
+            withdrawalAddress,
             module,
             slotsPerEpoch,
             secondsPerSlot,
@@ -764,7 +761,7 @@ contract BaseVerifierGIndexTest is Test, Utilities {
         admin = nextAddress("ADMIN");
 
         verifier = new BaseVerifierTestable({
-            withdrawalCredentials: someBytes32(),
+            withdrawalAddress: nextAddress(),
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -1112,7 +1109,7 @@ contract BaseVerifierGIndexCapellaZeroTest is Test, Utilities {
         admin = nextAddress("ADMIN");
 
         verifier = new BaseVerifierTestable({
-            withdrawalCredentials: someBytes32(),
+            withdrawalAddress: nextAddress(),
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -1225,7 +1222,7 @@ contract BaseVerifierValidatorBalanceTest is Test, Utilities {
         admin = nextAddress("ADMIN");
 
         verifier = new BaseVerifierTestable({
-            withdrawalCredentials: someBytes32(),
+            withdrawalAddress: nextAddress(),
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -1450,7 +1447,7 @@ contract BaseVerifierParentBlockRootTest is Test, Utilities {
         admin = nextAddress("ADMIN");
 
         verifier = new BaseVerifierTestable({
-            withdrawalCredentials: someBytes32(),
+            withdrawalAddress: nextAddress(),
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,

@@ -14,8 +14,7 @@ import { SSZ } from "../lib/SSZ.sol";
 import { IBaseVerifier } from "../interfaces/IBaseVerifier.sol";
 import { IBaseModule } from "../interfaces/IBaseModule.sol";
 
-/// @notice Beacon state proofs shared by the module verifiers: slashing, exit and balance proofs, and the state
-///         layout they are proven against. Module verifiers add their own withdrawal proofs and balance reports.
+/// @notice Beacon state proofs shared by the module verifiers.
 abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, PausableWithRoles {
     using SSZ for BeaconBlockHeader;
     using SSZ for Validator;
@@ -75,10 +74,7 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
     /// @dev Historical summaries started accumulating from the slot of Capella fork.
     Slot public immutable CAPELLA_SLOT;
 
-    /// @dev Withdrawal credentials validators are supposed to have.
-    bytes32 public immutable WITHDRAWAL_CREDENTIALS;
-
-    /// @dev Withdrawal address encoded in the configured withdrawal credentials.
+    /// @dev An address withdrawals are supposed to happen to (Lido withdrawal credentials).
     address public immutable WITHDRAWAL_ADDRESS;
 
     /// @dev Staking module contract.
@@ -86,7 +82,7 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
 
     /// @dev The verifier serves the pre-Gloas and Gloas state layouts only, @see `GLOAS_SLOT`.
     constructor(
-        bytes32 withdrawalCredentials,
+        address withdrawalAddress,
         address module,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
@@ -95,7 +91,7 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
         Slot capellaSlot,
         address admin
     ) {
-        if (withdrawalCredentials == bytes32(0)) revert ZeroWithdrawalCredentials();
+        if (withdrawalAddress == address(0)) revert ZeroWithdrawalAddress();
         if (module == address(0)) revert ZeroModuleAddress();
         if (admin == address(0)) revert ZeroAdminAddress();
         if (slotsPerEpoch == 0 || secondsPerSlot == 0) revert InvalidChainConfig();
@@ -103,8 +99,7 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
         if (capellaSlot > firstSupportedSlot) revert InvalidCapellaSlot();
         if (capellaSlot.unwrap() % SLOTS_PER_HISTORICAL_ROOT != 0) revert InvalidCapellaSlot();
 
-        WITHDRAWAL_CREDENTIALS = withdrawalCredentials;
-        WITHDRAWAL_ADDRESS = address(uint160(uint256(withdrawalCredentials)));
+        WITHDRAWAL_ADDRESS = withdrawalAddress;
         MODULE = IBaseModule(module);
 
         SLOTS_PER_EPOCH = slotsPerEpoch;

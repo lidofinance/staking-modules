@@ -23,7 +23,7 @@ contract CuratedVerifier is ICuratedVerifier, BaseVerifier {
 
     /// @dev The verifier serves the pre-Gloas and Gloas state layouts only, @see `GLOAS_SLOT`.
     constructor(
-        bytes32 withdrawalCredentials,
+        address withdrawalAddress,
         address module,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
@@ -33,7 +33,7 @@ contract CuratedVerifier is ICuratedVerifier, BaseVerifier {
         address admin
     )
         BaseVerifier(
-            withdrawalCredentials,
+            withdrawalAddress,
             module,
             slotsPerEpoch,
             secondsPerSlot,
@@ -51,10 +51,6 @@ contract CuratedVerifier is ICuratedVerifier, BaseVerifier {
         {
             bytes32 trustedHeaderRoot = _getParentBlockRoot(data.recentBlock.rootsTimestamp);
             if (trustedHeaderRoot != data.recentBlock.header.hashTreeRoot()) revert InvalidBlockHeader();
-        }
-
-        if (data.validator.object.withdrawalCredentials != WITHDRAWAL_CREDENTIALS) {
-            revert InvalidWithdrawalCredentials();
         }
 
         if (data.validator.object.slashed) revert ValidatorIsSlashed();

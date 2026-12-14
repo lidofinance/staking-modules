@@ -5,7 +5,6 @@ pragma solidity 0.8.33;
 
 import { IBaseVerifier } from "./IBaseVerifier.sol";
 
-/// @notice Verifier of the Curated Module, settling withdrawals by the withdrawable epoch and partial withdrawals.
 interface ICuratedVerifier is IBaseVerifier {
     struct ProcessWithdrawnInput {
         ValidatorWitness validator;

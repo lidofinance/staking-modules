@@ -39,7 +39,6 @@ import { JsonBindings } from "../utils/JsonBindings.sol";
 import { Dummy } from "../utils/Dummy.sol";
 import { CommonScriptUtils } from "../utils/Common.sol";
 import { Slot } from "../../src/lib/Types.sol";
-import { WCType, toWC } from "../utils/WithdrawalCredentials.sol";
 
 struct GateCurveParams {
     IParametersRegistry.MarkedUint248 generalDelayedPenaltyAdditionalFine;
@@ -117,7 +116,6 @@ struct CuratedDeployParams {
     bytes32 gIFirstBalanceNode;
     uint256 verifierFirstSupportedSlot;
     uint256 verifierGloasSlot;
-    WCType verifierWcType;
     uint256 capellaSlot;
     uint256 minWithdrawalRatio;
     // Accounting
@@ -312,7 +310,7 @@ abstract contract DeployBase is Script {
             );
 
             verifier = new CuratedVerifier({
-                withdrawalCredentials: toWC(locator.withdrawalVault(), config.verifierWcType),
+                withdrawalAddress: locator.withdrawalVault(),
                 module: address(curatedModule),
                 slotsPerEpoch: uint64(config.slotsPerEpoch),
                 secondsPerSlot: uint64(config.secondsPerSlot),

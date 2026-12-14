@@ -13,7 +13,6 @@ import { WithdrawnValidatorInfo } from "./interfaces/IBaseModule.sol";
 import { ICSModule } from "./interfaces/ICSModule.sol";
 import { ValidatorBalanceLimits } from "./lib/ValidatorBalanceLimits.sol";
 
-/// @notice Verifier of the modules settling withdrawals by the full withdrawal amount.
 contract Verifier is IVerifier, BaseVerifier {
     using SSZ for BeaconBlockHeader;
     using SSZ for Withdrawal;
@@ -27,7 +26,7 @@ contract Verifier is IVerifier, BaseVerifier {
 
     /// @dev The verifier serves the pre-Gloas and Gloas state layouts only, @see `GLOAS_SLOT`.
     constructor(
-        bytes32 withdrawalCredentials,
+        address withdrawalAddress,
         address module,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
@@ -38,7 +37,7 @@ contract Verifier is IVerifier, BaseVerifier {
         address admin
     )
         BaseVerifier(
-            withdrawalCredentials,
+            withdrawalAddress,
             module,
             slotsPerEpoch,
             secondsPerSlot,
@@ -189,9 +188,6 @@ contract Verifier is IVerifier, BaseVerifier {
         uint256 nodeOperatorId,
         uint256 keyIndex
     ) internal view returns (uint256 withdrawalAmount) {
-        if (validator.object.withdrawalCredentials != WITHDRAWAL_CREDENTIALS) {
-            revert InvalidWithdrawalCredentials();
-        }
         if (withdrawal.object.withdrawalAddress != WITHDRAWAL_ADDRESS) {
             revert InvalidWithdrawalAddress();
         }

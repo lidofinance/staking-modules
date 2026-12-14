@@ -23,7 +23,6 @@ const MAX_VALIDATORS = 1_000;
  * @param {Object} opts
  * @param {string} opts.fork - Fork from the `ssz` library.
  * @param {string} opts.address - Ethereum address for the withdrawal credentials.
- * @param {number} opts.credentialsPrefix - Withdrawal credentials type.
  * @param {number} opts.stateEpoch - Epoch of the recent block's state.
  * @param {Array<{index: number, nodeOperatorId: number, keyIndex: number, withdrawableEpoch: number, balanceGwei: number}>} opts.validators
  * @param {number} opts.selected - Position of the validator to provide the fixture for in the `validators` list.
@@ -63,7 +62,7 @@ function main(opts) {
     validator.exitEpoch = v.withdrawableEpoch - MIN_VALIDATOR_WITHDRAWABILITY_DELAY;
     validator.withdrawableEpoch = v.withdrawableEpoch;
     validator.withdrawalCredentials = new Uint8Array([
-      ...new Uint8Array([opts.credentialsPrefix]),
+      ...new Uint8Array([0x02]),
       ...new Uint8Array(11), // gap
       ...hexStrToBytesArr(opts.address),
     ]);
@@ -155,7 +154,6 @@ class Faker {
 main({
   fork: process.argv[2],
   address: "b3e29c46ee1745724417c0c51eb2351a1c01cf36",
-  credentialsPrefix: 0x02,
   stateEpoch: 100_500,
   validators: [
     // An exited validator with the balance left for the sweep.

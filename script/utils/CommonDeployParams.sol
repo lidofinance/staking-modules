@@ -3,8 +3,6 @@
 
 pragma solidity 0.8.33;
 
-import { WCType } from "./WithdrawalCredentials.sol";
-
 /// @dev Deployment parameters shared by CSM, CSM 0x02 and Curated, including their legacy artifacts.
 struct CommonDeployParams {
     address lidoLocatorAddress;
@@ -30,7 +28,6 @@ struct CommonDeployParams {
     uint256 hashConsensusQuorum;
     uint256 verifierFirstSupportedSlot;
     uint256 verifierGloasSlot;
-    WCType verifierWcType;
     uint256 capellaSlot;
     uint256 minWithdrawalRatio;
     uint256[2][] defaultBondCurve;

@@ -87,7 +87,7 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
 
         module = new Stub();
         verifier = new Verifier({
-            withdrawalCredentials: fixture.data.validator.object.withdrawalCredentials,
+            withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -170,13 +170,6 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
-    function test_processHistoricalWithdrawalProof_RevertWhen_InvalidWithdrawalCredentials() public {
-        fixture.data.validator.object.withdrawalCredentials = someBytes32();
-
-        vm.expectRevert(IBaseVerifier.InvalidWithdrawalCredentials.selector);
-        verifier.processHistoricalWithdrawalProof(fixture.data);
-    }
-
     function test_processHistoricalWithdrawalProof_RevertWhen_InvalidWithdrawalAddress() public {
         fixture.data.withdrawal.object.withdrawalAddress = nextAddress();
 
@@ -223,7 +216,7 @@ contract VerifierWithdrawalCrossForkHistoricalTest is VerifierHistoricalBase {
         _loadFixture("electra");
 
         verifier = new Verifier({
-            withdrawalCredentials: fixture.data.validator.object.withdrawalCredentials,
+            withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -254,7 +247,7 @@ contract VerifierWithdrawalCrossForkHistoricalTest is VerifierHistoricalBase {
         _loadFixture("electra");
 
         verifier = new Verifier({
-            withdrawalCredentials: fixture.data.validator.object.withdrawalCredentials,
+            withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -301,7 +294,7 @@ contract VerifierCrossForkHistoricalBalanceTest is Test, Utilities {
         admin = nextAddress("ADMIN");
 
         verifier = new Verifier({
-            withdrawalCredentials: someBytes32(),
+            withdrawalAddress: nextAddress(),
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -374,7 +367,7 @@ contract VerifierCrossForkHistoricalBalanceAtGloasSlotTest is Test, Utilities {
         admin = nextAddress("ADMIN");
 
         verifier = new Verifier({
-            withdrawalCredentials: someBytes32(),
+            withdrawalAddress: nextAddress(),
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
@@ -447,7 +440,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
         admin = nextAddress("ADMIN");
 
         verifier = new Verifier({
-            withdrawalCredentials: someBytes32(),
+            withdrawalAddress: nextAddress(),
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
