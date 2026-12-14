@@ -34,7 +34,7 @@ contract DeployCSM0x02Hoodi is DeployCSM0x02Base {
         config.hashConsensusQuorum = 6;
 
         // Verifier
-        config.verifierFirstSupportedSlot = 143616 * config.slotsPerEpoch; // @see https://github.com/eth-clients/hoodi/blob/main/metadata/config.yaml
+        config.verifierGloasSlot = 143616 * config.slotsPerEpoch; // @see https://github.com/eth-clients/hoodi/blob/main/metadata/config.yaml
         config.capellaSlot = 0; // @see https://github.com/eth-clients/hoodi/blob/main/metadata/config.yaml#L33
         config.minWithdrawalRatio = 9900;
 

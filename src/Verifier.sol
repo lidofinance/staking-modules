@@ -24,17 +24,17 @@ contract Verifier is IVerifier, BaseVerifier {
     ///      expressed in basis points (10 000 = 100%).
     uint256 public immutable MIN_WITHDRAWAL_RATIO;
 
-    /// @dev The verifier serves the Gloas state layout only, so `firstSupportedSlot` must not precede the Gloas fork.
+    /// @dev The verifier serves the Gloas state layout only, starting at `gloasSlot`.
     constructor(
         address withdrawalAddress,
         address module,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
-        Slot firstSupportedSlot,
+        Slot gloasSlot,
         Slot capellaSlot,
         uint256 minWithdrawalRatio,
         address admin
-    ) BaseVerifier(withdrawalAddress, module, slotsPerEpoch, secondsPerSlot, firstSupportedSlot, capellaSlot, admin) {
+    ) BaseVerifier(withdrawalAddress, module, slotsPerEpoch, secondsPerSlot, gloasSlot, capellaSlot, admin) {
         if (minWithdrawalRatio == 0 || minWithdrawalRatio > MAX_BP) revert InvalidMinWithdrawalRatio();
 
         MIN_WITHDRAWAL_RATIO = minWithdrawalRatio;
@@ -42,7 +42,7 @@ contract Verifier is IVerifier, BaseVerifier {
 
     /// @inheritdoc IVerifier
     function processWithdrawalProof(ProcessWithdrawalInput calldata data) external whenResumed {
-        if (data.withdrawalBlock.header.slot < FIRST_SUPPORTED_SLOT) {
+        if (data.withdrawalBlock.header.slot < GLOAS_SLOT) {
             revert UnsupportedSlot(data.withdrawalBlock.header.slot);
         }
 
@@ -83,8 +83,8 @@ contract Verifier is IVerifier, BaseVerifier {
 
     /// @inheritdoc IVerifier
     function processHistoricalWithdrawalProof(ProcessWithdrawalInput calldata data) external whenResumed {
-        if (data.recentBlock.header.slot < FIRST_SUPPORTED_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
-        if (data.withdrawalBlock.header.slot < FIRST_SUPPORTED_SLOT) {
+        if (data.recentBlock.header.slot < GLOAS_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
+        if (data.withdrawalBlock.header.slot < GLOAS_SLOT) {
             revert UnsupportedSlot(data.withdrawalBlock.header.slot);
         }
 
@@ -137,8 +137,8 @@ contract Verifier is IVerifier, BaseVerifier {
 
     /// @inheritdoc IVerifier
     function processHistoricalBalanceProof(ProcessHistoricalBalanceProofInput calldata data) external whenResumed {
-        if (data.recentBlock.header.slot < FIRST_SUPPORTED_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
-        if (data.historicalBlock.header.slot < FIRST_SUPPORTED_SLOT) {
+        if (data.recentBlock.header.slot < GLOAS_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
+        if (data.historicalBlock.header.slot < GLOAS_SLOT) {
             revert UnsupportedSlot(data.historicalBlock.header.slot);
         }
 

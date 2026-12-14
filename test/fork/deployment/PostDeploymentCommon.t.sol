@@ -368,7 +368,7 @@ contract VerifierDeploymentTest is DeploymentBaseTest {
         assertEq(verifier.WITHDRAWAL_ADDRESS(), locator.withdrawalVault());
         assertEq(address(verifier.MODULE()), address(module));
         assertEq(verifier.SLOTS_PER_EPOCH(), deployParams.slotsPerEpoch);
-        assertEq(Slot.unwrap(verifier.FIRST_SUPPORTED_SLOT()), deployParams.verifierFirstSupportedSlot);
+        assertEq(Slot.unwrap(verifier.GLOAS_SLOT()), deployParams.verifierGloasSlot);
         assertEq(Slot.unwrap(verifier.CAPELLA_SLOT()), deployParams.capellaSlot);
         // `CuratedVerifier` has no withdrawal proofs.
         if (moduleType != ModuleType.Curated) {

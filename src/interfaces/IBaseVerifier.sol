@@ -97,7 +97,7 @@ interface IBaseVerifier {
 
     function GI_BLOCK_ROOTS() external view returns (GIndex);
 
-    function FIRST_SUPPORTED_SLOT() external view returns (Slot);
+    function GLOAS_SLOT() external view returns (Slot);
 
     function CAPELLA_SLOT() external view returns (Slot);
 

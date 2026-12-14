@@ -20,7 +20,7 @@ contract DeployParamsJsonTest is Test {
     function test_deployParams() public {
         DeployParams memory params;
         params.aragonAgent = address(0xA11CE);
-        params.verifierFirstSupportedSlot = 100_500;
+        params.verifierGloasSlot = 100_500;
         params.moduleType = keccak256("community-onchain-v1");
         params.topUpQueueLimit = 42;
         params.oracleMembers = new address[](1);
@@ -41,7 +41,7 @@ contract DeployParamsJsonTest is Test {
     function test_deployCSM0x02Params() public {
         DeployCSM0x02Params memory params;
         params.aragonAgent = address(0xA11CE);
-        params.verifierFirstSupportedSlot = 100_500;
+        params.verifierGloasSlot = 100_500;
         params.moduleType = keccak256("community-onchain-v2");
         params.topUpQueueLimit = 42;
         params.oracleMembers = new address[](1);
@@ -61,7 +61,7 @@ contract DeployParamsJsonTest is Test {
     function test_curatedDeployParams() public {
         CuratedDeployParams memory params;
         params.aragonAgent = address(0xA11CE);
-        params.verifierFirstSupportedSlot = 100_500;
+        params.verifierGloasSlot = 100_500;
         params.moduleType = keccak256("curated-onchain-v2");
         params.topUpAllocationEnabler = address(0xC0FFEE);
         params.oracleMembers = new address[](1);

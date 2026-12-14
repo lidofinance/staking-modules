@@ -90,7 +90,7 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
-            firstSupportedSlot: fixture.data.withdrawalBlock.header.slot,
+            gloasSlot: fixture.data.withdrawalBlock.header.slot,
             capellaSlot: Slot.wrap(0),
             minWithdrawalRatio: 9000,
             admin: nextAddress("ADMIN")
@@ -115,7 +115,7 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
     }
 
     function test_processHistoricalWithdrawalProof_RevertWhen_UnsupportedSlot_WithdrawalBlock() public {
-        fixture.data.withdrawalBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.withdrawalBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
             abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.withdrawalBlock.header.slot)
@@ -125,7 +125,7 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
     }
 
     function test_processHistoricalWithdrawalProof_RevertWhen_UnsupportedSlot_RecentBlock() public {
-        fixture.data.recentBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.recentBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
             abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.recentBlock.header.slot)
@@ -228,7 +228,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
-            firstSupportedSlot: Slot.wrap(8192),
+            gloasSlot: Slot.wrap(8192),
             capellaSlot: Slot.wrap(0),
             minWithdrawalRatio: 9000,
             admin: admin
@@ -249,7 +249,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
     }
 
     function test_processHistoricalBalanceProof_RevertWhen_UnsupportedSlot_RecentBlock() public {
-        fixture.data.recentBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.recentBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
             abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.recentBlock.header.slot)
@@ -259,7 +259,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
     }
 
     function test_processHistoricalBalanceProof_RevertWhen_UnsupportedSlot_HistoricalBlock() public {
-        fixture.data.historicalBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.historicalBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
             abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.historicalBlock.header.slot)

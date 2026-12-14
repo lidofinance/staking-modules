@@ -21,20 +21,20 @@ contract CuratedVerifier is ICuratedVerifier, BaseVerifier {
     using SSZ for Withdrawal;
     using SSZ for Validator;
 
-    /// @dev The verifier serves the Gloas state layout only, so `firstSupportedSlot` must not precede the Gloas fork.
+    /// @dev The verifier serves the Gloas state layout only, starting at `gloasSlot`.
     constructor(
         address withdrawalAddress,
         address module,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
-        Slot firstSupportedSlot,
+        Slot gloasSlot,
         Slot capellaSlot,
         address admin
-    ) BaseVerifier(withdrawalAddress, module, slotsPerEpoch, secondsPerSlot, firstSupportedSlot, capellaSlot, admin) {}
+    ) BaseVerifier(withdrawalAddress, module, slotsPerEpoch, secondsPerSlot, gloasSlot, capellaSlot, admin) {}
 
     /// @inheritdoc ICuratedVerifier
     function processWithdrawnProof(ProcessWithdrawnInput calldata data) external whenResumed {
-        if (data.recentBlock.header.slot < FIRST_SUPPORTED_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
+        if (data.recentBlock.header.slot < GLOAS_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
 
         {
             bytes32 trustedHeaderRoot = _getParentBlockRoot(data.recentBlock.rootsTimestamp);
@@ -83,7 +83,7 @@ contract CuratedVerifier is ICuratedVerifier, BaseVerifier {
 
     /// @inheritdoc ICuratedVerifier
     function processPartialWithdrawalProof(ProcessPartialWithdrawalInput calldata data) external whenResumed {
-        if (data.withdrawalBlock.header.slot < FIRST_SUPPORTED_SLOT) {
+        if (data.withdrawalBlock.header.slot < GLOAS_SLOT) {
             revert UnsupportedSlot(data.withdrawalBlock.header.slot);
         }
 
@@ -113,8 +113,8 @@ contract CuratedVerifier is ICuratedVerifier, BaseVerifier {
 
     /// @inheritdoc ICuratedVerifier
     function processHistoricalPartialWithdrawalProof(ProcessPartialWithdrawalInput calldata data) external whenResumed {
-        if (data.recentBlock.header.slot < FIRST_SUPPORTED_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
-        if (data.withdrawalBlock.header.slot < FIRST_SUPPORTED_SLOT) {
+        if (data.recentBlock.header.slot < GLOAS_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
+        if (data.withdrawalBlock.header.slot < GLOAS_SLOT) {
             revert UnsupportedSlot(data.withdrawalBlock.header.slot);
         }
 

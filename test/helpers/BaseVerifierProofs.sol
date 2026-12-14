@@ -88,7 +88,7 @@ library BaseVerifierProofs {
             BeaconProofs.getValidatorProof({
                 pubkey: verifier.MODULE().getSigningKeys(noId, keyIndex, 1),
                 withdrawalAddress: verifier.WITHDRAWAL_ADDRESS(),
-                firstSupportedSlot: verifier.FIRST_SUPPORTED_SLOT(),
+                gloasSlot: verifier.GLOAS_SLOT(),
                 balance: balance,
                 status: status
             });

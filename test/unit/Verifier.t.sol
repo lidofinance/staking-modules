@@ -33,7 +33,7 @@ abstract contract VerifierDeployer is BaseVerifierTestBase {
         address moduleAddress,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
-        Slot firstSupportedSlot,
+        Slot gloasSlot,
         Slot capellaSlot,
         address adminAddress
     ) internal override returns (BaseVerifier) {
@@ -43,7 +43,7 @@ abstract contract VerifierDeployer is BaseVerifierTestBase {
                 module: moduleAddress,
                 slotsPerEpoch: slotsPerEpoch,
                 secondsPerSlot: secondsPerSlot,
-                firstSupportedSlot: firstSupportedSlot,
+                gloasSlot: gloasSlot,
                 capellaSlot: capellaSlot,
                 minWithdrawalRatio: MIN_WITHDRAWAL_RATIO,
                 admin: adminAddress
@@ -75,7 +75,7 @@ contract VerifierConstructorTest is BaseVerifierConstructorTest, VerifierDeploye
                 module: address(module),
                 slotsPerEpoch: 32,
                 secondsPerSlot: 12,
-                firstSupportedSlot: FIRST_SLOT,
+                gloasSlot: FIRST_SLOT,
                 capellaSlot: Slot.wrap(8192),
                 minWithdrawalRatio: minWithdrawalRatio,
                 admin: admin
@@ -160,7 +160,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
-            firstSupportedSlot: fixture.data.withdrawalBlock.header.slot.dec(),
+            gloasSlot: fixture.data.withdrawalBlock.header.slot.dec(),
             capellaSlot: Slot.wrap(0),
             minWithdrawalRatio: MIN_WITHDRAWAL_RATIO,
             admin: admin
@@ -178,7 +178,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
     }
 
     function test_processWithdrawalProof_RevertWhen_UnsupportedSlot_WithdrawalBlock() public {
-        fixture.data.withdrawalBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.withdrawalBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
             abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.withdrawalBlock.header.slot)
@@ -218,7 +218,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
     }
 
     function test_processWithdrawalProof_RevertWhen_BlockRootNotInRange_DistanceExceedsRing() public {
-        // setUp pins FIRST_SUPPORTED_SLOT to `withdrawalBlock.slot - 1`, so there's no room to
+        // setUp pins GLOAS_SLOT to `withdrawalBlock.slot - 1`, so there's no room to
         // shift the withdrawal slot more than SLOTS_PER_HISTORICAL_ROOT slots behind the recent
         // slot without also tripping the UnsupportedSlot guard. Instead, shift the recent block
         // far ahead and re-mock EIP-4788 (bumping its `slot` changes its hashTreeRoot, so the

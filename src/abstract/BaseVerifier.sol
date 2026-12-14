@@ -48,8 +48,8 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
     /// @dev `HistoricalSummary.block_summary_root`, the root of the block roots vector.
     GIndex public constant GI_BLOCK_ROOT_IN_SUMMARY = GIndices.BLOCK_ROOT_IN_SUMMARY;
 
-    /// @dev The very first slot the verifier is supposed to accept proofs for.
-    Slot public immutable FIRST_SUPPORTED_SLOT;
+    /// @dev The slot of the Gloas fork, the very first slot the verifier accepts proofs for.
+    Slot public immutable GLOAS_SLOT;
 
     /// @dev Historical summaries started accumulating from the slot of Capella fork.
     Slot public immutable CAPELLA_SLOT;
@@ -60,13 +60,13 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
     /// @dev Staking module contract.
     IBaseModule public immutable MODULE;
 
-    /// @dev The verifier serves the Gloas state layout only, so `firstSupportedSlot` must not precede the Gloas fork.
+    /// @dev The verifier serves the Gloas state layout only, starting at `gloasSlot`.
     constructor(
         address withdrawalAddress,
         address module,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
-        Slot firstSupportedSlot,
+        Slot gloasSlot,
         Slot capellaSlot,
         address admin
     ) {
@@ -74,7 +74,7 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
         if (module == address(0)) revert ZeroModuleAddress();
         if (admin == address(0)) revert ZeroAdminAddress();
         if (slotsPerEpoch == 0 || secondsPerSlot == 0) revert InvalidChainConfig();
-        if (capellaSlot > firstSupportedSlot) revert InvalidCapellaSlot();
+        if (capellaSlot > gloasSlot) revert InvalidCapellaSlot();
         if (capellaSlot.unwrap() % SLOTS_PER_HISTORICAL_ROOT != 0) revert InvalidCapellaSlot();
 
         WITHDRAWAL_ADDRESS = withdrawalAddress;
@@ -83,7 +83,7 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
         SLOTS_PER_EPOCH = slotsPerEpoch;
         SECONDS_PER_SLOT = secondsPerSlot;
 
-        FIRST_SUPPORTED_SLOT = firstSupportedSlot;
+        GLOAS_SLOT = gloasSlot;
         CAPELLA_SLOT = capellaSlot;
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
@@ -91,7 +91,7 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
 
     /// @inheritdoc IBaseVerifier
     function processSlashedProof(ProcessSlashedInput calldata data) external whenResumed {
-        if (data.recentBlock.header.slot < FIRST_SUPPORTED_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
+        if (data.recentBlock.header.slot < GLOAS_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
 
         {
             bytes32 trustedHeaderRoot = _getParentBlockRoot(data.recentBlock.rootsTimestamp);
@@ -127,7 +127,7 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
 
     /// @inheritdoc IBaseVerifier
     function processExitProof(ProcessExitInput calldata data) external whenResumed {
-        if (data.recentBlock.header.slot < FIRST_SUPPORTED_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
+        if (data.recentBlock.header.slot < GLOAS_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
 
         {
             bytes32 trustedHeaderRoot = _getParentBlockRoot(data.recentBlock.rootsTimestamp);
@@ -158,7 +158,7 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
     function _processRecentBalanceProof(
         ProcessBalanceProofInput calldata data
     ) internal view returns (uint64 balanceGwei) {
-        if (data.balanceBlock.header.slot < FIRST_SUPPORTED_SLOT) {
+        if (data.balanceBlock.header.slot < GLOAS_SLOT) {
             revert UnsupportedSlot(data.balanceBlock.header.slot);
         }
 

@@ -30,7 +30,7 @@ abstract contract CuratedVerifierDeployer is BaseVerifierTestBase {
         address moduleAddress,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
-        Slot firstSupportedSlot,
+        Slot gloasSlot,
         Slot capellaSlot,
         address adminAddress
     ) internal override returns (BaseVerifier) {
@@ -40,7 +40,7 @@ abstract contract CuratedVerifierDeployer is BaseVerifierTestBase {
                 module: moduleAddress,
                 slotsPerEpoch: slotsPerEpoch,
                 secondsPerSlot: secondsPerSlot,
-                firstSupportedSlot: firstSupportedSlot,
+                gloasSlot: gloasSlot,
                 capellaSlot: capellaSlot,
                 admin: adminAddress
             });
@@ -82,13 +82,13 @@ abstract contract CuratedVerifierTestBase is Test, Utilities {
     Stub public module;
     address public admin;
 
-    function _deployVerifier(address withdrawalAddress, Slot firstSupportedSlot) internal {
+    function _deployVerifier(address withdrawalAddress, Slot gloasSlot) internal {
         verifier = new CuratedVerifier({
             withdrawalAddress: withdrawalAddress,
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
-            firstSupportedSlot: firstSupportedSlot,
+            gloasSlot: gloasSlot,
             capellaSlot: Slot.wrap(0),
             admin: admin
         });
@@ -159,7 +159,7 @@ contract CuratedVerifierWithdrawnTest is CuratedVerifierTestBase {
     }
 
     function test_processWithdrawnProof_RevertWhen_RecentBlockSlotUnsupported() public {
-        fixture.data.recentBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.recentBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
             abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.recentBlock.header.slot)
@@ -398,7 +398,7 @@ contract CuratedVerifierPartialWithdrawalTest is CuratedVerifierPartialWithdrawa
     }
 
     function test_processPartialWithdrawalProof_RevertWhen_UnsupportedSlot_WithdrawalBlock() public {
-        fixture.data.withdrawalBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.withdrawalBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
             abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.withdrawalBlock.header.slot)
@@ -561,7 +561,7 @@ contract CuratedVerifierHistoricalPartialWithdrawalTest is CuratedVerifierPartia
     }
 
     function test_processHistoricalPartialWithdrawalProof_RevertWhen_UnsupportedSlot_RecentBlock() public {
-        fixture.data.recentBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.recentBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
             abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.recentBlock.header.slot)
@@ -570,7 +570,7 @@ contract CuratedVerifierHistoricalPartialWithdrawalTest is CuratedVerifierPartia
     }
 
     function test_processHistoricalPartialWithdrawalProof_RevertWhen_UnsupportedSlot_WithdrawalBlock() public {
-        fixture.data.withdrawalBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.withdrawalBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
             abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.withdrawalBlock.header.slot)

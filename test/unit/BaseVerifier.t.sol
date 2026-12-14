@@ -51,7 +51,7 @@ abstract contract BaseVerifierTestBase is Test, Utilities {
         address moduleAddress,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
-        Slot firstSupportedSlot,
+        Slot gloasSlot,
         Slot capellaSlot,
         address adminAddress
     ) internal virtual returns (BaseVerifier);
@@ -62,13 +62,13 @@ abstract contract BaseVerifierTestBase is Test, Utilities {
         stranger = nextAddress("STRANGER");
     }
 
-    function _deployVerifier(address withdrawalAddress, Slot firstSupportedSlot) internal {
+    function _deployVerifier(address withdrawalAddress, Slot gloasSlot) internal {
         verifier = _newVerifier({
             withdrawalAddress: withdrawalAddress,
             moduleAddress: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
-            firstSupportedSlot: firstSupportedSlot,
+            gloasSlot: gloasSlot,
             capellaSlot: Slot.wrap(0),
             adminAddress: admin
         });
@@ -100,7 +100,7 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
             moduleAddress: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
-            firstSupportedSlot: FIRST_SLOT,
+            gloasSlot: FIRST_SLOT,
             capellaSlot: Slot.wrap(8192),
             adminAddress: admin
         });
@@ -116,7 +116,7 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
         _assertEq(verifier.GI_BLOCK_ROOTS(), GIndices.BLOCK_ROOTS_GLOAS);
         _assertEq(verifier.GI_HISTORICAL_SUMMARIES(), GIndices.HISTORICAL_SUMMARIES_GLOAS);
         _assertEq(verifier.GI_BLOCK_ROOT_IN_SUMMARY(), GIndices.BLOCK_ROOT_IN_SUMMARY);
-        assertEq(verifier.FIRST_SUPPORTED_SLOT().unwrap(), FIRST_SLOT.unwrap());
+        assertEq(verifier.GLOAS_SLOT().unwrap(), FIRST_SLOT.unwrap());
         assertEq(verifier.CAPELLA_SLOT().unwrap(), 8192);
         assertTrue(verifier.hasRole(verifier.DEFAULT_ADMIN_ROLE(), admin));
         assertFalse(verifier.isPaused());
@@ -129,7 +129,7 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
             moduleAddress: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
-            firstSupportedSlot: capellaSlot,
+            gloasSlot: capellaSlot,
             capellaSlot: capellaSlot,
             adminAddress: admin
         });
@@ -307,7 +307,7 @@ abstract contract BaseVerifierSlashingTest is BaseVerifierTestBase {
     }
 
     function test_processSlashedProof_RevertWhen_RecentBlockSlotUnsupported() public {
-        fixture.data.recentBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.recentBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
             abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.recentBlock.header.slot)
@@ -466,7 +466,7 @@ abstract contract BaseVerifierExitProofTest is BaseVerifierTestBase {
         BeaconProofs.ValidatorProof memory proof = BeaconProofs.getValidatorProof({
             pubkey: pubkey,
             withdrawalAddress: WITHDRAWAL_ADDRESS,
-            firstSupportedSlot: FIRST_SLOT,
+            gloasSlot: FIRST_SLOT,
             balance: 32 ether,
             status: status
         });
@@ -514,7 +514,7 @@ abstract contract BaseVerifierBalanceProofTest is BaseVerifierTestBase {
     }
 
     function test_processBalanceProof_RevertWhen_UnsupportedSlot_BalanceBlock() public {
-        fixture.data.balanceBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.balanceBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
             abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.balanceBlock.header.slot)
@@ -634,10 +634,10 @@ contract BaseVerifierTestable is BaseVerifier {
         address module,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
-        Slot firstSupportedSlot,
+        Slot gloasSlot,
         Slot capellaSlot,
         address admin
-    ) BaseVerifier(withdrawalAddress, module, slotsPerEpoch, secondsPerSlot, firstSupportedSlot, capellaSlot, admin) {}
+    ) BaseVerifier(withdrawalAddress, module, slotsPerEpoch, secondsPerSlot, gloasSlot, capellaSlot, admin) {}
 
     function processBalanceProof(ProcessBalanceProofInput calldata data) external view {
         _processRecentBalanceProof(data);
@@ -698,7 +698,7 @@ contract BaseVerifierGIndexTest is Test, Utilities {
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
-            firstSupportedSlot: Slot.wrap(8192),
+            gloasSlot: Slot.wrap(8192),
             capellaSlot: Slot.wrap(8192),
             admin: admin
         });
@@ -853,7 +853,7 @@ contract BaseVerifierGIndexCapellaZeroTest is Test, Utilities {
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
-            firstSupportedSlot: Slot.wrap(0),
+            gloasSlot: Slot.wrap(0),
             capellaSlot: Slot.wrap(0),
             admin: admin
         });
@@ -938,7 +938,7 @@ contract BaseVerifierValidatorBalanceTest is Test, Utilities {
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
-            firstSupportedSlot: Slot.wrap(8192),
+            gloasSlot: Slot.wrap(8192),
             capellaSlot: Slot.wrap(8192),
             admin: admin
         });
@@ -1151,7 +1151,7 @@ contract BaseVerifierParentBlockRootTest is Test, Utilities {
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
-            firstSupportedSlot: Slot.wrap(8192),
+            gloasSlot: Slot.wrap(8192),
             capellaSlot: Slot.wrap(8192),
             admin: admin
         });

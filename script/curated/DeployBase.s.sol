@@ -109,7 +109,7 @@ struct CuratedDeployParams {
     address[] oracleMembers;
     uint256 hashConsensusQuorum;
     // Verifier
-    uint256 verifierFirstSupportedSlot;
+    uint256 verifierGloasSlot;
     uint256 capellaSlot;
     uint256 minWithdrawalRatio;
     // Accounting
@@ -308,7 +308,7 @@ abstract contract DeployBase is Script {
                 module: address(curatedModule),
                 slotsPerEpoch: uint64(config.slotsPerEpoch),
                 secondsPerSlot: uint64(config.secondsPerSlot),
-                firstSupportedSlot: Slot.wrap(uint64(config.verifierFirstSupportedSlot)),
+                gloasSlot: Slot.wrap(uint64(config.verifierGloasSlot)),
                 capellaSlot: Slot.wrap(uint64(config.capellaSlot)),
                 admin: deployer
             });

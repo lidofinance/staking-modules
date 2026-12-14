@@ -36,7 +36,7 @@ contract DeployMainnet is DeployBase {
         // Verifier
         // TODO: set to GLOAS_FORK_EPOCH * config.slotsPerEpoch once the mainnet fork is scheduled
         // @see https://github.com/eth-clients/mainnet/blob/main/metadata/config.yaml
-        config.verifierFirstSupportedSlot = type(uint64).max;
+        config.verifierGloasSlot = type(uint64).max;
         config.capellaSlot = 194048 * config.slotsPerEpoch; // @see https://github.com/eth-clients/mainnet/blob/main/metadata/config.yaml#L50
         config.minWithdrawalRatio = 9950;
 

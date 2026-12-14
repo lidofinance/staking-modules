@@ -25,7 +25,7 @@ contract DeployCSM0x02LocalDevNet is DeployCSM0x02Base {
         config.consensusVersion = 4;
         (config.oracleMembers, config.hashConsensusQuorum) = _readAccountingHashConsensus();
         // Verifier
-        config.verifierFirstSupportedSlot = vm.envUint("DEVNET_GLOAS_EPOCH") * config.slotsPerEpoch;
+        config.verifierGloasSlot = vm.envUint("DEVNET_GLOAS_EPOCH") * config.slotsPerEpoch;
         config.capellaSlot = vm.envUint("DEVNET_CAPELLA_EPOCH") * config.slotsPerEpoch;
         config.minWithdrawalRatio = 9900;
 

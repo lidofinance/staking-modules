@@ -446,7 +446,7 @@ contract DeploymentHelpers is Asserts {
         dst.hashConsensusQuorum = src.hashConsensusQuorum;
 
         // Verifier
-        dst.verifierFirstSupportedSlot = src.verifierFirstSupportedSlot;
+        dst.verifierGloasSlot = src.verifierGloasSlot;
         dst.capellaSlot = src.capellaSlot;
         dst.minWithdrawalRatio = src.minWithdrawalRatio;
 

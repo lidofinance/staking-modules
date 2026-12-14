@@ -19,10 +19,7 @@ abstract contract ModuleTypeBase is DeploymentFixtures, Utilities, InvariantAsse
         try verifier.GI_BLOCK_ROOTS() {} catch {
             vm.skip(true, "Gloas verifier is not deployed");
         }
-        vm.skip(
-            verifier.FIRST_SUPPORTED_SLOT().unwrap() == BeaconProofs.GLOAS_NOT_SCHEDULED,
-            "Gloas fork is not scheduled"
-        );
+        vm.skip(verifier.GLOAS_SLOT().unwrap() == BeaconProofs.GLOAS_NOT_SCHEDULED, "Gloas fork is not scheduled");
         _;
     }
 
