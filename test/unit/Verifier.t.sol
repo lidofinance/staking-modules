@@ -34,7 +34,6 @@ abstract contract VerifierDeployer is BaseVerifierTestBase {
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
         Slot firstSupportedSlot,
-        Slot gloasSlot,
         Slot capellaSlot,
         address adminAddress
     ) internal override returns (BaseVerifier) {
@@ -45,7 +44,6 @@ abstract contract VerifierDeployer is BaseVerifierTestBase {
                 slotsPerEpoch: slotsPerEpoch,
                 secondsPerSlot: secondsPerSlot,
                 firstSupportedSlot: firstSupportedSlot,
-                gloasSlot: gloasSlot,
                 capellaSlot: capellaSlot,
                 minWithdrawalRatio: MIN_WITHDRAWAL_RATIO,
                 admin: adminAddress
@@ -55,7 +53,7 @@ abstract contract VerifierDeployer is BaseVerifierTestBase {
 
 contract VerifierConstructorTest is BaseVerifierConstructorTest, VerifierDeployer {
     function test_constructor_MinWithdrawalRatio() public {
-        verifier = _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
+        verifier = _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, Slot.wrap(8192), admin);
 
         assertEq(Verifier(address(verifier)).MIN_WITHDRAWAL_RATIO(), MIN_WITHDRAWAL_RATIO);
     }
@@ -78,7 +76,6 @@ contract VerifierConstructorTest is BaseVerifierConstructorTest, VerifierDeploye
                 slotsPerEpoch: 32,
                 secondsPerSlot: 12,
                 firstSupportedSlot: FIRST_SLOT,
-                gloasSlot: FIRST_SLOT,
                 capellaSlot: Slot.wrap(8192),
                 minWithdrawalRatio: minWithdrawalRatio,
                 admin: admin
@@ -128,16 +125,6 @@ contract VerifierBalanceProofTest is BaseVerifierBalanceProofTest, VerifierDeplo
 
         verifier.processBalanceProof(fixture.data);
     }
-
-    function test_processBalanceProof_HappyPath_ForkBeforeGloas() public {
-        _setUpForkBeforeGloas();
-        test_processBalanceProof_HappyPath();
-    }
-
-    function test_processBalanceProof_HappyPath_ForkAtGloas() public {
-        _setUpForkAtGloas();
-        test_processBalanceProof_HappyPath();
-    }
 }
 
 abstract contract VerifierTestBase is Test, Utilities {
@@ -163,7 +150,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
     Fixture internal fixture;
 
     function setUp() public {
-        _loadFixture({ fork: "electra", offset: 11, amountGwei: 32e9 });
+        _loadFixture({ offset: 11, amountGwei: 32e9 });
 
         module = new Stub();
         admin = nextAddress("ADMIN");
@@ -174,9 +161,6 @@ contract VerifierWithdrawalTest is VerifierTestBase {
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
             firstSupportedSlot: fixture.data.withdrawalBlock.header.slot.dec(),
-            // The fixture is an Electra one, so both the withdrawal and the recent block must route through the
-            // pre-Gloas branch. The Gloas branch is exercised by the `_Fork*Gloas` tests below.
-            gloasSlot: fixture.data.recentBlock.header.slot.inc(),
             capellaSlot: Slot.wrap(0),
             minWithdrawalRatio: MIN_WITHDRAWAL_RATIO,
             admin: admin
@@ -349,7 +333,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
     function test_processWithdrawalProof_HappyPath_MaxEffectiveBalance() public {
         // threshold = 2048 * 9000 / 10000 = 1843.2 ETH = 1_843_200_000_000 gwei
         // Reload fixture with the minimal expected withdrawal amount.
-        _loadFixture({ fork: "electra", offset: 11, amountGwei: 1_843_200_000_000 });
+        _loadFixture({ offset: 11, amountGwei: 1_843_200_000_000 });
         _setMocks();
 
         // Mock keyConfirmedBalance for a fully consolidated validator (2048 - 32 = 2016 ETH added).
@@ -408,72 +392,9 @@ contract VerifierWithdrawalTest is VerifierTestBase {
 
     function test_processWithdrawalProof_ZeroWithdrawalIndex() public {
         {
-            _loadFixture({ fork: "electra", offset: 0, amountGwei: 32e9 });
+            _loadFixture({ offset: 0, amountGwei: 32e9 });
             _setMocks();
         }
-
-        _processWithdrawalProof_HappyPath();
-    }
-
-    function test_processWithdrawalProof_ForkBeforeGloas() public {
-        {
-            _loadFixture({ fork: "electra", offset: 11, amountGwei: 32e9 });
-            _setMocks();
-        }
-
-        verifier = new Verifier({
-            withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
-            module: address(module),
-            slotsPerEpoch: 32,
-            secondsPerSlot: 12,
-            firstSupportedSlot: fixture.data.withdrawalBlock.header.slot.dec(),
-            gloasSlot: fixture.data.recentBlock.header.slot.inc(),
-            capellaSlot: Slot.wrap(0),
-            minWithdrawalRatio: MIN_WITHDRAWAL_RATIO,
-            admin: admin
-        });
-
-        _processWithdrawalProof_HappyPath();
-    }
-
-    function test_processWithdrawalProof_ForkAtGloas() public {
-        {
-            _loadFixture({ fork: "gloas", offset: 11, amountGwei: 32e9 });
-            _setMocks();
-        }
-
-        verifier = new Verifier({
-            withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
-            module: address(module),
-            slotsPerEpoch: 32,
-            secondsPerSlot: 12,
-            firstSupportedSlot: fixture.data.withdrawalBlock.header.slot.dec(),
-            gloasSlot: fixture.data.withdrawalBlock.header.slot,
-            capellaSlot: Slot.wrap(0),
-            minWithdrawalRatio: MIN_WITHDRAWAL_RATIO,
-            admin: admin
-        });
-
-        _processWithdrawalProof_HappyPath();
-    }
-
-    function test_processWithdrawalProof_ForkAfterGloas() public {
-        {
-            _loadFixture({ fork: "gloas", offset: 11, amountGwei: 32e9 });
-            _setMocks();
-        }
-
-        verifier = new Verifier({
-            withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
-            module: address(module),
-            slotsPerEpoch: 32,
-            secondsPerSlot: 12,
-            firstSupportedSlot: fixture.data.withdrawalBlock.header.slot.dec(),
-            gloasSlot: fixture.data.withdrawalBlock.header.slot.dec(),
-            capellaSlot: Slot.wrap(0),
-            minWithdrawalRatio: MIN_WITHDRAWAL_RATIO,
-            admin: admin
-        });
 
         _processWithdrawalProof_HappyPath();
     }
@@ -520,14 +441,13 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector), "");
     }
 
-    function _loadFixture(string memory fork, uint8 offset, uint256 amountGwei) internal {
-        string[] memory cmd = new string[](6);
+    function _loadFixture(uint8 offset, uint256 amountGwei) internal {
+        string[] memory cmd = new string[](5);
         cmd[0] = "node";
         cmd[1] = "--no-warnings";
         cmd[2] = "test/fixtures/Verifier/withdrawal.mjs";
         cmd[3] = offset.toString();
         cmd[4] = Strings.toString(amountGwei);
-        cmd[5] = fork;
         bytes memory res = vm.ffi(cmd);
         fixture = abi.decode(res, (Fixture));
     }

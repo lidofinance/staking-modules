@@ -48,13 +48,7 @@ struct DeployParams {
     address[] oracleMembers;
     uint256 hashConsensusQuorum;
     // Verifier
-    /// @dev Unused, kept for the values recorded in older artifacts.
-    bytes32 gIFirstWithdrawal;
-    bytes32 gIFirstValidator;
-    bytes32 gIFirstHistoricalSummary;
-    bytes32 gIFirstBalanceNode;
     uint256 verifierFirstSupportedSlot;
-    uint256 verifierGloasSlot;
     uint256 capellaSlot;
     uint256 minWithdrawalRatio;
     // Accounting
@@ -261,7 +255,6 @@ abstract contract DeployBase is Script {
                 slotsPerEpoch: uint64(config.slotsPerEpoch),
                 secondsPerSlot: uint64(config.secondsPerSlot),
                 firstSupportedSlot: Slot.wrap(uint64(config.verifierFirstSupportedSlot)),
-                gloasSlot: Slot.wrap(uint64(config.verifierGloasSlot)),
                 capellaSlot: Slot.wrap(uint64(config.capellaSlot)),
                 minWithdrawalRatio: config.minWithdrawalRatio,
                 admin: deployer

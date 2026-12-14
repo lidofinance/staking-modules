@@ -1,4 +1,4 @@
-// Usage: node withdrawal.mjs [withdrawal_offset=0] [amount_gwei=32e9] [fork=electra]
+// Usage: node withdrawal.mjs [withdrawal_offset=0] [amount_gwei=32e9]
 
 "use strict";
 
@@ -22,7 +22,6 @@ const MAX_WITHDRAWALS = 16;
  * @param {number} opts.validatorIndex - Index of a validator in the `validators` list.
  * @param {string} opts.address - Ethereum address for the withdrawal credentials.
  * @param {number} opts.amount - Amount in gwei for the withdrawal.
- * @param {string} opts.fork - Fork from the `ssz` library.
  * @param {number} opts.withdrawableEpoch - Epoch used to calculate the slot for the withdrawable block.
  * @param {number} opts.withdrawalOffset - Offset of the withdrawal in the block.
  */
@@ -30,10 +29,9 @@ function main(opts) {
   assert(opts);
   assert(opts.validatorIndex < MAX_VALIDATORS);
   assert(opts.withdrawalOffset < MAX_WITHDRAWALS);
-  assert(["electra", "gloas"].includes(opts.fork));
 
   const faker = new Faker("seed sEed seEd");
-  const Fork = ssz[opts.fork];
+  const Fork = ssz.gloas;
 
   // -------------------------------------------------------------------------
   // Withdrawal block: validator + withdrawal pinned in its own state.
@@ -81,19 +79,10 @@ function main(opts) {
   withdrawalValues.push(withdrawal);
   const withdrawals = Fork.Withdrawals.toView(withdrawalValues);
 
-  let pathFromStateToWithdrawals;
-  if (opts.fork === "gloas") {
-    withdrawalState.payloadExpectedWithdrawals = withdrawals;
-    pathFromStateToWithdrawals = withdrawalState.type.getPathInfo(["payloadExpectedWithdrawals"]);
-  } else {
-    withdrawalBlock.body.executionPayload.withdrawals = withdrawals;
-    withdrawalState.latestExecutionPayloadHeader.withdrawalsRoot = withdrawals.hashTreeRoot();
-    pathFromStateToWithdrawals = withdrawalState.type.getPathInfo([
-      "latestExecutionPayloadHeader",
-      "withdrawalsRoot",
-    ]);
-    withdrawalState.tree.setNode(pathFromStateToWithdrawals.gindex, withdrawals.node);
-  }
+  withdrawalState.payloadExpectedWithdrawals = withdrawals;
+  const pathFromStateToWithdrawals = withdrawalState.type.getPathInfo([
+    "payloadExpectedWithdrawals",
+  ]);
 
   const validatorProof = createProof(withdrawalState.node, {
     type: ProofType.single,
@@ -228,5 +217,4 @@ main({
   withdrawableEpoch: 100_500,
   withdrawalOffset: parseInt(process.argv[2]) || 0,
   amount: Number(process.argv[3]) || 32e9,
-  fork: process.argv[4] || "electra",
 });

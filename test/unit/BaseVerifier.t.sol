@@ -52,7 +52,6 @@ abstract contract BaseVerifierTestBase is Test, Utilities {
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
         Slot firstSupportedSlot,
-        Slot gloasSlot,
         Slot capellaSlot,
         address adminAddress
     ) internal virtual returns (BaseVerifier);
@@ -63,14 +62,13 @@ abstract contract BaseVerifierTestBase is Test, Utilities {
         stranger = nextAddress("STRANGER");
     }
 
-    function _deployVerifier(address withdrawalAddress, Slot firstSupportedSlot, Slot gloasSlot) internal {
+    function _deployVerifier(address withdrawalAddress, Slot firstSupportedSlot) internal {
         verifier = _newVerifier({
             withdrawalAddress: withdrawalAddress,
             moduleAddress: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
             firstSupportedSlot: firstSupportedSlot,
-            gloasSlot: gloasSlot,
             capellaSlot: Slot.wrap(0),
             adminAddress: admin
         });
@@ -103,7 +101,6 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
             firstSupportedSlot: FIRST_SLOT,
-            gloasSlot: FIRST_SLOT.inc(),
             capellaSlot: Slot.wrap(8192),
             adminAddress: admin
         });
@@ -113,19 +110,13 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
         assertEq(verifier.SLOTS_PER_EPOCH(), 32);
         assertEq(verifier.SECONDS_PER_SLOT(), 12);
         assertEq(verifier.SLOTS_PER_HISTORICAL_ROOT(), 8192);
-        _assertEq(verifier.GI_WITHDRAWALS_PRE_GLOAS(), GIndices.WITHDRAWALS_ELECTRA);
         _assertEq(verifier.GI_WITHDRAWALS(), GIndices.WITHDRAWALS_GLOAS);
-        _assertEq(verifier.GI_VALIDATORS_PRE_GLOAS(), GIndices.VALIDATORS_ELECTRA);
         _assertEq(verifier.GI_VALIDATORS(), GIndices.VALIDATORS_GLOAS);
-        _assertEq(verifier.GI_BALANCES_PRE_GLOAS(), GIndices.BALANCES_ELECTRA);
         _assertEq(verifier.GI_BALANCES(), GIndices.BALANCES_GLOAS);
-        _assertEq(verifier.GI_BLOCK_ROOTS_PRE_GLOAS(), GIndices.BLOCK_ROOTS_ELECTRA);
         _assertEq(verifier.GI_BLOCK_ROOTS(), GIndices.BLOCK_ROOTS_GLOAS);
-        _assertEq(verifier.GI_HISTORICAL_SUMMARIES_PRE_GLOAS(), GIndices.HISTORICAL_SUMMARIES_ELECTRA);
         _assertEq(verifier.GI_HISTORICAL_SUMMARIES(), GIndices.HISTORICAL_SUMMARIES_GLOAS);
         _assertEq(verifier.GI_BLOCK_ROOT_IN_SUMMARY(), GIndices.BLOCK_ROOT_IN_SUMMARY);
         assertEq(verifier.FIRST_SUPPORTED_SLOT().unwrap(), FIRST_SLOT.unwrap());
-        assertEq(verifier.GLOAS_SLOT().unwrap(), FIRST_SLOT.inc().unwrap());
         assertEq(verifier.CAPELLA_SLOT().unwrap(), 8192);
         assertTrue(verifier.hasRole(verifier.DEFAULT_ADMIN_ROLE(), admin));
         assertFalse(verifier.isPaused());
@@ -139,7 +130,6 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
             firstSupportedSlot: capellaSlot,
-            gloasSlot: capellaSlot,
             capellaSlot: capellaSlot,
             adminAddress: admin
         });
@@ -149,23 +139,18 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
 
     function test_constructor_RevertWhen_InvalidChainConfig_SlotsPerEpoch() public {
         vm.expectRevert(IBaseVerifier.InvalidChainConfig.selector);
-        _newVerifier(nextAddress(), address(module), 0, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
+        _newVerifier(nextAddress(), address(module), 0, 12, FIRST_SLOT, Slot.wrap(8192), admin);
     }
 
     function test_constructor_RevertWhen_InvalidChainConfig_SecondsPerSlot() public {
         vm.expectRevert(IBaseVerifier.InvalidChainConfig.selector);
-        _newVerifier(nextAddress(), address(module), 32, 0, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
-    }
-
-    function test_constructor_RevertWhen_InvalidGloasSlot() public {
-        vm.expectRevert(IBaseVerifier.InvalidGloasSlot.selector);
-        _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT.dec(), Slot.wrap(8192), admin);
+        _newVerifier(nextAddress(), address(module), 32, 0, FIRST_SLOT, Slot.wrap(8192), admin);
     }
 
     function test_constructor_RevertWhen_InvalidCapellaSlot() public {
         vm.expectRevert(IBaseVerifier.InvalidCapellaSlot.selector);
         // The first multiple of 8192 above `FIRST_SLOT`.
-        _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(106_496), admin);
+        _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, Slot.wrap(106_496), admin);
     }
 
     function test_constructor_RevertWhen_UnalignedCapellaSlot(uint64 slot) public {
@@ -173,22 +158,22 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
         vm.assume(slot % 8192 != 0);
 
         vm.expectRevert(IBaseVerifier.InvalidCapellaSlot.selector);
-        _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(slot), admin);
+        _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, Slot.wrap(slot), admin);
     }
 
     function test_constructor_RevertWhen_ZeroModuleAddress() public {
         vm.expectRevert(IBaseVerifier.ZeroModuleAddress.selector);
-        _newVerifier(nextAddress(), address(0), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
+        _newVerifier(nextAddress(), address(0), 32, 12, FIRST_SLOT, Slot.wrap(8192), admin);
     }
 
     function test_constructor_RevertWhen_ZeroWithdrawalAddress() public {
         vm.expectRevert(IBaseVerifier.ZeroWithdrawalAddress.selector);
-        _newVerifier(address(0), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), admin);
+        _newVerifier(address(0), address(module), 32, 12, FIRST_SLOT, Slot.wrap(8192), admin);
     }
 
     function test_constructor_RevertWhen_ZeroAdminAddress() public {
         vm.expectRevert(IBaseVerifier.ZeroAdminAddress.selector);
-        _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, FIRST_SLOT, Slot.wrap(8192), address(0));
+        _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, Slot.wrap(8192), address(0));
     }
 
     function _assertEq(GIndex actual, GIndex expected) internal pure {
@@ -199,7 +184,7 @@ abstract contract BaseVerifierConstructorTest is BaseVerifierTestBase {
 abstract contract BaseVerifierPauseTest is BaseVerifierTestBase {
     function setUp() public {
         _setUpActors();
-        _deployVerifier(nextAddress(), Slot.wrap(100_500), Slot.wrap(100_500));
+        _deployVerifier(nextAddress(), Slot.wrap(100_500));
     }
 
     function test_pause() public {
@@ -283,12 +268,7 @@ abstract contract BaseVerifierSlashingTest is BaseVerifierTestBase {
         _loadFixture(0);
         _setUpActors();
 
-        // Both the initial slashing and the withdrawable-slot fixture use the pre-Gloas layout.
-        _deployVerifier(
-            nextAddress(),
-            Slot.wrap(8192),
-            Slot.wrap(fixture.data.validator.object.withdrawableEpoch * 32 + 1)
-        );
+        _deployVerifier(nextAddress(), Slot.wrap(8192));
 
         _setMocks();
     }
@@ -415,35 +395,26 @@ abstract contract BaseVerifierSlashingTest is BaseVerifierTestBase {
 
 abstract contract BaseVerifierExitProofTest is BaseVerifierTestBase {
     Slot internal constant FIRST_SLOT = Slot.wrap(16_384);
-    Slot internal constant GLOAS_SLOT = Slot.wrap(32_768);
     address internal constant WITHDRAWAL_ADDRESS = address(1);
     uint32 internal constant OPERATOR_ID = 3;
     uint32 internal constant KEY_INDEX = 7;
 
     function setUp() public {
         _setUpActors();
-        _deployVerifier(WITHDRAWAL_ADDRESS, FIRST_SLOT, GLOAS_SLOT);
+        _deployVerifier(WITHDRAWAL_ADDRESS, FIRST_SLOT);
         vm.mockCall(address(module), abi.encodeCall(IBaseModule.reportValidatorExited, (OPERATOR_ID, KEY_INDEX)), "");
     }
 
-    function test_processExitProof_ScheduledBeforeExitEpoch_PreGloas() public {
-        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting, false);
+    function test_processExitProof_ScheduledBeforeExitEpoch() public {
+        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting);
         assertGt(proof.validator.object.exitEpoch, proof.recentBlock.header.slot.unwrap() / 32);
         vm.expectCall(address(module), abi.encodeCall(IBaseModule.reportValidatorExited, (OPERATOR_ID, KEY_INDEX)));
 
         verifier.processExitProof(proof);
     }
 
-    function test_processExitProof_ScheduledAtGloasFork() public {
-        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting, true);
-        assertEq(proof.recentBlock.header.slot.unwrap(), GLOAS_SLOT.unwrap());
-        vm.expectCall(address(module), abi.encodeCall(IBaseModule.reportValidatorExited, (OPERATOR_ID, KEY_INDEX)));
-
-        verifier.processExitProof(proof);
-    }
-
     function test_processExitProof_RevertWhen_RecentBlockSlotUnsupported() public {
-        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting, true);
+        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting);
         proof.recentBlock.header.slot = FIRST_SLOT.dec();
         vm.expectRevert(abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, FIRST_SLOT.dec()));
 
@@ -451,7 +422,7 @@ abstract contract BaseVerifierExitProofTest is BaseVerifierTestBase {
     }
 
     function test_processExitProof_RevertWhen_NoExitScheduled() public {
-        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Active, true);
+        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Active);
         assertEq(proof.validator.object.exitEpoch, FAR_FUTURE_EPOCH);
         vm.expectRevert(IBaseVerifier.ValidatorIsNotExiting.selector);
 
@@ -459,7 +430,7 @@ abstract contract BaseVerifierExitProofTest is BaseVerifierTestBase {
     }
 
     function test_processExitProof_RevertWhen_ExitEpochIsForged() public {
-        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Active, true);
+        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Active);
         proof.validator.object.exitEpoch = proof.recentBlock.header.slot.unwrap() / 32 + 5;
         vm.expectRevert(SSZ.InvalidProof.selector);
 
@@ -467,7 +438,7 @@ abstract contract BaseVerifierExitProofTest is BaseVerifierTestBase {
     }
 
     function test_processExitProof_RevertWhen_InvalidPublicKey() public {
-        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting, true);
+        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting);
         proof.validator.object.pubkey[0] = 0xff;
         vm.expectRevert(IBaseVerifier.InvalidPublicKey.selector);
 
@@ -475,7 +446,7 @@ abstract contract BaseVerifierExitProofTest is BaseVerifierTestBase {
     }
 
     function test_processExitProof_RevertWhen_InvalidBlockHeader() public {
-        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting, true);
+        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting);
         proof.recentBlock.header.bodyRoot = bytes32(0);
         vm.expectRevert(IBaseVerifier.InvalidBlockHeader.selector);
 
@@ -483,23 +454,19 @@ abstract contract BaseVerifierExitProofTest is BaseVerifierTestBase {
     }
 
     function test_processExitProof_RevertWhen_Paused() public {
-        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting, true);
+        IBaseVerifier.ProcessExitInput memory proof = _proof(BeaconProofs.ValidatorStatus.Exiting);
         _pause();
         vm.expectRevert(PausableUntil.ResumedExpected.selector);
 
         verifier.processExitProof(proof);
     }
 
-    function _proof(
-        BeaconProofs.ValidatorStatus status,
-        bool gloas
-    ) private returns (IBaseVerifier.ProcessExitInput memory) {
+    function _proof(BeaconProofs.ValidatorStatus status) private returns (IBaseVerifier.ProcessExitInput memory) {
         bytes memory pubkey = new bytes(48);
         BeaconProofs.ValidatorProof memory proof = BeaconProofs.getValidatorProof({
             pubkey: pubkey,
             withdrawalAddress: WITHDRAWAL_ADDRESS,
             firstSupportedSlot: FIRST_SLOT,
-            gloasSlot: gloas ? GLOAS_SLOT : Slot.wrap(BeaconProofs.GLOAS_NOT_SCHEDULED),
             balance: 32 ether,
             status: status
         });
@@ -538,11 +505,10 @@ abstract contract BaseVerifierBalanceProofTest is BaseVerifierTestBase {
     Fixture internal fixture;
 
     function setUp() public {
-        _loadFixture("gloas");
+        _loadFixture();
         _setUpActors();
 
-        Slot slot = fixture.data.balanceBlock.header.slot;
-        _deployVerifier(nextAddress(), slot.dec(), slot.dec());
+        _deployVerifier(nextAddress(), fixture.data.balanceBlock.header.slot.dec());
 
         _setMocks();
     }
@@ -582,7 +548,7 @@ abstract contract BaseVerifierBalanceProofTest is BaseVerifierTestBase {
     }
 
     function test_processBalanceProof_RevertWhen_BlockRootNotInRange() public {
-        _deployVerifier(nextAddress(), Slot.wrap(0), Slot.wrap(0));
+        _deployVerifier(nextAddress(), Slot.wrap(0));
         _setMocks();
 
         fixture.data.balanceBlock.header.slot = fixture.data.recentBlock.header.slot;
@@ -651,30 +617,11 @@ abstract contract BaseVerifierBalanceProofTest is BaseVerifierTestBase {
         );
     }
 
-    /// @dev Proves an electra state with Gloas yet to come.
-    function _setUpForkBeforeGloas() internal {
-        _loadFixture("electra");
-        _deployVerifier(
-            nextAddress(),
-            fixture.data.balanceBlock.header.slot.dec(),
-            fixture.data.recentBlock.header.slot.inc()
-        );
-        _setMocks();
-    }
-
-    /// @dev Proves the state of the first Gloas slot.
-    function _setUpForkAtGloas() internal {
-        Slot slot = fixture.data.balanceBlock.header.slot;
-        _deployVerifier(nextAddress(), slot.dec(), slot);
-        _setMocks();
-    }
-
-    function _loadFixture(string memory fork) internal {
-        string[] memory cmd = new string[](4);
+    function _loadFixture() internal {
+        string[] memory cmd = new string[](3);
         cmd[0] = "node";
         cmd[1] = "--no-warnings";
         cmd[2] = "test/fixtures/Verifier/balance.mjs";
-        cmd[3] = fork;
         fixture = abi.decode(vm.ffi(cmd), (Fixture));
     }
 
@@ -688,43 +635,31 @@ contract BaseVerifierTestable is BaseVerifier {
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
         Slot firstSupportedSlot,
-        Slot gloasSlot,
         Slot capellaSlot,
         address admin
-    )
-        BaseVerifier(
-            withdrawalAddress,
-            module,
-            slotsPerEpoch,
-            secondsPerSlot,
-            firstSupportedSlot,
-            gloasSlot,
-            capellaSlot,
-            admin
-        )
-    {}
+    ) BaseVerifier(withdrawalAddress, module, slotsPerEpoch, secondsPerSlot, firstSupportedSlot, capellaSlot, admin) {}
 
     function processBalanceProof(ProcessBalanceProofInput calldata data) external view {
         _processRecentBalanceProof(data);
     }
 
-    function getValidatorGI(uint256 offset, Slot stateSlot) external view returns (GIndex) {
-        return _getValidatorGI(offset, stateSlot);
+    function getValidatorGI(uint256 offset) external pure returns (GIndex) {
+        return _getValidatorGI(offset);
     }
 
-    function getWithdrawalGI(uint256 offset, Slot stateSlot) external view returns (GIndex) {
-        return _getWithdrawalGI(offset, stateSlot);
+    function getWithdrawalGI(uint256 offset) external pure returns (GIndex) {
+        return _getWithdrawalGI(offset);
     }
 
-    function getValidatorBalanceGI(uint256 offset, Slot stateSlot) external view returns (GIndex) {
-        return _getValidatorBalanceGI(offset, stateSlot);
+    function getValidatorBalanceGI(uint256 offset) external pure returns (GIndex) {
+        return _getValidatorBalanceGI(offset);
     }
 
     function getHistoricalBlockRootGI(Slot recentSlot, Slot targetSlot) external view returns (GIndex) {
         return _getHistoricalBlockRootGI(recentSlot, targetSlot);
     }
 
-    function getBlockRootsBlockGI(Slot recentSlot, Slot targetSlot) external view returns (GIndex) {
+    function getBlockRootsBlockGI(Slot recentSlot, Slot targetSlot) external pure returns (GIndex) {
         return _getBlockRootsBlockGI(recentSlot, targetSlot);
     }
 
@@ -732,18 +667,16 @@ contract BaseVerifierTestable is BaseVerifier {
         uint256 validatorIndex,
         bytes32 balanceNode,
         bytes32 stateRoot,
-        Slot stateSlot,
         bytes32[] calldata proof
     ) external view returns (uint256) {
-        return _verifyValidatorBalance(validatorIndex, balanceNode, stateRoot, stateSlot, proof);
+        return _verifyValidatorBalance(validatorIndex, balanceNode, stateRoot, proof);
     }
 
     function getValidatorBalanceNodeInfo(
         bytes32 balanceNode,
-        uint256 validatorIndex,
-        Slot stateSlot
-    ) external view returns (GIndex gI, uint256 balance) {
-        return _getValidatorBalanceNodeInfo(balanceNode, validatorIndex, stateSlot);
+        uint256 validatorIndex
+    ) external pure returns (GIndex gI, uint256 balance) {
+        return _getValidatorBalanceNodeInfo(balanceNode, validatorIndex);
     }
 
     function getParentBlockRoot(uint64 blockTimestamp) external view returns (bytes32) {
@@ -766,208 +699,42 @@ contract BaseVerifierGIndexTest is Test, Utilities {
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
             firstSupportedSlot: Slot.wrap(8192),
-            gloasSlot: Slot.wrap(8192 * 13),
             capellaSlot: Slot.wrap(8192),
             admin: admin
         });
-
-        assertTrue(verifier.GLOAS_SLOT() > verifier.FIRST_SUPPORTED_SLOT());
-    }
-
-    function test_getValidatorGI_BeforeForkChange() public view {
-        Slot[] memory slots = new Slot[](3);
-
-        slots[0] = verifier.FIRST_SUPPORTED_SLOT();
-        slots[1] = verifier.FIRST_SUPPORTED_SLOT().inc();
-        slots[2] = verifier.GLOAS_SLOT().dec();
-
-        GIndex gI;
-
-        for (uint256 i = 0; i < slots.length; i++) {
-            Slot slot = slots[i];
-
-            gI = verifier.getValidatorGI(0, slot);
-            assertEq(gI.unwrap(), 0x960000000000);
-
-            gI = verifier.getValidatorGI(1, slot);
-            assertEq(gI.unwrap(), 0x960000000001);
-
-            gI = verifier.getValidatorGI(16, slot);
-            assertEq(gI.unwrap(), 0x960000000010);
-
-            gI = verifier.getValidatorGI(17, slot);
-            assertEq(gI.unwrap(), 0x960000000011);
-
-            gI = verifier.getValidatorGI((2 ** 40) - 1, slot);
-            assertEq(gI.unwrap(), 0x96ffffffffff);
-        }
     }
 
     // Expected gindices computed off-chain via remerkleable's
     // `to_gindex_progressive(i)` concatenated with real Gloas
     // `BeaconState.validators` gindex (0x166).
-    function test_getValidatorGI_AfterForkChange() public view {
-        Slot[] memory slots = new Slot[](3);
-
-        slots[0] = verifier.GLOAS_SLOT();
-        slots[1] = verifier.GLOAS_SLOT().inc();
-        slots[2] = Slot.wrap(type(uint64).max);
-
-        GIndex gI;
-
-        for (uint256 i = 0; i < slots.length; i++) {
-            Slot slot = slots[i];
-
-            gI = verifier.getValidatorGI(0, slot);
-            assertEq(gI.unwrap(), 0x598);
-
-            gI = verifier.getValidatorGI(1, slot);
-            assertEq(gI.unwrap(), 0x2cc8);
-
-            gI = verifier.getValidatorGI(16, slot);
-            assertEq(gI.unwrap(), 0x1666b);
-
-            gI = verifier.getValidatorGI(17, slot);
-            assertEq(gI.unwrap(), 0x1666c);
-
-            gI = verifier.getValidatorGI((2 ** 40) - 1, slot);
-            assertEq(gI.unwrap(), 0x599ffffeaaaaaaaaaa);
-        }
-    }
-
-    function test_getWithdrawalGI_BeforeForkChange() public view {
-        Slot[] memory slots = new Slot[](3);
-
-        slots[0] = verifier.FIRST_SUPPORTED_SLOT();
-        slots[1] = verifier.FIRST_SUPPORTED_SLOT().inc();
-        slots[2] = verifier.GLOAS_SLOT().dec();
-
-        GIndex gI;
-
-        for (uint256 i = 0; i < slots.length; i++) {
-            Slot slot = slots[i];
-
-            gI = verifier.getWithdrawalGI(0, slot);
-            assertEq(gI.unwrap(), 0x161c0);
-
-            gI = verifier.getWithdrawalGI(1, slot);
-            assertEq(gI.unwrap(), 0x161c1);
-
-            gI = verifier.getWithdrawalGI(15, slot);
-            assertEq(gI.unwrap(), 0x161cf);
-        }
+    function test_getValidatorGI() public view {
+        assertEq(verifier.getValidatorGI(0).unwrap(), 0x598);
+        assertEq(verifier.getValidatorGI(1).unwrap(), 0x2cc8);
+        assertEq(verifier.getValidatorGI(16).unwrap(), 0x1666b);
+        assertEq(verifier.getValidatorGI(17).unwrap(), 0x1666c);
+        assertEq(verifier.getValidatorGI((2 ** 40) - 1).unwrap(), 0x599ffffeaaaaaaaaaa);
     }
 
     // Expected gindices computed off-chain via remerkleable's
     // `to_gindex_progressive(i)` concatenated with real Gloas
     // `BeaconState.payload_expected_withdrawals` gindex (0xb97).
-    function test_getWithdrawalGI_AfterForkChange() public view {
-        Slot[] memory slots = new Slot[](3);
-
-        slots[0] = verifier.GLOAS_SLOT();
-        slots[1] = verifier.GLOAS_SLOT().inc();
-        slots[2] = Slot.wrap(type(uint64).max);
-
-        GIndex gI;
-
-        for (uint256 i = 0; i < slots.length; i++) {
-            Slot slot = slots[i];
-
-            gI = verifier.getWithdrawalGI(0, slot);
-            assertEq(gI.unwrap(), 0x2e5c);
-
-            gI = verifier.getWithdrawalGI(1, slot);
-            assertEq(gI.unwrap(), 0x172e8);
-
-            gI = verifier.getWithdrawalGI(15, slot);
-            assertEq(gI.unwrap(), 0xb976a);
-        }
+    function test_getWithdrawalGI() public view {
+        assertEq(verifier.getWithdrawalGI(0).unwrap(), 0x2e5c);
+        assertEq(verifier.getWithdrawalGI(1).unwrap(), 0x172e8);
+        assertEq(verifier.getWithdrawalGI(15).unwrap(), 0xb976a);
     }
 
-    function test_getValidatorBalanceGI_BeforeForkChange() public view {
-        Slot[] memory slots = new Slot[](3);
-
-        slots[0] = verifier.FIRST_SUPPORTED_SLOT();
-        slots[1] = verifier.FIRST_SUPPORTED_SLOT().inc();
-        slots[2] = verifier.GLOAS_SLOT().dec();
-
-        GIndex gI;
-
-        for (uint256 i = 0; i < slots.length; i++) {
-            Slot slot = slots[i];
-
-            gI = verifier.getValidatorBalanceGI(0, slot);
-            assertEq(gI.unwrap(), 0x260000000000);
-
-            gI = verifier.getValidatorBalanceGI(1, slot);
-            assertEq(gI.unwrap(), 0x260000000001);
-
-            gI = verifier.getValidatorBalanceGI(16, slot);
-            assertEq(gI.unwrap(), 0x260000000010);
-
-            gI = verifier.getValidatorBalanceGI(17, slot);
-            assertEq(gI.unwrap(), 0x260000000011);
-
-            // Max balance-node index: balances are packed 4 uint64 per node, so the
-            // node tree depth is log2(VALIDATOR_REGISTRY_LIMIT / 4) = 38.
-            gI = verifier.getValidatorBalanceGI((2 ** 38) - 1, slot);
-            assertEq(gI.unwrap(), 0x263fffffffff);
-        }
+    function test_getValidatorBalanceGI() public view {
+        assertEq(verifier.getValidatorBalanceGI(0).unwrap(), 0x59c);
+        assertEq(verifier.getValidatorBalanceGI(1).unwrap(), 0x2ce8);
+        assertEq(verifier.getValidatorBalanceGI(16).unwrap(), 0x1676b);
+        assertEq(verifier.getValidatorBalanceGI(17).unwrap(), 0x1676c);
+        // Max balance-node index: balances are packed 4 uint64 per node.
+        assertEq(verifier.getValidatorBalanceGI((2 ** 38) - 1).unwrap(), 0xb3bffffaaaaaaaaaa);
     }
 
-    function test_getValidatorBalanceGI_AfterForkChange() public view {
-        Slot[] memory slots = new Slot[](3);
-
-        slots[0] = verifier.GLOAS_SLOT();
-        slots[1] = verifier.GLOAS_SLOT().inc();
-        slots[2] = Slot.wrap(type(uint64).max);
-
-        GIndex gI;
-
-        for (uint256 i = 0; i < slots.length; i++) {
-            Slot slot = slots[i];
-
-            gI = verifier.getValidatorBalanceGI(0, slot);
-            assertEq(gI.unwrap(), 0x59c);
-
-            gI = verifier.getValidatorBalanceGI(1, slot);
-            assertEq(gI.unwrap(), 0x2ce8);
-
-            gI = verifier.getValidatorBalanceGI(16, slot);
-            assertEq(gI.unwrap(), 0x1676b);
-
-            gI = verifier.getValidatorBalanceGI(17, slot);
-            assertEq(gI.unwrap(), 0x1676c);
-
-            gI = verifier.getValidatorBalanceGI((2 ** 38) - 1, slot);
-            assertEq(gI.unwrap(), 0xb3bffffaaaaaaaaaa);
-        }
-    }
-
-    function test_getHistoricalBlockRootGI_RecentSlotBeforeGloas() public view {
-        Slot recentSlot = verifier.GLOAS_SLOT().dec();
-        Slot targetSlot;
-
-        GIndex gI;
-
-        targetSlot = Slot.wrap(8192);
-        // historicalSummaries[0].blockRoots[0]
-        gI = verifier.getHistoricalBlockRootGI(recentSlot, targetSlot);
-        assertEq(gI.unwrap(), 0x2d8000000000);
-
-        targetSlot = Slot.wrap(8193);
-        // historicalSummaries[0].blockRoots[1]
-        gI = verifier.getHistoricalBlockRootGI(recentSlot, targetSlot);
-        assertEq(gI.unwrap(), 0x2d8000000001);
-
-        targetSlot = Slot.wrap(49042);
-        // historicalSummaries[4].blockRoots[8082]
-        gI = verifier.getHistoricalBlockRootGI(recentSlot, targetSlot);
-        assertEq(gI.unwrap(), 0x2d8000011f92);
-    }
-
-    function test_getHistoricalBlockRootGI_RecentSlotAfterGloas() public view {
-        Slot recentSlot = verifier.GLOAS_SLOT().add(8192);
+    function test_getHistoricalBlockRootGI() public view {
+        Slot recentSlot = Slot.wrap(8192 * 14);
         Slot targetSlot;
 
         GIndex gI;
@@ -1020,35 +787,8 @@ contract BaseVerifierGIndexTest is Test, Utilities {
         verifier.getHistoricalBlockRootGI(recentSlot, targetSlot);
     }
 
-    function test_getBlockRootsBlockGI_RecentSlotBeforeGloas() public view {
-        Slot recentSlot = verifier.GLOAS_SLOT().dec(); // 13 * 8192 - 1 = 106495
-        Slot targetSlot;
-
-        GIndex gI;
-
-        // block_roots[8190]
-        targetSlot = recentSlot.dec();
-        gI = verifier.getBlockRootsBlockGI(recentSlot, targetSlot);
-        assertEq(gI.unwrap(), 0x8bffe);
-
-        // block_roots[0]
-        targetSlot = Slot.wrap(8192 * 12);
-        gI = verifier.getBlockRootsBlockGI(recentSlot, targetSlot);
-        assertEq(gI.unwrap(), 0x8a000);
-
-        // block_roots[1]
-        targetSlot = Slot.wrap(8192 * 12 + 1);
-        gI = verifier.getBlockRootsBlockGI(recentSlot, targetSlot);
-        assertEq(gI.unwrap(), 0x8a001);
-
-        // block_roots[8191]
-        targetSlot = Slot.wrap(recentSlot.unwrap() - 8192);
-        gI = verifier.getBlockRootsBlockGI(recentSlot, targetSlot);
-        assertEq(gI.unwrap(), 0x8bfff);
-    }
-
-    function test_getBlockRootsBlockGI_RecentSlotAfterGloas() public view {
-        Slot recentSlot = verifier.GLOAS_SLOT().add(8192);
+    function test_getBlockRootsBlockGI() public view {
+        Slot recentSlot = Slot.wrap(8192 * 14);
         Slot targetSlot;
 
         GIndex gI;
@@ -1080,13 +820,13 @@ contract BaseVerifierGIndexTest is Test, Utilities {
         Slot targetSlot;
 
         // target == recent: the recent block's own root is not yet in its state's ring buffer.
-        recentSlot = verifier.GLOAS_SLOT().dec();
+        recentSlot = Slot.wrap(8192 * 13);
         targetSlot = recentSlot;
         vm.expectRevert(IBaseVerifier.BlockRootNotInRange.selector);
         verifier.getBlockRootsBlockGI(recentSlot, targetSlot);
 
         // target > recent.
-        recentSlot = verifier.GLOAS_SLOT();
+        recentSlot = Slot.wrap(8192 * 13);
         targetSlot = recentSlot.inc();
         vm.expectRevert(IBaseVerifier.BlockRootNotInRange.selector);
         verifier.getBlockRootsBlockGI(recentSlot, targetSlot);
@@ -1114,41 +854,13 @@ contract BaseVerifierGIndexCapellaZeroTest is Test, Utilities {
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
             firstSupportedSlot: Slot.wrap(0),
-            gloasSlot: Slot.wrap(8192 * 13),
             capellaSlot: Slot.wrap(0),
             admin: admin
         });
     }
 
-    function test_getHistoricalBlockRootGI_BeforeGloas() public view {
-        Slot recentSlot = verifier.GLOAS_SLOT().dec();
-        Slot targetSlot;
-
-        GIndex gI;
-
-        targetSlot = Slot.wrap(8191);
-        // historicalSummaries[0].blockRoots[8191]
-        gI = verifier.getHistoricalBlockRootGI(recentSlot, targetSlot);
-        assertEq(gI.unwrap(), 0x2d8000001fff);
-
-        targetSlot = Slot.wrap(8192);
-        // historicalSummaries[1].blockRoots[0]
-        gI = verifier.getHistoricalBlockRootGI(recentSlot, targetSlot);
-        assertEq(gI.unwrap(), 0x2d8000004000);
-
-        targetSlot = Slot.wrap(8193);
-        // historicalSummaries[1].blockRoots[1]
-        gI = verifier.getHistoricalBlockRootGI(recentSlot, targetSlot);
-        assertEq(gI.unwrap(), 0x2d8000004001);
-
-        targetSlot = Slot.wrap(49042);
-        // historicalSummaries[5].blockRoots[8082]
-        gI = verifier.getHistoricalBlockRootGI(recentSlot, targetSlot);
-        assertEq(gI.unwrap(), 0x2d8000015f92);
-    }
-
-    function test_getHistoricalBlockRootGI_AfterGloas() public view {
-        Slot recentSlot = verifier.GLOAS_SLOT().add(8192);
+    function test_getHistoricalBlockRootGI() public view {
+        Slot recentSlot = Slot.wrap(8192 * 14);
         Slot targetSlot;
 
         GIndex gI;
@@ -1173,12 +885,12 @@ contract BaseVerifierGIndexCapellaZeroTest is Test, Utilities {
         gI = verifier.getHistoricalBlockRootGI(recentSlot, targetSlot);
         assertEq(gI.unwrap(), 0x5c30000015f92);
 
-        targetSlot = verifier.GLOAS_SLOT().dec();
+        targetSlot = Slot.wrap(8192 * 13 - 1);
         // historicalSummaries[12].blockRoots[8191]
         gI = verifier.getHistoricalBlockRootGI(recentSlot, targetSlot);
         assertEq(gI.unwrap(), 0x5c30000031fff);
 
-        targetSlot = verifier.GLOAS_SLOT().add(2197);
+        targetSlot = Slot.wrap(8192 * 13 + 2197);
         // historicalSummaries[13].blockRoots[2197]
         gI = verifier.getHistoricalBlockRootGI(recentSlot, targetSlot);
         assertEq(gI.unwrap(), 0x5c30000034895);
@@ -1227,7 +939,6 @@ contract BaseVerifierValidatorBalanceTest is Test, Utilities {
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
             firstSupportedSlot: Slot.wrap(8192),
-            gloasSlot: Slot.wrap(8192 * 13),
             capellaSlot: Slot.wrap(8192),
             admin: admin
         });
@@ -1254,7 +965,6 @@ contract BaseVerifierValidatorBalanceTest is Test, Utilities {
             validatorIndex: 0,
             balanceNode: 0x93f5317407000000dc7c7a7607000000dd7c7a76070000000aa1b07307000000,
             stateRoot: 0xf31e292224768bd8908f8fc9058c81962324ed9041b285ff0c42ae9bf2cdbc9e,
-            stateSlot: verifier.GLOAS_SLOT(),
             proof: proof
         });
 
@@ -1282,7 +992,6 @@ contract BaseVerifierValidatorBalanceTest is Test, Utilities {
             validatorIndex: 1,
             balanceNode: 0x93f5317407000000dc7c7a7607000000dd7c7a76070000000aa1b07307000000,
             stateRoot: 0xf31e292224768bd8908f8fc9058c81962324ed9041b285ff0c42ae9bf2cdbc9e,
-            stateSlot: verifier.GLOAS_SLOT(),
             proof: proof
         });
 
@@ -1313,7 +1022,6 @@ contract BaseVerifierValidatorBalanceTest is Test, Utilities {
             validatorIndex: 7,
             balanceNode: 0xe39ab07307000000000000000000000000000000000000002120b07307000000,
             stateRoot: 0xf31e292224768bd8908f8fc9058c81962324ed9041b285ff0c42ae9bf2cdbc9e,
-            stateSlot: verifier.GLOAS_SLOT(),
             proof: proof
         });
 
@@ -1344,7 +1052,6 @@ contract BaseVerifierValidatorBalanceTest is Test, Utilities {
             validatorIndex: 5,
             balanceNode: 0xe39ab07307000000000000000000000000000000000000002120b07307000000,
             stateRoot: 0xf31e292224768bd8908f8fc9058c81962324ed9041b285ff0c42ae9bf2cdbc9e,
-            stateSlot: verifier.GLOAS_SLOT(),
             proof: proof
         });
 
@@ -1375,57 +1082,50 @@ contract BaseVerifierValidatorBalanceTest is Test, Utilities {
             validatorIndex: 10,
             balanceNode: 0x0a51b073070000001cb8b07307000000ffffffffffffffff0000000000000000,
             stateRoot: 0xf31e292224768bd8908f8fc9058c81962324ed9041b285ff0c42ae9bf2cdbc9e,
-            stateSlot: verifier.GLOAS_SLOT(),
             proof: proof
         });
 
         assertEq(balance, type(uint64).max);
     }
 
-    function test_validatorBalance_NodeInfo_Balance() public {
+    function test_validatorBalance_NodeInfo_Balance() public view {
         uint256 balance;
 
         for (uint256 i = 0; i < 4; ++i) {
             (, balance) = verifier.getValidatorBalanceNodeInfo(
                 0x0000000000000000000000000000000000000000000000000000000000000000,
-                0,
-                verifier.GLOAS_SLOT()
+                0
             );
             assertEq(balance, 0);
         }
 
         (, balance) = verifier.getValidatorBalanceNodeInfo(
             0x1112131415161718ffffffffffffffffffffffffffffffffffffffffffffffff,
-            0,
-            verifier.GLOAS_SLOT()
+            0
         );
         assertEq(balance, 0x1817161514131211);
 
         (, balance) = verifier.getValidatorBalanceNodeInfo(
             0xffffffffffffffff1112131415161718ffffffffffffffffffffffffffffffff,
-            1,
-            verifier.GLOAS_SLOT()
+            1
         );
         assertEq(balance, 0x1817161514131211);
 
         (, balance) = verifier.getValidatorBalanceNodeInfo(
             0xffffffffffffffffffffffffffffffff1112131415161718ffffffffffffffff,
-            2,
-            verifier.GLOAS_SLOT()
+            2
         );
         assertEq(balance, 0x1817161514131211);
 
         (, balance) = verifier.getValidatorBalanceNodeInfo(
             0xffffffffffffffffffffffffffffffffffffffffffffffff1112131415161718,
-            3,
-            verifier.GLOAS_SLOT()
+            3
         );
         assertEq(balance, 0x1817161514131211);
 
         (, balance) = verifier.getValidatorBalanceNodeInfo(
             0x1112131415161718ffffffffffffffffffffffffffffffffffffffffffffffff,
-            4,
-            verifier.GLOAS_SLOT()
+            4
         );
         assertEq(balance, 0x1817161514131211);
     }
@@ -1452,7 +1152,6 @@ contract BaseVerifierParentBlockRootTest is Test, Utilities {
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
             firstSupportedSlot: Slot.wrap(8192),
-            gloasSlot: Slot.wrap(8192 * 13),
             capellaSlot: Slot.wrap(8192),
             admin: admin
         });

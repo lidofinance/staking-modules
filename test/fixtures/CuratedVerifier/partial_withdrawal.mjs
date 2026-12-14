@@ -1,8 +1,8 @@
-// Usage: node partial_withdrawal.mjs <recent|historical> <fork> <recent_fork> [balance_gwei=100e9] [withdrawal_offset=11]
+// Usage: node partial_withdrawal.mjs <recent|historical> [balance_gwei=100e9] [withdrawal_offset=11]
 //   [withdrawal_validator_index=<validator index>]
 //
-// Builds a withdrawal in the state of the block that contained it, of the `fork`, and a validator with its balance in
-// the state of the recent block, of the `recent_fork`, and provides a `ProcessPartialWithdrawalInput` fixture for them.
+// Builds a withdrawal in the state of the block that contained it, and a validator with its balance in the state of
+// the recent block, and provides a `ProcessPartialWithdrawalInput` fixture for them.
 // The withdrawal block is proven against the recent state: through `block_roots` for `recent` and through
 // `historical_summaries` for `historical`.
 
@@ -26,8 +26,6 @@ const MAX_WITHDRAWALS = 16;
 /**
  * @param {Object} opts
  * @param {"recent"|"historical"} opts.variant - How the withdrawal block is proven against the recent state.
- * @param {string} opts.fork - Fork of the withdrawal block's state, from the `ssz` library.
- * @param {string} opts.recentFork - Fork of the recent block's state, from the `ssz` library.
  * @param {number} opts.validatorIndex - Index of a validator in the `validators` list.
  * @param {number} opts.withdrawalValidatorIndex - Validator index written into the withdrawal.
  * @param {number} opts.nodeOperatorId
@@ -42,18 +40,15 @@ const MAX_WITHDRAWALS = 16;
 function main(opts) {
   assert(opts);
   assert(["recent", "historical"].includes(opts.variant));
-  assert(["electra", "gloas"].includes(opts.fork));
-  assert(["electra", "gloas"].includes(opts.recentFork));
   assert(opts.validatorIndex < MAX_VALIDATORS);
   assert(opts.withdrawalOffset < MAX_WITHDRAWALS);
   assert(opts.capellaSlot % SLOTS_PER_HISTORICAL_ROOT === 0);
 
   const faker = new Faker("seed sEed seEd");
-  const Fork = ssz[opts.fork];
-  const RecentFork = ssz[opts.recentFork];
+  const Fork = ssz.gloas;
 
   /** @type {import('@chainsafe/ssz').ContainerType} */
-  const Validator = RecentFork.BeaconState.getPathInfo(["validators", 0]).type;
+  const Validator = Fork.BeaconState.getPathInfo(["validators", 0]).type;
 
   /** @type {import('@lodestar/types/lib/phase0').Validator} */
   const validator = Validator.defaultView();
@@ -91,19 +86,10 @@ function main(opts) {
   withdrawalValues[opts.withdrawalOffset] = withdrawal;
   const withdrawals = Fork.Withdrawals.toView(withdrawalValues);
 
-  let pathFromStateToWithdrawals;
-  if (opts.fork === "gloas") {
-    withdrawalState.payloadExpectedWithdrawals = withdrawals;
-    pathFromStateToWithdrawals = withdrawalState.type.getPathInfo(["payloadExpectedWithdrawals"]);
-  } else {
-    withdrawalBlock.body.executionPayload.withdrawals = withdrawals;
-    withdrawalState.latestExecutionPayloadHeader.withdrawalsRoot = withdrawals.hashTreeRoot();
-    pathFromStateToWithdrawals = withdrawalState.type.getPathInfo([
-      "latestExecutionPayloadHeader",
-      "withdrawalsRoot",
-    ]);
-    withdrawalState.tree.setNode(pathFromStateToWithdrawals.gindex, withdrawals.node);
-  }
+  withdrawalState.payloadExpectedWithdrawals = withdrawals;
+  const pathFromStateToWithdrawals = withdrawalState.type.getPathInfo([
+    "payloadExpectedWithdrawals",
+  ]);
 
   const withdrawalProof = createProof(withdrawalState.node, {
     type: ProofType.single,
@@ -122,7 +108,7 @@ function main(opts) {
   const summaryIndex = Math.floor(withdrawalBlock.slot / SLOTS_PER_HISTORICAL_ROOT);
   const rootIndex = withdrawalBlock.slot % SLOTS_PER_HISTORICAL_ROOT;
 
-  const recentState = RecentFork.BeaconState.defaultView();
+  const recentState = Fork.BeaconState.defaultView();
 
   recentState.validators = recentState.validators.type.toView(
     Array.from({ length: MAX_VALIDATORS }, () => Validator.defaultValue()),
@@ -148,7 +134,7 @@ function main(opts) {
     recentState.historicalSummaries.push(recentState.historicalSummaries.type.defaultView());
 
     for (let s = opts.capellaSlot; s < recentState.slot; s += SLOTS_PER_HISTORICAL_ROOT) {
-      const summary = RecentFork.HistoricalSummary.defaultView();
+      const summary = Fork.HistoricalSummary.defaultView();
       summary.blockSummaryRoot = faker.someBytes32();
       summary.stateSummaryRoot = faker.someBytes32();
 
@@ -195,7 +181,7 @@ function main(opts) {
     gindex: recentState.type.getPathInfo(["balances", opts.validatorIndex]).gindex,
   });
 
-  const recentBlock = RecentFork.BeaconBlock.defaultView();
+  const recentBlock = Fork.BeaconBlock.defaultView();
   recentBlock.slot = recentState.slot;
   recentBlock.parentRoot = faker.someBytes32();
   recentBlock.stateRoot = recentState.hashTreeRoot();
@@ -295,16 +281,14 @@ const validatorIndex = 17;
 
 main({
   variant: process.argv[2],
-  fork: process.argv[3],
-  recentFork: process.argv[4],
   validatorIndex,
-  withdrawalValidatorIndex: Number(process.argv[7] || validatorIndex),
+  withdrawalValidatorIndex: Number(process.argv[5] || validatorIndex),
   nodeOperatorId: 1,
   keyIndex: 3,
   address: "b3e29c46ee1745724417c0c51eb2351a1c01cf36",
   amount: 1e9,
-  balanceGwei: Number(process.argv[5] || "100e9"),
+  balanceGwei: Number(process.argv[3] || "100e9"),
   stateEpoch: 100_500,
-  withdrawalOffset: Number(process.argv[6] || "11"),
+  withdrawalOffset: Number(process.argv[4] || "11"),
   capellaSlot: 0,
 });

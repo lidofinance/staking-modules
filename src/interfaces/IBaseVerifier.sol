@@ -73,7 +73,6 @@ interface IBaseVerifier {
     error ZeroModuleAddress();
     error ZeroWithdrawalAddress();
     error ZeroAdminAddress();
-    error InvalidGloasSlot();
     error InvalidCapellaSlot();
     error HistoricalSummaryDoesNotExist();
     error BlockRootNotInRange();
@@ -86,31 +85,19 @@ interface IBaseVerifier {
 
     function SLOTS_PER_HISTORICAL_ROOT() external view returns (uint64);
 
-    function GI_WITHDRAWALS_PRE_GLOAS() external view returns (GIndex);
-
     function GI_WITHDRAWALS() external view returns (GIndex);
-
-    function GI_VALIDATORS_PRE_GLOAS() external view returns (GIndex);
 
     function GI_VALIDATORS() external view returns (GIndex);
 
-    function GI_BALANCES_PRE_GLOAS() external view returns (GIndex);
-
     function GI_BALANCES() external view returns (GIndex);
-
-    function GI_HISTORICAL_SUMMARIES_PRE_GLOAS() external view returns (GIndex);
 
     function GI_HISTORICAL_SUMMARIES() external view returns (GIndex);
 
     function GI_BLOCK_ROOT_IN_SUMMARY() external view returns (GIndex);
 
-    function GI_BLOCK_ROOTS_PRE_GLOAS() external view returns (GIndex);
-
     function GI_BLOCK_ROOTS() external view returns (GIndex);
 
     function FIRST_SUPPORTED_SLOT() external view returns (Slot);
-
-    function GLOAS_SLOT() external view returns (Slot);
 
     function CAPELLA_SLOT() external view returns (Slot);
 

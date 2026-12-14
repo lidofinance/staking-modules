@@ -21,28 +21,16 @@ contract CuratedVerifier is ICuratedVerifier, BaseVerifier {
     using SSZ for Withdrawal;
     using SSZ for Validator;
 
-    /// @dev The verifier serves the pre-Gloas and Gloas state layouts only, @see `GLOAS_SLOT`.
+    /// @dev The verifier serves the Gloas state layout only, so `firstSupportedSlot` must not precede the Gloas fork.
     constructor(
         address withdrawalAddress,
         address module,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
         Slot firstSupportedSlot,
-        Slot gloasSlot,
         Slot capellaSlot,
         address admin
-    )
-        BaseVerifier(
-            withdrawalAddress,
-            module,
-            slotsPerEpoch,
-            secondsPerSlot,
-            firstSupportedSlot,
-            gloasSlot,
-            capellaSlot,
-            admin
-        )
-    {}
+    ) BaseVerifier(withdrawalAddress, module, slotsPerEpoch, secondsPerSlot, firstSupportedSlot, capellaSlot, admin) {}
 
     /// @inheritdoc ICuratedVerifier
     function processWithdrawnProof(ProcessWithdrawnInput calldata data) external whenResumed {
@@ -68,7 +56,7 @@ contract CuratedVerifier is ICuratedVerifier, BaseVerifier {
             proof: data.validator.proof,
             root: data.recentBlock.header.stateRoot,
             leaf: data.validator.object.hashTreeRoot(),
-            gI: _getValidatorGI(data.validator.index, data.recentBlock.header.slot)
+            gI: _getValidatorGI(data.validator.index)
         });
 
         MODULE.reportRegularWithdrawnValidator(
@@ -179,7 +167,7 @@ contract CuratedVerifier is ICuratedVerifier, BaseVerifier {
             proof: data.withdrawal.proof,
             root: data.withdrawalBlock.header.stateRoot,
             leaf: data.withdrawal.object.hashTreeRoot(),
-            gI: _getWithdrawalGI(data.withdrawal.offset, data.withdrawalBlock.header.slot)
+            gI: _getWithdrawalGI(data.withdrawal.offset)
         });
 
         if (balanceWei >= ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE) revert NotPartialWithdrawal();

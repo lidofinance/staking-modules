@@ -27,7 +27,6 @@ struct CommonDeployParams {
     address[] oracleMembers;
     uint256 hashConsensusQuorum;
     uint256 verifierFirstSupportedSlot;
-    uint256 verifierGloasSlot;
     uint256 capellaSlot;
     uint256 minWithdrawalRatio;
     uint256[2][] defaultBondCurve;

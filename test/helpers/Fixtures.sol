@@ -447,7 +447,6 @@ contract DeploymentHelpers is Asserts {
 
         // Verifier
         dst.verifierFirstSupportedSlot = src.verifierFirstSupportedSlot;
-        dst.verifierGloasSlot = src.verifierGloasSlot;
         dst.capellaSlot = src.capellaSlot;
         dst.minWithdrawalRatio = src.minWithdrawalRatio;
 

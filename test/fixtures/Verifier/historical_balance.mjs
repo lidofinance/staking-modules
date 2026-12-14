@@ -1,4 +1,4 @@
-// Usage: node historical_balance.mjs <fork> [balance_gwei]
+// Usage: node historical_balance.mjs [balance_gwei]
 
 "use strict";
 
@@ -20,27 +20,23 @@ const MAX_VALIDATORS = 1_000;
  * @param {Object} opts
  * @param {number} opts.validatorIndex
  * @param {bigint} opts.balanceGwei
- * @param {string} opts.fork - Fork from 'ssz' library.
  * @param {number} opts.epoch
  * @param {number} opts.capellaSlot
  */
 function main(opts) {
   assert(opts);
   assert(opts.validatorIndex < MAX_VALIDATORS);
-  assert(["electra", "gloas"].includes(opts.fork));
   assert(opts.capellaSlot % SLOTS_PER_HISTORICAL_ROOT === 0);
 
   const faker = new Faker("seed sEed seEd");
 
-  const LatestFork = ssz.gloas;
-  /** @type {ssz.electra | ssz.gloas} */
-  const HistoricalFork = ssz[opts.fork];
+  const Fork = ssz.gloas;
 
-  const historicalState = HistoricalFork.BeaconState.defaultView();
+  const historicalState = Fork.BeaconState.defaultView();
   historicalState.slot = opts.epoch * SLOTS_PER_EPOCH;
 
   /** @type {import('@chainsafe/ssz').ContainerType} */
-  const Validator = HistoricalFork.BeaconState.getPathInfo(["validators", 0]).type;
+  const Validator = Fork.BeaconState.getPathInfo(["validators", 0]).type;
 
   /** @type {import('@lodestar/types/lib/phase0').Validator} */
   const validator = Validator.defaultView();
@@ -76,21 +72,21 @@ function main(opts) {
     gindex: historicalState.type.getPathInfo(["balances", opts.validatorIndex]).gindex,
   });
 
-  const historicalBlock = HistoricalFork.BeaconBlock.defaultView();
+  const historicalBlock = Fork.BeaconBlock.defaultView();
   historicalBlock.slot = historicalState.slot;
   historicalBlock.stateRoot = historicalState.hashTreeRoot();
 
   const summaryIndex = Math.floor(historicalBlock.slot / SLOTS_PER_HISTORICAL_ROOT);
   const rootIndex = historicalBlock.slot % SLOTS_PER_HISTORICAL_ROOT;
 
-  const recentState = LatestFork.BeaconState.defaultView();
+  const recentState = Fork.BeaconState.defaultView();
   recentState.slot = historicalState.slot + 0x421337;
 
-  const historicalSummaries = [LatestFork.HistoricalSummary.defaultValue()];
+  const historicalSummaries = [Fork.HistoricalSummary.defaultValue()];
   let blockRootsPatch;
 
   for (let s = opts.capellaSlot; s < recentState.slot; s += SLOTS_PER_HISTORICAL_ROOT) {
-    const summary = LatestFork.HistoricalSummary.defaultValue();
+    const summary = Fork.HistoricalSummary.defaultValue();
     summary.blockSummaryRoot = faker.someBytes32();
     summary.stateSummaryRoot = faker.someBytes32();
 
@@ -134,7 +130,7 @@ function main(opts) {
     ]),
   });
 
-  const recentBlock = LatestFork.BeaconBlock.defaultView();
+  const recentBlock = Fork.BeaconBlock.defaultView();
   recentBlock.slot = recentState.slot;
   recentBlock.parentRoot = faker.someBytes32();
   recentBlock.stateRoot = recentState.hashTreeRoot();
@@ -220,8 +216,7 @@ class Faker {
 
 main({
   validatorIndex: 17,
-  balanceGwei: BigInt(process.argv[3] || "64000000000"),
-  fork: process.argv[2],
+  balanceGwei: BigInt(process.argv[2] || "64000000000"),
   epoch: 100_500,
   capellaSlot: 0,
 });

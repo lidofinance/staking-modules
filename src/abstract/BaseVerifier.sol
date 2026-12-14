@@ -30,34 +30,19 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
     /// @dev See https://github.com/ethereum/consensus-specs/blob/dev/specs/phase0/beacon-chain.md#time-parameters
     uint64 public constant SLOTS_PER_HISTORICAL_ROOT = 8192;
 
-    /// @dev Pre-Gloas: `BeaconState.latest_execution_payload_header.withdrawals_root`, the withdrawals list root.
-    GIndex public constant GI_WITHDRAWALS_PRE_GLOAS = GIndices.WITHDRAWALS_ELECTRA;
-
-    /// @dev Gloas: `BeaconState.payload_expected_withdrawals`, the withdrawals list itself.
+    /// @dev `BeaconState.payload_expected_withdrawals`, the withdrawals list itself.
     GIndex public constant GI_WITHDRAWALS = GIndices.WITHDRAWALS_GLOAS;
 
-    /// @dev Pre-Gloas: `BeaconState.validators`.
-    GIndex public constant GI_VALIDATORS_PRE_GLOAS = GIndices.VALIDATORS_ELECTRA;
-
-    /// @dev Gloas: `BeaconState.validators`.
+    /// @dev `BeaconState.validators`.
     GIndex public constant GI_VALIDATORS = GIndices.VALIDATORS_GLOAS;
 
-    /// @dev Pre-Gloas: `BeaconState.balances`.
-    GIndex public constant GI_BALANCES_PRE_GLOAS = GIndices.BALANCES_ELECTRA;
-
-    /// @dev Gloas: `BeaconState.balances`.
+    /// @dev `BeaconState.balances`.
     GIndex public constant GI_BALANCES = GIndices.BALANCES_GLOAS;
 
-    /// @dev Pre-Gloas: `BeaconState.block_roots`.
-    GIndex public constant GI_BLOCK_ROOTS_PRE_GLOAS = GIndices.BLOCK_ROOTS_ELECTRA;
-
-    /// @dev Gloas: `BeaconState.block_roots`.
+    /// @dev `BeaconState.block_roots`.
     GIndex public constant GI_BLOCK_ROOTS = GIndices.BLOCK_ROOTS_GLOAS;
 
-    /// @dev Pre-Gloas: `BeaconState.historical_summaries`.
-    GIndex public constant GI_HISTORICAL_SUMMARIES_PRE_GLOAS = GIndices.HISTORICAL_SUMMARIES_ELECTRA;
-
-    /// @dev Gloas: `BeaconState.historical_summaries`.
+    /// @dev `BeaconState.historical_summaries`.
     GIndex public constant GI_HISTORICAL_SUMMARIES = GIndices.HISTORICAL_SUMMARIES_GLOAS;
 
     /// @dev `HistoricalSummary.block_summary_root`, the root of the block roots vector.
@@ -65,11 +50,6 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
 
     /// @dev The very first slot the verifier is supposed to accept proofs for.
     Slot public immutable FIRST_SUPPORTED_SLOT;
-
-    /// @dev The first slot of the Gloas fork. Slots below it are proven against the pre-Gloas state layout,
-    ///      and slots at or above it against the Gloas one. Set it to `type(uint64).max` if the fork is not
-    ///      scheduled yet, or to `FIRST_SUPPORTED_SLOT` to serve the Gloas layout only.
-    Slot public immutable GLOAS_SLOT;
 
     /// @dev Historical summaries started accumulating from the slot of Capella fork.
     Slot public immutable CAPELLA_SLOT;
@@ -80,14 +60,13 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
     /// @dev Staking module contract.
     IBaseModule public immutable MODULE;
 
-    /// @dev The verifier serves the pre-Gloas and Gloas state layouts only, @see `GLOAS_SLOT`.
+    /// @dev The verifier serves the Gloas state layout only, so `firstSupportedSlot` must not precede the Gloas fork.
     constructor(
         address withdrawalAddress,
         address module,
         uint64 slotsPerEpoch,
         uint64 secondsPerSlot,
         Slot firstSupportedSlot,
-        Slot gloasSlot,
         Slot capellaSlot,
         address admin
     ) {
@@ -95,7 +74,6 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
         if (module == address(0)) revert ZeroModuleAddress();
         if (admin == address(0)) revert ZeroAdminAddress();
         if (slotsPerEpoch == 0 || secondsPerSlot == 0) revert InvalidChainConfig();
-        if (firstSupportedSlot > gloasSlot) revert InvalidGloasSlot();
         if (capellaSlot > firstSupportedSlot) revert InvalidCapellaSlot();
         if (capellaSlot.unwrap() % SLOTS_PER_HISTORICAL_ROOT != 0) revert InvalidCapellaSlot();
 
@@ -106,7 +84,6 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
         SECONDS_PER_SLOT = secondsPerSlot;
 
         FIRST_SUPPORTED_SLOT = firstSupportedSlot;
-        GLOAS_SLOT = gloasSlot;
         CAPELLA_SLOT = capellaSlot;
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
@@ -133,7 +110,7 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
             proof: data.validator.proof,
             root: data.recentBlock.header.stateRoot,
             leaf: data.validator.object.hashTreeRoot(),
-            gI: _getValidatorGI(data.validator.index, data.recentBlock.header.slot)
+            gI: _getValidatorGI(data.validator.index)
         });
 
         MODULE.reportValidatorSlashing(
@@ -169,7 +146,7 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
             proof: data.validator.proof,
             root: data.recentBlock.header.stateRoot,
             leaf: data.validator.object.hashTreeRoot(),
-            gI: _getValidatorGI(data.validator.index, data.recentBlock.header.slot)
+            gI: _getValidatorGI(data.validator.index)
         });
 
         MODULE.reportValidatorExited(data.validator.nodeOperatorId, data.validator.keyIndex);
@@ -232,14 +209,13 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
             proof: validator.proof,
             root: stateRoot,
             leaf: validator.object.hashTreeRoot(),
-            gI: _getValidatorGI(validator.index, stateSlot)
+            gI: _getValidatorGI(validator.index)
         });
 
         balanceGwei = _verifyValidatorBalance({
             validatorIndex: validator.index,
             balanceNode: balance.node,
             stateRoot: stateRoot,
-            stateSlot: stateSlot,
             proof: balance.proof
         });
     }
@@ -249,75 +225,13 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
         uint256 validatorIndex,
         bytes32 balanceNode,
         bytes32 stateRoot,
-        Slot stateSlot,
         bytes32[] calldata proof
     ) internal view returns (uint64 balanceGwei) {
         GIndex gI;
 
-        (gI, balanceGwei) = _getValidatorBalanceNodeInfo(balanceNode, validatorIndex, stateSlot);
+        (gI, balanceGwei) = _getValidatorBalanceNodeInfo(balanceNode, validatorIndex);
 
         SSZ.verifyProof({ proof: proof, root: stateRoot, leaf: balanceNode, gI: gI });
-    }
-
-    /// @return gI Generalized index of the node for the `validatorIndex` and `stateSlot`.
-    /// @return balanceGwei Balance in gwei extracted from the `balanceNode`.
-    function _getValidatorBalanceNodeInfo(
-        bytes32 balanceNode,
-        uint256 validatorIndex,
-        Slot stateSlot
-    ) internal view returns (GIndex gI, uint64 balanceGwei) {
-        // `BeaconState.balances` is a list of uint64 values. SSZ packs 4 individual values into a single 32-byte node.
-        // Hence, balances[0-3] share the same generalized index.
-        gI = _getValidatorBalanceGI(validatorIndex / 4, stateSlot);
-        balanceGwei = SSZ.uint64At(balanceNode, validatorIndex);
-    }
-
-    function _getValidatorGI(uint256 offset, Slot stateSlot) internal view returns (GIndex gI) {
-        if (stateSlot < GLOAS_SLOT) {
-            gI = GI_VALIDATORS_PRE_GLOAS;
-            gI = gI.concat(staticListNodeGIndex(offset, 40)); // log2(VALIDATOR_REGISTRY_LIMIT)
-        } else {
-            gI = GI_VALIDATORS;
-            gI = gI.concat(progressiveListNodeGIndex(offset));
-        }
-    }
-
-    function _getWithdrawalGI(uint256 offset, Slot stateSlot) internal view returns (GIndex gI) {
-        if (stateSlot < GLOAS_SLOT) {
-            gI = GI_WITHDRAWALS_PRE_GLOAS;
-            gI = gI.concat(staticListNodeGIndex(offset, 4)); // log2(MAX_WITHDRAWALS_PER_PAYLOAD)
-        } else {
-            gI = GI_WITHDRAWALS;
-            gI = gI.concat(progressiveListNodeGIndex(offset));
-        }
-    }
-
-    function _getValidatorBalanceGI(uint256 offset, Slot stateSlot) internal view returns (GIndex gI) {
-        if (stateSlot < GLOAS_SLOT) {
-            gI = GI_BALANCES_PRE_GLOAS;
-            gI = gI.concat(staticListNodeGIndex(offset, 38)); // log2(VALIDATOR_REGISTRY_LIMIT / 4), 4 balances per node
-        } else {
-            gI = GI_BALANCES;
-            gI = gI.concat(progressiveListNodeGIndex(offset));
-        }
-    }
-
-    /// @dev Generalized index of the `targetSlot` block root in the `recentSlot` state `block_roots`.
-    function _getBlockRootsBlockGI(Slot recentSlot, Slot targetSlot) internal view returns (GIndex gI) {
-        // `state.block_roots` at the post-state of `recentSlot` carries the previous block root
-        // at index `i % 8192` for `i in [recentSlot - SLOTS_PER_HISTORICAL_ROOT, recentSlot - 1]`,
-        // so the target slot must be strictly older than the recent slot and within the ring.
-        if (targetSlot.unwrap() >= recentSlot.unwrap()) revert BlockRootNotInRange();
-        if (recentSlot.unwrap() - targetSlot.unwrap() > SLOTS_PER_HISTORICAL_ROOT) revert BlockRootNotInRange();
-
-        uint64 rootIndex = targetSlot.unwrap() % SLOTS_PER_HISTORICAL_ROOT;
-
-        if (recentSlot < GLOAS_SLOT) {
-            gI = GI_BLOCK_ROOTS_PRE_GLOAS;
-        } else {
-            gI = GI_BLOCK_ROOTS;
-        }
-        gI = gI.concat(vectorNodeGIndex(rootIndex, SLOTS_PER_HISTORICAL_ROOT));
     }
 
     function _getHistoricalBlockRootGI(Slot recentSlot, Slot targetSlot) internal view returns (GIndex gI) {
@@ -328,13 +242,7 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
         Slot summaryCreatedAtSlot = Slot.wrap(targetSlot.unwrap() - rootIndex + SLOTS_PER_HISTORICAL_ROOT);
         if (summaryCreatedAtSlot > recentSlot) revert HistoricalSummaryDoesNotExist();
 
-        if (recentSlot < GLOAS_SLOT) {
-            gI = GI_HISTORICAL_SUMMARIES_PRE_GLOAS;
-        } else {
-            gI = GI_HISTORICAL_SUMMARIES;
-        }
-
-        gI = gI.concat(staticListNodeGIndex(summaryIndex, 24)); // log2(HISTORICAL_ROOTS_LIMIT)
+        gI = GI_HISTORICAL_SUMMARIES.concat(staticListNodeGIndex(summaryIndex, 24)); // log2(HISTORICAL_ROOTS_LIMIT)
         // historical_summaries[summaryIndex].block_summary_root
         gI = gI.concat(GI_BLOCK_ROOT_IN_SUMMARY);
         gI = gI.concat(vectorNodeGIndex(rootIndex, SLOTS_PER_HISTORICAL_ROOT));
@@ -348,5 +256,42 @@ abstract contract BaseVerifier is IBaseVerifier, AccessControlEnumerable, Pausab
 
     function __checkRole(bytes32 role) internal view override {
         _checkRole(role);
+    }
+
+    /// @return gI Generalized index of the node for the `validatorIndex`.
+    /// @return balanceGwei Balance in gwei extracted from the `balanceNode`.
+    function _getValidatorBalanceNodeInfo(
+        bytes32 balanceNode,
+        uint256 validatorIndex
+    ) internal pure returns (GIndex gI, uint64 balanceGwei) {
+        // `BeaconState.balances` is a list of uint64 values. SSZ packs 4 individual values into a single 32-byte node.
+        // Hence, balances[0-3] share the same generalized index.
+        gI = _getValidatorBalanceGI(validatorIndex / 4);
+        balanceGwei = SSZ.uint64At(balanceNode, validatorIndex);
+    }
+
+    function _getValidatorGI(uint256 offset) internal pure returns (GIndex gI) {
+        gI = GI_VALIDATORS.concat(progressiveListNodeGIndex(offset));
+    }
+
+    function _getWithdrawalGI(uint256 offset) internal pure returns (GIndex gI) {
+        gI = GI_WITHDRAWALS.concat(progressiveListNodeGIndex(offset));
+    }
+
+    function _getValidatorBalanceGI(uint256 offset) internal pure returns (GIndex gI) {
+        gI = GI_BALANCES.concat(progressiveListNodeGIndex(offset));
+    }
+
+    /// @dev Generalized index of the `targetSlot` block root in the `recentSlot` state `block_roots`.
+    function _getBlockRootsBlockGI(Slot recentSlot, Slot targetSlot) internal pure returns (GIndex gI) {
+        // `state.block_roots` at the post-state of `recentSlot` carries the previous block root
+        // at index `i % 8192` for `i in [recentSlot - SLOTS_PER_HISTORICAL_ROOT, recentSlot - 1]`,
+        // so the target slot must be strictly older than the recent slot and within the ring.
+        if (targetSlot.unwrap() >= recentSlot.unwrap()) revert BlockRootNotInRange();
+        if (recentSlot.unwrap() - targetSlot.unwrap() > SLOTS_PER_HISTORICAL_ROOT) revert BlockRootNotInRange();
+
+        uint64 rootIndex = targetSlot.unwrap() % SLOTS_PER_HISTORICAL_ROOT;
+
+        gI = GI_BLOCK_ROOTS.concat(vectorNodeGIndex(rootIndex, SLOTS_PER_HISTORICAL_ROOT));
     }
 }
