@@ -57,8 +57,8 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
     bytes32 public constant SET_OPERATOR_INFO_ROLE = keccak256("SET_OPERATOR_INFO_ROLE");
     bytes32 public constant SET_BOND_CURVE_WEIGHT_ROLE = keccak256("SET_BOND_CURVE_WEIGHT_ROLE");
 
-    // ID of the stub node operator group that means "not in any group". This value is used for all node operators that are not assigned to any group, so it
-    // can't be used as a real group ID.
+    // ID of the stub node operator group that means "not in any group". This value is used for all node operators that
+    // are not assigned to any group, so it can't be used as a real group ID.
     uint256 public constant NO_GROUP_ID = 0;
 
     uint256 public constant MAX_WEIGHT_BOOST_PROVIDERS = 10;
@@ -161,9 +161,7 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
         if (provider == address(0)) revert InvalidWeightBoostProvider();
 
         MetaRegistryStorage storage $ = _storage();
-        if (_providerIdx(provider) != 0) {
-            revert WeightBoostProviderAlreadyAdded();
-        }
+        if (_providerIdx(provider) != 0) revert WeightBoostProviderAlreadyAdded();
         if ($.weightBoostProviders.length >= MAX_WEIGHT_BOOST_PROVIDERS) revert TooManyWeightBoostProviders();
 
         $.weightBoostProviders.push(WeightBoostProviderEntry({ provider: IWeightBoostProvider(provider), mode: mode }));
