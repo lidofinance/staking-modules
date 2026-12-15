@@ -5,7 +5,7 @@ pragma solidity 0.8.33;
 
 import { IBaseVerifier } from "./IBaseVerifier.sol";
 
-interface IVerifier is IBaseVerifier {
+interface ICSVerifier is IBaseVerifier {
     /// @notice Withdrawal proof input shared by the recent and historical withdrawal flows.
     /// @dev `withdrawalBlock.proof` proves the withdrawal block against `recentBlock` state. The recent flow resolves
     /// it through `block_roots`, while the historical flow resolves it through `historical_summaries`.

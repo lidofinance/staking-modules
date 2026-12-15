@@ -6,12 +6,12 @@ pragma solidity 0.8.33;
 import { ExitStatus } from "../../../../src/interfaces/IBaseModule.sol";
 import { ICSModule } from "../../../../src/interfaces/ICSModule.sol";
 import { CuratedVerifier } from "../../../../src/CuratedVerifier.sol";
-import { Verifier } from "../../../../src/Verifier.sol";
+import { CSVerifier } from "../../../../src/CSVerifier.sol";
 import { ValidatorBalanceLimits } from "../../../../src/lib/ValidatorBalanceLimits.sol";
 
 import { BaseVerifierProofs } from "../../../helpers/BaseVerifierProofs.sol";
 import { CuratedVerifierProofs } from "../../../helpers/CuratedVerifierProofs.sol";
-import { VerifierProofs } from "../../../helpers/VerifierProofs.sol";
+import { CSVerifierProofs } from "../../../helpers/CSVerifierProofs.sol";
 import { ModuleTypeBase, CSMIntegrationBase, CSM0x02IntegrationBase, CuratedIntegrationBase } from "./ModuleTypeBase.sol";
 
 abstract contract VerifierIntegrationTestBase is ModuleTypeBase {
@@ -53,9 +53,9 @@ abstract contract VerifierIntegrationTestBase is ModuleTypeBase {
     }
 
     function _processWithdrawalProof(uint256 noId, uint256 keyIndex) internal virtual {
-        Verifier fullWithdrawalVerifier = Verifier(address(verifier));
+        CSVerifier fullWithdrawalVerifier = CSVerifier(address(verifier));
         fullWithdrawalVerifier.processWithdrawalProof(
-            VerifierProofs.withdrawalProof(
+            CSVerifierProofs.withdrawalProof(
                 fullWithdrawalVerifier,
                 noId,
                 keyIndex,

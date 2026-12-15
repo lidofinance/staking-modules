@@ -13,8 +13,8 @@ import { FeeDistributor } from "../../src/FeeDistributor.sol";
 import { Ejector } from "../../src/Ejector.sol";
 import { ValidatorStrikes } from "../../src/ValidatorStrikes.sol";
 import { FeeOracle } from "../../src/FeeOracle.sol";
-import { Verifier } from "../../src/Verifier.sol";
-import { IVerifier } from "../../src/interfaces/IVerifier.sol";
+import { CSVerifier } from "../../src/CSVerifier.sol";
+import { ICSVerifier } from "../../src/interfaces/ICSVerifier.sol";
 import { PermissionlessGate } from "../../src/PermissionlessGate.sol";
 import { ParametersRegistry } from "../../src/ParametersRegistry.sol";
 
@@ -106,7 +106,7 @@ abstract contract DeployCSM0x02Base is Script {
     ExitPenalties public exitPenalties;
     Ejector public ejector;
     ValidatorStrikes public strikes;
-    Verifier public verifier;
+    CSVerifier public verifier;
     address public circuitBreaker;
     PermissionlessGate public permissionlessGate;
     HashConsensus public hashConsensus;
@@ -206,7 +206,7 @@ abstract contract DeployCSM0x02Base is Script {
                 )
             );
 
-            verifier = new Verifier({
+            verifier = new CSVerifier({
                 withdrawalAddress: locator.withdrawalVault(),
                 module: address(csm),
                 slotsPerEpoch: uint64(config.slotsPerEpoch),

@@ -7,13 +7,13 @@ import { BeaconBlockHeader, Slot, Validator, Withdrawal, gweiToWei } from "./lib
 import { BaseVerifier } from "./abstract/BaseVerifier.sol";
 import { SSZ } from "./lib/SSZ.sol";
 
-import { IVerifier } from "./interfaces/IVerifier.sol";
+import { ICSVerifier } from "./interfaces/ICSVerifier.sol";
 import { IBaseVerifier } from "./interfaces/IBaseVerifier.sol";
 import { WithdrawnValidatorInfo } from "./interfaces/IBaseModule.sol";
 import { ICSModule } from "./interfaces/ICSModule.sol";
 import { ValidatorBalanceLimits } from "./lib/ValidatorBalanceLimits.sol";
 
-contract Verifier is IVerifier, BaseVerifier {
+contract CSVerifier is ICSVerifier, BaseVerifier {
     using SSZ for BeaconBlockHeader;
     using SSZ for Withdrawal;
     using SSZ for Validator;
@@ -40,7 +40,7 @@ contract Verifier is IVerifier, BaseVerifier {
         MIN_WITHDRAWAL_RATIO = minWithdrawalRatio;
     }
 
-    /// @inheritdoc IVerifier
+    /// @inheritdoc ICSVerifier
     function processWithdrawalProof(ProcessWithdrawalInput calldata data) external whenResumed {
         if (data.withdrawalBlock.header.slot < GLOAS_SLOT) {
             revert UnsupportedSlot(data.withdrawalBlock.header.slot);
@@ -81,7 +81,7 @@ contract Verifier is IVerifier, BaseVerifier {
         );
     }
 
-    /// @inheritdoc IVerifier
+    /// @inheritdoc ICSVerifier
     function processHistoricalWithdrawalProof(ProcessWithdrawalInput calldata data) external whenResumed {
         if (data.recentBlock.header.slot < GLOAS_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
         if (data.withdrawalBlock.header.slot < GLOAS_SLOT) {
@@ -135,7 +135,7 @@ contract Verifier is IVerifier, BaseVerifier {
         );
     }
 
-    /// @inheritdoc IVerifier
+    /// @inheritdoc ICSVerifier
     function processHistoricalBalanceProof(ProcessHistoricalBalanceProofInput calldata data) external whenResumed {
         if (data.recentBlock.header.slot < GLOAS_SLOT) revert UnsupportedSlot(data.recentBlock.header.slot);
         if (data.historicalBlock.header.slot < GLOAS_SLOT) {

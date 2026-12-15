@@ -5,11 +5,11 @@ pragma solidity 0.8.33;
 import { Test } from "forge-std/Test.sol";
 
 import { IBaseVerifier } from "src/interfaces/IBaseVerifier.sol";
-import { IVerifier } from "src/interfaces/IVerifier.sol";
+import { ICSVerifier } from "src/interfaces/ICSVerifier.sol";
 import { IBaseModule, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
 import { ICSModule } from "src/interfaces/ICSModule.sol";
 
-import { Verifier } from "src/Verifier.sol";
+import { CSVerifier } from "src/CSVerifier.sol";
 import { Slot } from "src/lib/Types.sol";
 import { SSZ } from "src/lib/SSZ.sol";
 
@@ -30,16 +30,16 @@ function inc(Slot self) pure returns (Slot slot) {
 
 using { dec, inc } for Slot;
 
-contract VerifierHistoricalBase is Test, Utilities {
+contract CSVerifierHistoricalBase is Test, Utilities {
     struct Fixture {
         bytes32 blockRoot;
-        IVerifier.ProcessWithdrawalInput data;
+        ICSVerifier.ProcessWithdrawalInput data;
     }
 
     Fixture public fixture;
 
     Stub public module;
-    Verifier public verifier;
+    CSVerifier public verifier;
 
     function _setMocks() internal {
         vm.mockCall(
@@ -80,12 +80,12 @@ contract VerifierHistoricalBase is Test, Utilities {
     function ffi_interface(Fixture memory) external {}
 }
 
-contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
+contract CSVerifierWithdrawalHistoricalTest is CSVerifierHistoricalBase {
     function setUp() public {
         _loadFixture();
 
         module = new Stub();
-        verifier = new Verifier({
+        verifier = new CSVerifier({
             withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
             module: address(module),
             slotsPerEpoch: 32,
@@ -200,21 +200,21 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
         // 32 ether in gwei * 9000 / 10000 = 28_800_000_000 gwei = 28.8 ether
         fixture.data.withdrawal.object.amount = 28_800_000_000 - 1;
 
-        vm.expectRevert(IVerifier.PartialWithdrawal.selector);
+        vm.expectRevert(ICSVerifier.PartialWithdrawal.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 }
 
-contract VerifierHistoricalBalanceTest is Test, Utilities {
+contract CSVerifierHistoricalBalanceTest is Test, Utilities {
     struct Fixture {
         bytes32 blockRoot;
-        IVerifier.ProcessHistoricalBalanceProofInput data;
+        ICSVerifier.ProcessHistoricalBalanceProofInput data;
     }
 
     Fixture public fixture;
 
     Stub public module;
-    Verifier public verifier;
+    CSVerifier public verifier;
     address public admin;
 
     function setUp() public {
@@ -223,7 +223,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
         module = new Stub();
         admin = nextAddress("ADMIN");
 
-        verifier = new Verifier({
+        verifier = new CSVerifier({
             withdrawalAddress: nextAddress(),
             module: address(module),
             slotsPerEpoch: 32,

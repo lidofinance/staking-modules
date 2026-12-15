@@ -8,12 +8,12 @@ import { Strings } from "@openzeppelin/contracts/utils/Strings.sol";
 
 import { PausableUntil } from "src/lib/utils/PausableUntil.sol";
 import { BaseVerifier } from "src/abstract/BaseVerifier.sol";
-import { Verifier } from "src/Verifier.sol";
+import { CSVerifier } from "src/CSVerifier.sol";
 import { BeaconBlockHeader, Slot } from "src/lib/Types.sol";
 import { SSZ } from "src/lib/SSZ.sol";
 
 import { IBaseVerifier } from "src/interfaces/IBaseVerifier.sol";
-import { IVerifier } from "src/interfaces/IVerifier.sol";
+import { ICSVerifier } from "src/interfaces/ICSVerifier.sol";
 import { IBaseModule, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
 import { ICSModule } from "src/interfaces/ICSModule.sol";
 
@@ -26,8 +26,8 @@ using { dec, inc, add } for Slot;
 
 uint256 constant MIN_WITHDRAWAL_RATIO = 9000;
 
-/// @dev Runs the `BaseVerifier` suites against `Verifier`.
-abstract contract VerifierDeployer is BaseVerifierTestBase {
+/// @dev Runs the `BaseVerifier` suites against `CSVerifier`.
+abstract contract CSVerifierDeployer is BaseVerifierTestBase {
     function _newVerifier(
         address withdrawalAddress,
         address moduleAddress,
@@ -38,7 +38,7 @@ abstract contract VerifierDeployer is BaseVerifierTestBase {
         address adminAddress
     ) internal override returns (BaseVerifier) {
         return
-            new Verifier({
+            new CSVerifier({
                 withdrawalAddress: withdrawalAddress,
                 module: moduleAddress,
                 slotsPerEpoch: slotsPerEpoch,
@@ -51,26 +51,26 @@ abstract contract VerifierDeployer is BaseVerifierTestBase {
     }
 }
 
-contract VerifierConstructorTest is BaseVerifierConstructorTest, VerifierDeployer {
+contract CSVerifierConstructorTest is BaseVerifierConstructorTest, CSVerifierDeployer {
     function test_constructor_MinWithdrawalRatio() public {
         verifier = _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, Slot.wrap(8192), admin);
 
-        assertEq(Verifier(address(verifier)).MIN_WITHDRAWAL_RATIO(), MIN_WITHDRAWAL_RATIO);
+        assertEq(CSVerifier(address(verifier)).MIN_WITHDRAWAL_RATIO(), MIN_WITHDRAWAL_RATIO);
     }
 
     function test_constructor_RevertWhen_InvalidMinWithdrawalRatio_Zero() public {
-        vm.expectRevert(IVerifier.InvalidMinWithdrawalRatio.selector);
+        vm.expectRevert(ICSVerifier.InvalidMinWithdrawalRatio.selector);
         _newVerifierWithRatio(0);
     }
 
     function test_constructor_RevertWhen_InvalidMinWithdrawalRatio_AboveMax() public {
-        vm.expectRevert(IVerifier.InvalidMinWithdrawalRatio.selector);
+        vm.expectRevert(ICSVerifier.InvalidMinWithdrawalRatio.selector);
         _newVerifierWithRatio(10_001);
     }
 
-    function _newVerifierWithRatio(uint256 minWithdrawalRatio) internal returns (Verifier) {
+    function _newVerifierWithRatio(uint256 minWithdrawalRatio) internal returns (CSVerifier) {
         return
-            new Verifier({
+            new CSVerifier({
                 withdrawalAddress: nextAddress(),
                 module: address(module),
                 slotsPerEpoch: 32,
@@ -83,37 +83,37 @@ contract VerifierConstructorTest is BaseVerifierConstructorTest, VerifierDeploye
     }
 }
 
-contract VerifierPauseTest is BaseVerifierPauseTest, VerifierDeployer {
+contract CSVerifierPauseTest is BaseVerifierPauseTest, CSVerifierDeployer {
     function test_processWithdrawalProof_RevertWhen_Paused() public {
         _pause();
 
-        IVerifier.ProcessWithdrawalInput memory emptyInput;
+        ICSVerifier.ProcessWithdrawalInput memory emptyInput;
         vm.expectRevert(PausableUntil.ResumedExpected.selector);
-        Verifier(address(verifier)).processWithdrawalProof(emptyInput);
+        CSVerifier(address(verifier)).processWithdrawalProof(emptyInput);
     }
 
     function test_processHistoricalWithdrawalProof_RevertWhen_Paused() public {
         _pause();
 
-        IVerifier.ProcessWithdrawalInput memory emptyInput;
+        ICSVerifier.ProcessWithdrawalInput memory emptyInput;
         vm.expectRevert(PausableUntil.ResumedExpected.selector);
-        Verifier(address(verifier)).processHistoricalWithdrawalProof(emptyInput);
+        CSVerifier(address(verifier)).processHistoricalWithdrawalProof(emptyInput);
     }
 
     function test_processHistoricalBalanceProof_RevertWhen_Paused() public {
         _pause();
 
-        IVerifier.ProcessHistoricalBalanceProofInput memory emptyInput;
+        ICSVerifier.ProcessHistoricalBalanceProofInput memory emptyInput;
         vm.expectRevert(PausableUntil.ResumedExpected.selector);
-        Verifier(address(verifier)).processHistoricalBalanceProof(emptyInput);
+        CSVerifier(address(verifier)).processHistoricalBalanceProof(emptyInput);
     }
 }
 
-contract VerifierSlashingTest is BaseVerifierSlashingTest, VerifierDeployer {}
+contract CSVerifierSlashingTest is BaseVerifierSlashingTest, CSVerifierDeployer {}
 
-contract VerifierExitProofTest is BaseVerifierExitProofTest, VerifierDeployer {}
+contract CSVerifierExitProofTest is BaseVerifierExitProofTest, CSVerifierDeployer {}
 
-contract VerifierBalanceProofTest is BaseVerifierBalanceProofTest, VerifierDeployer {
+contract CSVerifierBalanceProofTest is BaseVerifierBalanceProofTest, CSVerifierDeployer {
     function test_processBalanceProof_HappyPath() public {
         IBaseVerifier.ValidatorWitness memory validator = fixture.data.validator;
         bytes memory report = abi.encodeCall(
@@ -127,8 +127,8 @@ contract VerifierBalanceProofTest is BaseVerifierBalanceProofTest, VerifierDeplo
     }
 }
 
-abstract contract VerifierTestBase is Test, Utilities {
-    Verifier public verifier;
+abstract contract CSVerifierTestBase is Test, Utilities {
+    CSVerifier public verifier;
     Stub public module;
     address public admin;
 
@@ -136,7 +136,7 @@ abstract contract VerifierTestBase is Test, Utilities {
     bytes32 public resumeRole;
 }
 
-contract VerifierWithdrawalTest is VerifierTestBase {
+contract CSVerifierWithdrawalTest is CSVerifierTestBase {
     using SSZ for BeaconBlockHeader;
 
     using Strings for uint8;
@@ -144,7 +144,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
 
     struct Fixture {
         bytes32 blockRoot;
-        IVerifier.ProcessWithdrawalInput data;
+        ICSVerifier.ProcessWithdrawalInput data;
     }
 
     Fixture internal fixture;
@@ -155,7 +155,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         module = new Stub();
         admin = nextAddress("ADMIN");
 
-        verifier = new Verifier({
+        verifier = new CSVerifier({
             withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
             module: address(module),
             slotsPerEpoch: 32,
@@ -286,7 +286,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         // 32 ether in gwei * 9000 / 10000 = 28_800_000_000 gwei = 28.8 ether
         fixture.data.withdrawal.object.amount = 28_800_000_000 - 1;
 
-        vm.expectRevert(IVerifier.PartialWithdrawal.selector);
+        vm.expectRevert(ICSVerifier.PartialWithdrawal.selector);
         verifier.processWithdrawalProof(fixture.data);
     }
 
@@ -305,7 +305,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         // absolute = 100 + 32 = 132 ether; 132 ether in gwei * 9000 / 10000 = 118_800_000_000 gwei = 118.8 ether
         fixture.data.withdrawal.object.amount = 118_800_000_000 - 1;
 
-        vm.expectRevert(IVerifier.PartialWithdrawal.selector);
+        vm.expectRevert(ICSVerifier.PartialWithdrawal.selector);
         verifier.processWithdrawalProof(fixture.data);
     }
 
@@ -326,7 +326,7 @@ contract VerifierWithdrawalTest is VerifierTestBase {
         // Reverts before SSZ proof check, so modifying amount is safe.
         fixture.data.withdrawal.object.amount = 1_843_200_000_000 - 1;
 
-        vm.expectRevert(IVerifier.PartialWithdrawal.selector);
+        vm.expectRevert(ICSVerifier.PartialWithdrawal.selector);
         verifier.processWithdrawalProof(fixture.data);
     }
 

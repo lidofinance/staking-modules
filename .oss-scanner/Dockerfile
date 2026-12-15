@@ -61,8 +61,8 @@ RUN mkdir -p /opt/lido \
 # A bounded smoke suite exercises Node FFI and offline compilation with cached dependencies.
 # Report test failures without hiding a failure to install Forge or compile the project.
 RUN timeout 900 forge test --offline --skip script \
-      --match-path test/unit/Verifier.t.sol --match-contract '^VerifierWithdrawalTest$' \
-    || echo "WARNING: offline Verifier smoke test reported failures"
+      --match-path test/unit/CSVerifier.t.sol --match-contract '^CSVerifierWithdrawalTest$' \
+    || echo "WARNING: offline CSVerifier smoke test reported failures"
 
 # Use the committed Yarn executable directly so the offline shell never asks Corepack to download it.
 RUN ln -sf /src/.yarn/releases/yarn-4.1.1.cjs /usr/local/bin/yarn \

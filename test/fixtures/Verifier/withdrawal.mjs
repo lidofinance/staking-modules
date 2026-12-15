@@ -9,7 +9,7 @@ import { ssz } from "@lodestar/types";
 import { createProof, ProofType, concatGindices } from "@chainsafe/persistent-merkle-tree";
 import { encodeParameters } from "web3-eth-abi";
 
-import VerifierWithdrawalTest from "../../../out/Verifier.t.sol/VerifierWithdrawalTest.json" with { type: "json" };
+import CSVerifierWithdrawalTest from "../../../out/CSVerifier.t.sol/CSVerifierWithdrawalTest.json" with { type: "json" };
 
 const SLOTS_PER_EPOCH = 32;
 const SLOTS_PER_HISTORICAL_ROOT = 8192;
@@ -178,7 +178,7 @@ function main(opts) {
     },
   };
 
-  const ffi_interface = VerifierWithdrawalTest.abi.find((e) => e.name == "ffi_interface");
+  const ffi_interface = CSVerifierWithdrawalTest.abi.find((e) => e.name == "ffi_interface");
   assert(ffi_interface);
 
   const calldata = encodeParameters(ffi_interface.inputs, [fixture]);
