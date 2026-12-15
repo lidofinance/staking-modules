@@ -190,6 +190,11 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
         if ($.externalModules[moduleId] == moduleAddress) revert ExternalModuleAlreadySet();
 
         $.externalModules[moduleId] = moduleAddress;
+        if (!allowed) {
+            emit ExternalModuleUnset(moduleId);
+            return;
+        }
+
         emit ExternalModuleSet(moduleId, moduleAddress);
     }
 

@@ -1992,7 +1992,7 @@ contract MetaRegistryExternalModulesTest is MetaRegistryGroupsBaseTest {
     function test_setExternalModuleAllowed_Disallow() public {
         vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.requestFullDepositInfoUpdate.selector), 0);
         vm.expectEmit(address(registry));
-        emit IMetaRegistry.ExternalModuleSet(EXTERNAL_MODULE_ID, address(0));
+        emit IMetaRegistry.ExternalModuleUnset(EXTERNAL_MODULE_ID);
         vm.prank(admin);
         registry.setExternalModuleAllowed(EXTERNAL_MODULE_ID, false);
 
