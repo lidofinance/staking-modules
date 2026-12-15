@@ -219,14 +219,12 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
 
     /// @inheritdoc IMetaRegistry
     function notifyWeightBoostChanged(uint256 nodeOperatorId) external {
-        MetaRegistryStorage storage $ = _storage();
-        uint256 groupId = $.groupIndex.groupIdByOperatorId[nodeOperatorId];
-        // Provider notifications are node-operator scoped; operators outside groups have no group cache to refresh.
-        if (groupId == NO_GROUP_ID) return;
-
-        // Mostly warm-up gas: the refresh below reads the same provider slots again.
         uint256 idx = _providerIdx(msg.sender);
         if (idx == 0) return;
+
+        MetaRegistryStorage storage $ = _storage();
+        uint256 groupId = $.groupIndex.groupIdByOperatorId[nodeOperatorId];
+        if (groupId == NO_GROUP_ID) return;
 
         if ($.weightBoostProviders[idx - 1].mode == WeightBoostProviderMode.MaxPerGroup) {
             _refreshGroupWeights(groupId);
