@@ -59,12 +59,12 @@ contract ExternalOperatorLibTest is Test {
 
     function test_decode_revertWhen_tooShort() public {
         vm.expectRevert(ExternalOperatorLib.InvalidExternalOperatorDataEntry.selector);
-        lib.decode(IMetaRegistry.ExternalOperator(new bytes(ExternalOperatorLib.ENTRY_LEN_NOR - 1)));
+        lib.decode(IMetaRegistry.ExternalOperator(new bytes(ExternalOperatorLib.ENTRY_LEN - 1)));
     }
 
     function test_decode_revertWhen_tooLong() public {
         vm.expectRevert(ExternalOperatorLib.InvalidExternalOperatorDataEntry.selector);
-        lib.decode(IMetaRegistry.ExternalOperator(new bytes(ExternalOperatorLib.ENTRY_LEN_NOR + 1)));
+        lib.decode(IMetaRegistry.ExternalOperator(new bytes(ExternalOperatorLib.ENTRY_LEN + 1)));
     }
 
     function test_decode_revertWhen_empty() public {
