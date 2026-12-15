@@ -1515,6 +1515,7 @@ contract MetaRegistryWeightBoostProviderTest is MetaRegistryGroupsBaseTest {
 
     function test_notifyWeightBoostChanged_FromMaxPerGroupProviderRefreshesWholeGroupWhenMaxChanges() public {
         _setBondCurveWeight(0, CURVE_WEIGHT);
+        uint256 groupId = _nextGroupId();
         vm.prank(groupManager);
         _createGroup(
             _subOperatorsArr2(
@@ -1528,6 +1529,8 @@ contract MetaRegistryWeightBoostProviderTest is MetaRegistryGroupsBaseTest {
         registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
         provider.mock_setMultiplierBP(0, 12000);
 
+        vm.expectEmit(address(registry));
+        emit IMetaRegistry.GroupWeightsRefreshed(groupId);
         vm.prank(address(provider));
         registry.notifyWeightBoostChanged(0);
 
