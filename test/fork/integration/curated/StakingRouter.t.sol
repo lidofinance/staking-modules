@@ -12,6 +12,7 @@ import { CuratedDepositAllocator } from "src/lib/allocator/CuratedDepositAllocat
 import { CuratedVerifier } from "src/CuratedVerifier.sol";
 import { MetaRegistry } from "src/MetaRegistry.sol";
 
+import { BaseVerifierProofs } from "../../../helpers/BaseVerifierProofs.sol";
 import { CuratedVerifierProofs } from "../../../helpers/CuratedVerifierProofs.sol";
 import { CuratedIntegrationBase } from "../common/ModuleTypeBase.sol";
 import { StakingRouterIntegrationTestBase } from "../common/StakingRouter.t.sol";
@@ -183,8 +184,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         // The confirmed balance above the allocated one raises the allocated balance of the key.
         uint256 confirmed = allocated + 6 ether;
         uint256 balance = ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + confirmed;
-        CuratedVerifier curatedVerifier = CuratedVerifier(address(verifier));
-        curatedVerifier.processBalanceProof(CuratedVerifierProofs.balanceProof(curatedVerifier, noId, 0, balance));
+        verifier.processBalanceProof(BaseVerifierProofs.balanceProof(verifier, noId, 0, balance));
 
         assertEq(module.getKeyAllocatedBalances(noId, 0, 1)[0], confirmed, "key allocated balance");
         assertEq(
@@ -209,8 +209,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
             "topped up"
         );
 
-        CuratedVerifier curatedVerifier = CuratedVerifier(address(verifier));
-        curatedVerifier.processSlashedProof(CuratedVerifierProofs.slashedProof(curatedVerifier, noId, 0));
+        verifier.processSlashedProof(BaseVerifierProofs.slashedProof(verifier, noId, 0));
 
         assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "slashed");
     }
@@ -224,8 +223,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         uint256 noId = integrationHelpers.addDepositedNodeOperator(nextAddress(), 2);
         _enableTopUpAllocation(noId);
 
-        CuratedVerifier curatedVerifier = CuratedVerifier(address(verifier));
-        curatedVerifier.processSlashedProof(CuratedVerifierProofs.slashedProof(curatedVerifier, noId, 1));
+        verifier.processSlashedProof(BaseVerifierProofs.slashedProof(verifier, noId, 1));
 
         assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "settlement period");
 

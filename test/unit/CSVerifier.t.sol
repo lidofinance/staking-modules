@@ -1,0 +1,456 @@
+// SPDX-FileCopyrightText: 2026 Lido <info@lido.fi>
+// SPDX-License-Identifier: GPL-3.0
+pragma solidity 0.8.33;
+
+import { Test } from "forge-std/Test.sol";
+
+import { Strings } from "@openzeppelin/contracts/utils/Strings.sol";
+
+import { PausableUntil } from "src/lib/utils/PausableUntil.sol";
+import { BaseVerifier } from "src/abstract/BaseVerifier.sol";
+import { CSVerifier } from "src/CSVerifier.sol";
+import { BeaconBlockHeader, Slot } from "src/lib/Types.sol";
+import { SSZ } from "src/lib/SSZ.sol";
+
+import { IBaseVerifier } from "src/interfaces/IBaseVerifier.sol";
+import { ICSVerifier } from "src/interfaces/ICSVerifier.sol";
+import { IBaseModule, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
+import { ICSModule } from "src/interfaces/ICSModule.sol";
+
+import { Utilities } from "test/helpers/Utilities.sol";
+import { Stub } from "test/helpers/mocks/Stub.sol";
+
+import { BaseVerifierTestBase, BaseVerifierConstructorTest, BaseVerifierPauseTest, BaseVerifierSlashingTest, BaseVerifierExitProofTest, BaseVerifierBalanceProofTest, dec, inc, add } from "./BaseVerifier.t.sol";
+
+using { dec, inc, add } for Slot;
+
+uint256 constant MIN_WITHDRAWAL_RATIO = 9000;
+
+/// @dev Runs the `BaseVerifier` suites against `CSVerifier`.
+abstract contract CSVerifierDeployer is BaseVerifierTestBase {
+    function _newVerifier(
+        address withdrawalAddress,
+        address moduleAddress,
+        uint64 slotsPerEpoch,
+        uint64 secondsPerSlot,
+        Slot gloasSlot,
+        Slot capellaSlot,
+        address adminAddress
+    ) internal override returns (BaseVerifier) {
+        return
+            new CSVerifier({
+                withdrawalAddress: withdrawalAddress,
+                module: moduleAddress,
+                slotsPerEpoch: slotsPerEpoch,
+                secondsPerSlot: secondsPerSlot,
+                gloasSlot: gloasSlot,
+                capellaSlot: capellaSlot,
+                minWithdrawalRatio: MIN_WITHDRAWAL_RATIO,
+                admin: adminAddress
+            });
+    }
+}
+
+contract CSVerifierConstructorTest is BaseVerifierConstructorTest, CSVerifierDeployer {
+    function test_constructor_MinWithdrawalRatio() public {
+        verifier = _newVerifier(nextAddress(), address(module), 32, 12, FIRST_SLOT, Slot.wrap(8192), admin);
+
+        assertEq(CSVerifier(address(verifier)).MIN_WITHDRAWAL_RATIO(), MIN_WITHDRAWAL_RATIO);
+    }
+
+    function test_constructor_RevertWhen_InvalidMinWithdrawalRatio_Zero() public {
+        vm.expectRevert(ICSVerifier.InvalidMinWithdrawalRatio.selector);
+        _newVerifierWithRatio(0);
+    }
+
+    function test_constructor_RevertWhen_InvalidMinWithdrawalRatio_AboveMax() public {
+        vm.expectRevert(ICSVerifier.InvalidMinWithdrawalRatio.selector);
+        _newVerifierWithRatio(10_001);
+    }
+
+    function _newVerifierWithRatio(uint256 minWithdrawalRatio) internal returns (CSVerifier) {
+        return
+            new CSVerifier({
+                withdrawalAddress: nextAddress(),
+                module: address(module),
+                slotsPerEpoch: 32,
+                secondsPerSlot: 12,
+                gloasSlot: FIRST_SLOT,
+                capellaSlot: Slot.wrap(8192),
+                minWithdrawalRatio: minWithdrawalRatio,
+                admin: admin
+            });
+    }
+}
+
+contract CSVerifierPauseTest is BaseVerifierPauseTest, CSVerifierDeployer {
+    function test_processWithdrawalProof_RevertWhen_Paused() public {
+        _pause();
+
+        ICSVerifier.ProcessWithdrawalInput memory emptyInput;
+        vm.expectRevert(PausableUntil.ResumedExpected.selector);
+        CSVerifier(address(verifier)).processWithdrawalProof(emptyInput);
+    }
+
+    function test_processHistoricalWithdrawalProof_RevertWhen_Paused() public {
+        _pause();
+
+        ICSVerifier.ProcessWithdrawalInput memory emptyInput;
+        vm.expectRevert(PausableUntil.ResumedExpected.selector);
+        CSVerifier(address(verifier)).processHistoricalWithdrawalProof(emptyInput);
+    }
+
+    function test_processHistoricalBalanceProof_RevertWhen_Paused() public {
+        _pause();
+
+        ICSVerifier.ProcessHistoricalBalanceProofInput memory emptyInput;
+        vm.expectRevert(PausableUntil.ResumedExpected.selector);
+        CSVerifier(address(verifier)).processHistoricalBalanceProof(emptyInput);
+    }
+}
+
+contract CSVerifierSlashingTest is BaseVerifierSlashingTest, CSVerifierDeployer {}
+
+contract CSVerifierExitProofTest is BaseVerifierExitProofTest, CSVerifierDeployer {}
+
+contract CSVerifierBalanceProofTest is BaseVerifierBalanceProofTest, CSVerifierDeployer {
+    function test_processBalanceProof_HappyPath() public {
+        IBaseVerifier.ValidatorWitness memory validator = fixture.data.validator;
+        bytes memory report = abi.encodeCall(
+            ICSModule.reportValidatorBalance,
+            (validator.nodeOperatorId, validator.keyIndex, FIXTURE_BALANCE)
+        );
+        vm.mockCall(address(module), report, "");
+        vm.expectCall(address(module), report);
+
+        verifier.processBalanceProof(fixture.data);
+    }
+}
+
+abstract contract CSVerifierTestBase is Test, Utilities {
+    CSVerifier public verifier;
+    Stub public module;
+    address public admin;
+
+    bytes32 public pauseRole;
+    bytes32 public resumeRole;
+}
+
+contract CSVerifierWithdrawalTest is CSVerifierTestBase {
+    using SSZ for BeaconBlockHeader;
+
+    using Strings for uint8;
+    using Strings for uint256;
+
+    struct Fixture {
+        bytes32 blockRoot;
+        ICSVerifier.ProcessWithdrawalInput data;
+    }
+
+    Fixture internal fixture;
+
+    function setUp() public {
+        _loadFixture({ offset: 11, amountGwei: 32e9 });
+
+        module = new Stub();
+        admin = nextAddress("ADMIN");
+
+        verifier = new CSVerifier({
+            withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
+            module: address(module),
+            slotsPerEpoch: 32,
+            secondsPerSlot: 12,
+            gloasSlot: fixture.data.withdrawalBlock.header.slot.dec(),
+            capellaSlot: Slot.wrap(0),
+            minWithdrawalRatio: MIN_WITHDRAWAL_RATIO,
+            admin: admin
+        });
+
+        pauseRole = verifier.PAUSE_ROLE();
+        resumeRole = verifier.RESUME_ROLE();
+
+        vm.startPrank(admin);
+        verifier.grantRole(pauseRole, admin);
+        verifier.grantRole(resumeRole, admin);
+        vm.stopPrank();
+
+        _setMocks();
+    }
+
+    function test_processWithdrawalProof_RevertWhen_UnsupportedSlot_WithdrawalBlock() public {
+        fixture.data.withdrawalBlock.header.slot = verifier.GLOAS_SLOT().dec();
+
+        vm.expectRevert(
+            abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.withdrawalBlock.header.slot)
+        );
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_RevertWhen_InvalidRecentBlock() public {
+        vm.mockCall(
+            verifier.BEACON_ROOTS(),
+            abi.encode(fixture.data.recentBlock.rootsTimestamp),
+            abi.encode(hex"deadbeef")
+        );
+
+        vm.expectRevert(IBaseVerifier.InvalidBlockHeader.selector);
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_RevertWhen_InvalidWithdrawalBlock() public {
+        // Breaking something in the header so its hashTreeRoot no longer matches the entry in `block_roots`.
+        fixture.data.withdrawalBlock.header.parentRoot = someBytes32();
+
+        vm.expectRevert(SSZ.InvalidProof.selector);
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_RevertWhen_BlockRootNotInRange_TargetNotBeforeRecent() public {
+        // target == recent: the recent block's own root is not yet in its state's ring buffer.
+        fixture.data.withdrawalBlock.header.slot = fixture.data.recentBlock.header.slot;
+        vm.expectRevert(IBaseVerifier.BlockRootNotInRange.selector);
+        verifier.processWithdrawalProof(fixture.data);
+
+        // target > recent: target hasn't been built yet from the recent state's perspective.
+        fixture.data.withdrawalBlock.header.slot = fixture.data.recentBlock.header.slot.inc();
+        vm.expectRevert(IBaseVerifier.BlockRootNotInRange.selector);
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_RevertWhen_BlockRootNotInRange_DistanceExceedsRing() public {
+        // setUp pins GLOAS_SLOT to `withdrawalBlock.slot - 1`, so there's no room to
+        // shift the withdrawal slot more than SLOTS_PER_HISTORICAL_ROOT slots behind the recent
+        // slot without also tripping the UnsupportedSlot guard. Instead, shift the recent block
+        // far ahead and re-mock EIP-4788 (bumping its `slot` changes its hashTreeRoot, so the
+        // anchor returned by the system contract must follow).
+        BeaconBlockHeader memory recentBlock = fixture.data.recentBlock.header;
+        recentBlock.slot = recentBlock.slot.add(100500);
+        vm.mockCall(
+            verifier.BEACON_ROOTS(),
+            abi.encode(fixture.data.recentBlock.rootsTimestamp),
+            abi.encode(recentBlock.hashTreeRoot())
+        );
+        fixture.data.recentBlock.header = recentBlock;
+
+        // Push the withdrawal slot one slot past the ring buffer edge.
+        fixture.data.withdrawalBlock.header.slot = Slot.wrap(recentBlock.slot.unwrap() - 8192 - 1);
+
+        vm.expectRevert(IBaseVerifier.BlockRootNotInRange.selector);
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_RevertWhen_InvalidWithdrawalAddress() public {
+        fixture.data.withdrawal.object.withdrawalAddress = nextAddress();
+
+        vm.expectRevert(IBaseVerifier.InvalidWithdrawalAddress.selector);
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_RevertWhen_InvalidPublicKey() public {
+        vm.mockCall(
+            address(module),
+            abi.encodeWithSelector(
+                IBaseModule.getSigningKeys.selector,
+                fixture.data.validator.nodeOperatorId,
+                fixture.data.validator.keyIndex
+            ),
+            abi.encode(hex"deadbeef")
+        );
+
+        vm.expectRevert(IBaseVerifier.InvalidPublicKey.selector);
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_RevertWhen_ValidatorSlashed() public {
+        fixture.data.validator.object.slashed = true;
+
+        vm.expectRevert(IBaseVerifier.ValidatorIsSlashed.selector);
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_RevertWhen_ValidatorIsNotWithdrawable() public {
+        fixture.data.validator.object.withdrawableEpoch = fixture.data.withdrawalBlock.header.slot.unwrap() / 32 + 1;
+
+        vm.expectRevert(IBaseVerifier.ValidatorIsNotWithdrawable.selector);
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_RevertWhen_ValidatorIndexDoesNotMatch() public {
+        fixture.data.withdrawal.object.validatorIndex = fixture.data.validator.index + 1;
+
+        vm.expectRevert(IBaseVerifier.InvalidValidatorIndex.selector);
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_RevertWhen_PartialWithdrawal() public {
+        // 32 ether in gwei * 9000 / 10000 = 28_800_000_000 gwei = 28.8 ether
+        fixture.data.withdrawal.object.amount = 28_800_000_000 - 1;
+
+        vm.expectRevert(ICSVerifier.PartialWithdrawal.selector);
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_RevertWhen_PartialWithdrawal_WithAddedBalance() public {
+        vm.mockCall(
+            address(module),
+            abi.encodeWithSelector(
+                ICSModule.getKeyConfirmedBalances.selector,
+                fixture.data.validator.nodeOperatorId,
+                fixture.data.validator.keyIndex,
+                1
+            ),
+            abi.encode(UintArr(100 ether))
+        );
+
+        // absolute = 100 + 32 = 132 ether; 132 ether in gwei * 9000 / 10000 = 118_800_000_000 gwei = 118.8 ether
+        fixture.data.withdrawal.object.amount = 118_800_000_000 - 1;
+
+        vm.expectRevert(ICSVerifier.PartialWithdrawal.selector);
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_RevertWhen_PartialWithdrawal_MaxEffectiveBalance() public {
+        // Mock keyConfirmedBalance for a fully consolidated validator (2048 - 32 = 2016 ETH added).
+        vm.mockCall(
+            address(module),
+            abi.encodeWithSelector(
+                ICSModule.getKeyConfirmedBalances.selector,
+                fixture.data.validator.nodeOperatorId,
+                fixture.data.validator.keyIndex,
+                1
+            ),
+            abi.encode(UintArr(2016 ether))
+        );
+
+        // threshold = 2048 * 9000 / 10000 = 1843.2 ETH = 1_843_200_000_000 gwei
+        // Reverts before SSZ proof check, so modifying amount is safe.
+        fixture.data.withdrawal.object.amount = 1_843_200_000_000 - 1;
+
+        vm.expectRevert(ICSVerifier.PartialWithdrawal.selector);
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_HappyPath_MaxEffectiveBalance() public {
+        // threshold = 2048 * 9000 / 10000 = 1843.2 ETH = 1_843_200_000_000 gwei
+        // Reload fixture with the minimal expected withdrawal amount.
+        _loadFixture({ offset: 11, amountGwei: 1_843_200_000_000 });
+        _setMocks();
+
+        // Mock keyConfirmedBalance for a fully consolidated validator (2048 - 32 = 2016 ETH added).
+        vm.mockCall(
+            address(module),
+            abi.encodeWithSelector(
+                ICSModule.getKeyConfirmedBalances.selector,
+                fixture.data.validator.nodeOperatorId,
+                fixture.data.validator.keyIndex,
+                1
+            ),
+            abi.encode(UintArr(2016 ether))
+        );
+
+        WithdrawnValidatorInfo memory withdrawals = WithdrawnValidatorInfo({
+            nodeOperatorId: 0,
+            keyIndex: 0,
+            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9
+        });
+
+        vm.expectCall(
+            address(module),
+            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector, withdrawals)
+        );
+
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_HappyPath_WithAddedBalance() public {
+        // Use a small verified added balance so the threshold stays below the fixture's 32 ETH withdrawal.
+        // absolute = 3 ether + 32 ether = 35 ether; threshold = 35 * 9000 / 10000 = 31.5 ETH < 32 ETH
+        vm.mockCall(
+            address(module),
+            abi.encodeWithSelector(
+                ICSModule.getKeyConfirmedBalances.selector,
+                fixture.data.validator.nodeOperatorId,
+                fixture.data.validator.keyIndex,
+                1
+            ),
+            abi.encode(UintArr(3 ether))
+        );
+
+        WithdrawnValidatorInfo memory withdrawals = WithdrawnValidatorInfo({
+            nodeOperatorId: 0,
+            keyIndex: 0,
+            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9
+        });
+
+        vm.expectCall(
+            address(module),
+            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector, withdrawals)
+        );
+
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function test_processWithdrawalProof_ZeroWithdrawalIndex() public {
+        {
+            _loadFixture({ offset: 0, amountGwei: 32e9 });
+            _setMocks();
+        }
+
+        _processWithdrawalProof_HappyPath();
+    }
+
+    function _processWithdrawalProof_HappyPath() public {
+        WithdrawnValidatorInfo memory withdrawals = WithdrawnValidatorInfo({
+            nodeOperatorId: 0,
+            keyIndex: 0,
+            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9
+        });
+
+        vm.expectCall(
+            address(module),
+            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector, withdrawals)
+        );
+
+        verifier.processWithdrawalProof(fixture.data);
+    }
+
+    function _setMocks() internal {
+        vm.mockCall(
+            verifier.BEACON_ROOTS(),
+            abi.encode(fixture.data.recentBlock.rootsTimestamp),
+            abi.encode(fixture.blockRoot)
+        );
+
+        vm.mockCall(
+            address(module),
+            abi.encodeWithSelector(IBaseModule.getSigningKeys.selector, 0, 0),
+            abi.encode(fixture.data.validator.object.pubkey)
+        );
+
+        vm.mockCall(
+            address(module),
+            abi.encodeWithSelector(
+                ICSModule.getKeyConfirmedBalances.selector,
+                fixture.data.validator.nodeOperatorId,
+                fixture.data.validator.keyIndex,
+                1
+            ),
+            abi.encode(UintArr(0))
+        );
+
+        vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector), "");
+    }
+
+    function _loadFixture(uint8 offset, uint256 amountGwei) internal {
+        string[] memory cmd = new string[](5);
+        cmd[0] = "node";
+        cmd[1] = "--no-warnings";
+        cmd[2] = "test/fixtures/Verifier/withdrawal.mjs";
+        cmd[3] = offset.toString();
+        cmd[4] = Strings.toString(amountGwei);
+        bytes memory res = vm.ffi(cmd);
+        fixture = abi.decode(res, (Fixture));
+    }
+
+    function ffi_interface(Fixture memory) external {}
+}

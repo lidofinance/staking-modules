@@ -17,7 +17,7 @@ library BeaconProofs {
     address internal constant BEACON_ROOTS = 0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02;
     address internal constant SYSTEM_ADDRESS = 0xffffFFFfFFffffffffffffffFfFFFfffFFFfFFfE;
 
-    /// @dev Verifiers take `type(uint64).max` as the Gloas slot until the fork is scheduled.
+    /// @dev Deploy configs take `type(uint64).max` as the Gloas slot until the fork is scheduled.
     uint64 internal constant GLOAS_NOT_SCHEDULED = type(uint64).max;
 
     bytes1 internal constant COMPOUNDING_WC_PREFIX = 0x02;
@@ -54,32 +54,26 @@ library BeaconProofs {
     function ffi_interface(ValidatorProof memory) external pure {}
 
     /// @dev Returns proofs of a validator with `pubkey`, compounding withdrawal credentials of `withdrawalAddress`
-    ///      and its `balance` for a verifier serving slots from `firstSupportedSlot` and the Gloas state layout from
-    ///      `gloasSlot`. The proofs follow the latest layout the verifier serves, in a state at the first slot of the
-    ///      layout.
+    ///      and its `balance` for a verifier serving slots from `gloasSlot`, in a Gloas state at that slot.
     function getValidatorProof(
         bytes memory pubkey,
         address withdrawalAddress,
-        Slot firstSupportedSlot,
         Slot gloasSlot,
         uint256 balance,
         ValidatorStatus status
     ) internal returns (ValidatorProof memory proof) {
-        bool gloas = gloasSlot.unwrap() != GLOAS_NOT_SCHEDULED;
-
         string[] memory statuses = new string[](uint256(type(ValidatorStatus).max) + 1);
         statuses[uint256(ValidatorStatus.Active)] = "active";
         statuses[uint256(ValidatorStatus.Slashed)] = "slashed";
         statuses[uint256(ValidatorStatus.Withdrawn)] = "withdrawn";
         statuses[uint256(ValidatorStatus.Exiting)] = "exiting";
 
-        string[] memory args = new string[](6);
+        string[] memory args = new string[](5);
         args[0] = vm.toString(pubkey);
         args[1] = vm.toString(bytes32(COMPOUNDING_WC_PREFIX) | bytes32(uint256(uint160(withdrawalAddress))));
-        args[2] = vm.toString((gloas ? gloasSlot : firstSupportedSlot).unwrap());
+        args[2] = vm.toString(gloasSlot.unwrap());
         args[3] = vm.toString(balance / 1 gwei);
         args[4] = statuses[uint256(status)];
-        args[5] = gloas ? "gloas" : "fulu";
 
         proof = abi.decode(_runFixtureScript("test/fixtures/BeaconProofs/validator.mjs", args), (ValidatorProof));
     }

@@ -4,12 +4,12 @@ pragma solidity 0.8.33;
 
 import { Test } from "forge-std/Test.sol";
 
-import { IVerifier } from "src/interfaces/IVerifier.sol";
+import { IBaseVerifier } from "src/interfaces/IBaseVerifier.sol";
+import { ICSVerifier } from "src/interfaces/ICSVerifier.sol";
 import { IBaseModule, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
 import { ICSModule } from "src/interfaces/ICSModule.sol";
-import { GIndex } from "src/lib/GIndex.sol";
 
-import { Verifier } from "src/Verifier.sol";
+import { CSVerifier } from "src/CSVerifier.sol";
 import { Slot } from "src/lib/Types.sol";
 import { SSZ } from "src/lib/SSZ.sol";
 
@@ -30,18 +30,16 @@ function inc(Slot self) pure returns (Slot slot) {
 
 using { dec, inc } for Slot;
 
-GIndex constant NULL_GINDEX = GIndex.wrap(0);
-
-contract VerifierHistoricalBase is Test, Utilities {
+contract CSVerifierHistoricalBase is Test, Utilities {
     struct Fixture {
         bytes32 blockRoot;
-        IVerifier.ProcessWithdrawalInput data;
+        ICSVerifier.ProcessWithdrawalInput data;
     }
 
     Fixture public fixture;
 
     Stub public module;
-    Verifier public verifier;
+    CSVerifier public verifier;
 
     function _setMocks() internal {
         vm.mockCall(
@@ -70,12 +68,11 @@ contract VerifierHistoricalBase is Test, Utilities {
         vm.mockCall(address(module), abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector), "");
     }
 
-    function _loadFixture(string memory fork) internal {
-        string[] memory cmd = new string[](4);
+    function _loadFixture() internal {
+        string[] memory cmd = new string[](3);
         cmd[0] = "node";
         cmd[1] = "--no-warnings";
         cmd[2] = "test/fixtures/Verifier/historical_withdrawal.mjs";
-        cmd[3] = fork;
         bytes memory res = vm.ffi(cmd);
         fixture = abi.decode(res, (Fixture));
     }
@@ -83,17 +80,16 @@ contract VerifierHistoricalBase is Test, Utilities {
     function ffi_interface(Fixture memory) external {}
 }
 
-contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
+contract CSVerifierWithdrawalHistoricalTest is CSVerifierHistoricalBase {
     function setUp() public {
-        _loadFixture("gloas");
+        _loadFixture();
 
         module = new Stub();
-        verifier = new Verifier({
+        verifier = new CSVerifier({
             withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
-            firstSupportedSlot: fixture.data.withdrawalBlock.header.slot,
             gloasSlot: fixture.data.withdrawalBlock.header.slot,
             capellaSlot: Slot.wrap(0),
             minWithdrawalRatio: 9000,
@@ -119,20 +115,20 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
     }
 
     function test_processHistoricalWithdrawalProof_RevertWhen_UnsupportedSlot_WithdrawalBlock() public {
-        fixture.data.withdrawalBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.withdrawalBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
-            abi.encodeWithSelector(IVerifier.UnsupportedSlot.selector, fixture.data.withdrawalBlock.header.slot)
+            abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.withdrawalBlock.header.slot)
         );
 
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
     function test_processHistoricalWithdrawalProof_RevertWhen_UnsupportedSlot_RecentBlock() public {
-        fixture.data.recentBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.recentBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
-            abi.encodeWithSelector(IVerifier.UnsupportedSlot.selector, fixture.data.recentBlock.header.slot)
+            abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.recentBlock.header.slot)
         );
 
         verifier.processHistoricalWithdrawalProof(fixture.data);
@@ -145,7 +141,7 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
             abi.encode(hex"deadbeef")
         );
 
-        vm.expectRevert(IVerifier.InvalidBlockHeader.selector);
+        vm.expectRevert(IBaseVerifier.InvalidBlockHeader.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
@@ -168,35 +164,35 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
             abi.encode(hex"deadbeef")
         );
 
-        vm.expectRevert(IVerifier.InvalidPublicKey.selector);
+        vm.expectRevert(IBaseVerifier.InvalidPublicKey.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
     function test_processHistoricalWithdrawalProof_RevertWhen_InvalidWithdrawalAddress() public {
         fixture.data.withdrawal.object.withdrawalAddress = nextAddress();
 
-        vm.expectRevert(IVerifier.InvalidWithdrawalAddress.selector);
+        vm.expectRevert(IBaseVerifier.InvalidWithdrawalAddress.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
     function test_processHistoricalWithdrawalProof_RevertWhen_ValidatorIsNotWithdrawable() public {
         fixture.data.validator.object.withdrawableEpoch = fixture.data.recentBlock.header.slot.unwrap() / 32 + 1;
 
-        vm.expectRevert(IVerifier.ValidatorIsNotWithdrawable.selector);
+        vm.expectRevert(IBaseVerifier.ValidatorIsNotWithdrawable.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
     function test_processHistoricalWithdrawalProof_RevertWhen_ValidatorSlashed() public {
         fixture.data.validator.object.slashed = true;
 
-        vm.expectRevert(IVerifier.ValidatorIsSlashed.selector);
+        vm.expectRevert(IBaseVerifier.ValidatorIsSlashed.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
     function test_processHistoricalWithdrawalProof_RevertWhen_ValidatorIndexDoesNotMatch() public {
         fixture.data.withdrawal.object.validatorIndex = fixture.data.validator.index + 1;
 
-        vm.expectRevert(IVerifier.InvalidValidatorIndex.selector);
+        vm.expectRevert(IBaseVerifier.InvalidValidatorIndex.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 
@@ -204,249 +200,34 @@ contract VerifierWithdrawalHistoricalTest is VerifierHistoricalBase {
         // 32 ether in gwei * 9000 / 10000 = 28_800_000_000 gwei = 28.8 ether
         fixture.data.withdrawal.object.amount = 28_800_000_000 - 1;
 
-        vm.expectRevert(IVerifier.PartialWithdrawal.selector);
+        vm.expectRevert(ICSVerifier.PartialWithdrawal.selector);
         verifier.processHistoricalWithdrawalProof(fixture.data);
     }
 }
 
-contract VerifierWithdrawalCrossForkHistoricalTest is VerifierHistoricalBase {
-    function setUp() public virtual {
-        module = new Stub();
-    }
-
-    function test_processHistoricalWithdrawalProof_AfterGloas() public {
-        _loadFixture("electra");
-
-        verifier = new Verifier({
-            withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
-            module: address(module),
-            slotsPerEpoch: 32,
-            secondsPerSlot: 12,
-            firstSupportedSlot: fixture.data.withdrawalBlock.header.slot,
-            gloasSlot: fixture.data.recentBlock.header.slot.dec(),
-            capellaSlot: Slot.wrap(0),
-            minWithdrawalRatio: 9000,
-            admin: nextAddress("ADMIN")
-        });
-
-        _setMocks();
-
-        WithdrawnValidatorInfo memory withdrawals = WithdrawnValidatorInfo({
-            nodeOperatorId: 0,
-            keyIndex: 0,
-            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9
-        });
-
-        vm.expectCall(
-            address(module),
-            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector, withdrawals)
-        );
-
-        verifier.processHistoricalWithdrawalProof(fixture.data);
-    }
-
-    function test_processHistoricalWithdrawalProof_AtGloas() public {
-        _loadFixture("electra");
-
-        verifier = new Verifier({
-            withdrawalAddress: fixture.data.withdrawal.object.withdrawalAddress,
-            module: address(module),
-            slotsPerEpoch: 32,
-            secondsPerSlot: 12,
-            firstSupportedSlot: fixture.data.withdrawalBlock.header.slot,
-            gloasSlot: fixture.data.recentBlock.header.slot,
-            capellaSlot: Slot.wrap(0),
-            minWithdrawalRatio: 9000,
-            admin: nextAddress("ADMIN")
-        });
-
-        _setMocks();
-
-        WithdrawnValidatorInfo memory withdrawals = WithdrawnValidatorInfo({
-            nodeOperatorId: 0,
-            keyIndex: 0,
-            exitBalance: uint256(fixture.data.withdrawal.object.amount) * 1e9
-        });
-
-        vm.expectCall(
-            address(module),
-            abi.encodeWithSelector(IBaseModule.reportRegularWithdrawnValidator.selector, withdrawals)
-        );
-
-        verifier.processHistoricalWithdrawalProof(fixture.data);
-    }
-}
-
-contract VerifierCrossForkHistoricalBalanceTest is Test, Utilities {
+contract CSVerifierHistoricalBalanceTest is Test, Utilities {
     struct Fixture {
         bytes32 blockRoot;
-        IVerifier.ProcessHistoricalBalanceProofInput data;
+        ICSVerifier.ProcessHistoricalBalanceProofInput data;
     }
 
     Fixture public fixture;
 
     Stub public module;
-    Verifier public verifier;
+    CSVerifier public verifier;
     address public admin;
 
     function setUp() public {
-        _loadFixture("electra");
+        _loadFixture();
 
         module = new Stub();
         admin = nextAddress("ADMIN");
 
-        verifier = new Verifier({
+        verifier = new CSVerifier({
             withdrawalAddress: nextAddress(),
             module: address(module),
             slotsPerEpoch: 32,
             secondsPerSlot: 12,
-            firstSupportedSlot: fixture.data.historicalBlock.header.slot,
-            gloasSlot: fixture.data.recentBlock.header.slot.dec(),
-            capellaSlot: Slot.wrap(0),
-            minWithdrawalRatio: 9000,
-            admin: admin
-        });
-
-        vm.startPrank(admin);
-        verifier.grantRole(verifier.PAUSE_ROLE(), admin);
-        verifier.grantRole(verifier.RESUME_ROLE(), admin);
-        vm.stopPrank();
-
-        _setMocks();
-    }
-
-    function test_processHistoricalBalanceProof_HappyPath() public {
-        vm.expectCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector));
-
-        verifier.processHistoricalBalanceProof(fixture.data);
-    }
-
-    function _setMocks() internal {
-        vm.mockCall(
-            verifier.BEACON_ROOTS(),
-            abi.encode(fixture.data.recentBlock.rootsTimestamp),
-            abi.encode(fixture.blockRoot)
-        );
-
-        vm.mockCall(
-            address(module),
-            abi.encodeWithSelector(IBaseModule.getSigningKeys.selector, 0, 0),
-            abi.encode(fixture.data.validator.object.pubkey)
-        );
-
-        vm.mockCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector), "");
-    }
-
-    function _loadFixture(string memory fork) internal {
-        string[] memory cmd = new string[](4);
-        cmd[0] = "node";
-        cmd[1] = "--no-warnings";
-        cmd[2] = "test/fixtures/Verifier/historical_balance.mjs";
-        cmd[3] = fork;
-        bytes memory res = vm.ffi(cmd);
-        fixture = abi.decode(res, (Fixture));
-    }
-
-    function ffi_interface(Fixture memory) external {}
-}
-
-contract VerifierCrossForkHistoricalBalanceAtGloasSlotTest is Test, Utilities {
-    struct Fixture {
-        bytes32 blockRoot;
-        IVerifier.ProcessHistoricalBalanceProofInput data;
-    }
-
-    Fixture public fixture;
-
-    Stub public module;
-    Verifier public verifier;
-    address public admin;
-
-    function setUp() public {
-        _loadFixture("electra");
-
-        module = new Stub();
-        admin = nextAddress("ADMIN");
-
-        verifier = new Verifier({
-            withdrawalAddress: nextAddress(),
-            module: address(module),
-            slotsPerEpoch: 32,
-            secondsPerSlot: 12,
-            firstSupportedSlot: fixture.data.historicalBlock.header.slot,
-            gloasSlot: fixture.data.recentBlock.header.slot,
-            capellaSlot: Slot.wrap(0),
-            minWithdrawalRatio: 9000,
-            admin: admin
-        });
-
-        vm.startPrank(admin);
-        verifier.grantRole(verifier.PAUSE_ROLE(), admin);
-        verifier.grantRole(verifier.RESUME_ROLE(), admin);
-        vm.stopPrank();
-
-        _setMocks();
-    }
-
-    function test_processHistoricalBalanceProof_HappyPath() public {
-        vm.expectCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector));
-
-        verifier.processHistoricalBalanceProof(fixture.data);
-    }
-
-    function _setMocks() internal {
-        vm.mockCall(
-            verifier.BEACON_ROOTS(),
-            abi.encode(fixture.data.recentBlock.rootsTimestamp),
-            abi.encode(fixture.blockRoot)
-        );
-
-        vm.mockCall(
-            address(module),
-            abi.encodeWithSelector(IBaseModule.getSigningKeys.selector, 0, 0),
-            abi.encode(fixture.data.validator.object.pubkey)
-        );
-
-        vm.mockCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector), "");
-    }
-
-    function _loadFixture(string memory fork) internal {
-        string[] memory cmd = new string[](4);
-        cmd[0] = "node";
-        cmd[1] = "--no-warnings";
-        cmd[2] = "test/fixtures/Verifier/historical_balance.mjs";
-        cmd[3] = fork;
-        bytes memory res = vm.ffi(cmd);
-        fixture = abi.decode(res, (Fixture));
-    }
-
-    function ffi_interface(Fixture memory) external {}
-}
-
-contract VerifierHistoricalBalanceTest is Test, Utilities {
-    struct Fixture {
-        bytes32 blockRoot;
-        IVerifier.ProcessHistoricalBalanceProofInput data;
-    }
-
-    Fixture public fixture;
-
-    Stub public module;
-    Verifier public verifier;
-    address public admin;
-
-    function setUp() public {
-        _loadFixture("gloas");
-
-        module = new Stub();
-        admin = nextAddress("ADMIN");
-
-        verifier = new Verifier({
-            withdrawalAddress: nextAddress(),
-            module: address(module),
-            slotsPerEpoch: 32,
-            secondsPerSlot: 12,
-            firstSupportedSlot: Slot.wrap(8192),
             gloasSlot: Slot.wrap(8192),
             capellaSlot: Slot.wrap(0),
             minWithdrawalRatio: 9000,
@@ -468,20 +249,20 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
     }
 
     function test_processHistoricalBalanceProof_RevertWhen_UnsupportedSlot_RecentBlock() public {
-        fixture.data.recentBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.recentBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
-            abi.encodeWithSelector(IVerifier.UnsupportedSlot.selector, fixture.data.recentBlock.header.slot)
+            abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.recentBlock.header.slot)
         );
 
         verifier.processHistoricalBalanceProof(fixture.data);
     }
 
     function test_processHistoricalBalanceProof_RevertWhen_UnsupportedSlot_HistoricalBlock() public {
-        fixture.data.historicalBlock.header.slot = verifier.FIRST_SUPPORTED_SLOT().dec();
+        fixture.data.historicalBlock.header.slot = verifier.GLOAS_SLOT().dec();
 
         vm.expectRevert(
-            abi.encodeWithSelector(IVerifier.UnsupportedSlot.selector, fixture.data.historicalBlock.header.slot)
+            abi.encodeWithSelector(IBaseVerifier.UnsupportedSlot.selector, fixture.data.historicalBlock.header.slot)
         );
 
         verifier.processHistoricalBalanceProof(fixture.data);
@@ -494,7 +275,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
             abi.encode(hex"deadbeef")
         );
 
-        vm.expectRevert(IVerifier.InvalidBlockHeader.selector);
+        vm.expectRevert(IBaseVerifier.InvalidBlockHeader.selector);
         verifier.processHistoricalBalanceProof(fixture.data);
     }
 
@@ -503,7 +284,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
             fixture.data.historicalBlock.header.slot.unwrap() / 32
         );
 
-        vm.expectRevert(IVerifier.ValidatorIsWithdrawable.selector);
+        vm.expectRevert(IBaseVerifier.ValidatorIsWithdrawable.selector);
         verifier.processHistoricalBalanceProof(fixture.data);
     }
 
@@ -532,7 +313,7 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
             abi.encode(hex"deadbeef")
         );
 
-        vm.expectRevert(IVerifier.InvalidPublicKey.selector);
+        vm.expectRevert(IBaseVerifier.InvalidPublicKey.selector);
         verifier.processHistoricalBalanceProof(fixture.data);
     }
 
@@ -552,12 +333,11 @@ contract VerifierHistoricalBalanceTest is Test, Utilities {
         vm.mockCall(address(module), abi.encodeWithSelector(ICSModule.reportValidatorBalance.selector), "");
     }
 
-    function _loadFixture(string memory fork) internal {
-        string[] memory cmd = new string[](4);
+    function _loadFixture() internal {
+        string[] memory cmd = new string[](3);
         cmd[0] = "node";
         cmd[1] = "--no-warnings";
         cmd[2] = "test/fixtures/Verifier/historical_balance.mjs";
-        cmd[3] = fork;
         bytes memory res = vm.ffi(cmd);
         fixture = abi.decode(res, (Fixture));
     }

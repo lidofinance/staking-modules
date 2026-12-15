@@ -20,9 +20,7 @@ contract DeployParamsJsonTest is Test {
     function test_deployParams() public {
         DeployParams memory params;
         params.aragonAgent = address(0xA11CE);
-        params.gIFirstWithdrawal = bytes32(uint256(0x161c004));
-        params.verifierFirstSupportedSlot = 100_500;
-        params.verifierGloasSlot = 200_500;
+        params.verifierGloasSlot = 100_500;
         params.moduleType = keccak256("community-onchain-v1");
         params.topUpQueueLimit = 42;
         params.oracleMembers = new address[](1);
@@ -43,9 +41,7 @@ contract DeployParamsJsonTest is Test {
     function test_deployCSM0x02Params() public {
         DeployCSM0x02Params memory params;
         params.aragonAgent = address(0xA11CE);
-        params.gIFirstWithdrawal = bytes32(uint256(0x161c004));
-        params.verifierFirstSupportedSlot = 100_500;
-        params.verifierGloasSlot = 200_500;
+        params.verifierGloasSlot = 100_500;
         params.moduleType = keccak256("community-onchain-v2");
         params.topUpQueueLimit = 42;
         params.oracleMembers = new address[](1);
@@ -65,9 +61,7 @@ contract DeployParamsJsonTest is Test {
     function test_curatedDeployParams() public {
         CuratedDeployParams memory params;
         params.aragonAgent = address(0xA11CE);
-        params.gIFirstWithdrawal = bytes32(uint256(0x161c004));
-        params.verifierFirstSupportedSlot = 100_500;
-        params.verifierGloasSlot = 200_500;
+        params.verifierGloasSlot = 100_500;
         params.moduleType = keccak256("curated-onchain-v2");
         params.topUpAllocationEnabler = address(0xC0FFEE);
         params.oracleMembers = new address[](1);
@@ -98,16 +92,9 @@ contract DeployParamsArtifactsTest is DeploymentHelpers {
         ];
         for (uint256 i; i < paths.length; ++i) {
             CommonDeployParams memory params = parseCommonDeployParams(vm.readFile(paths[i]));
-            assertEq(params.verifierGloasSlot, type(uint64).max);
             assertEq(params.slotsPerEpoch, 32);
             assertGt(params.defaultKeysLimit, 0);
             assertGt(params.oracleMembers.length, 0);
         }
-
-        // The legacy gindices recorded in the artifacts are preserved under their original names.
-        assertEq(
-            vm.parseJsonBytes32(vm.readFile(paths[0]), ".DeployParams.gIFirstWithdrawal"),
-            bytes32(uint256(0x161c004))
-        );
     }
 }

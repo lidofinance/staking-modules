@@ -1,4 +1,4 @@
-// Usage: node historical_withdrawal.mjs <fork_of_historical_withdrawal>
+// Usage: node historical_withdrawal.mjs
 
 "use strict";
 
@@ -9,7 +9,7 @@ import { ssz } from "@lodestar/types";
 import { createProof, ProofType, concatGindices } from "@chainsafe/persistent-merkle-tree";
 import { encodeParameters } from "web3-eth-abi";
 
-import VerifierHistoricalBase from "../../../out/VerifierHistorical.t.sol/VerifierHistoricalBase.json" with { type: "json" };
+import CSVerifierHistoricalBase from "../../../out/CSVerifierHistorical.t.sol/CSVerifierHistoricalBase.json" with { type: "json" };
 
 const SLOTS_PER_HISTORICAL_ROOT = 8192;
 const SLOTS_PER_EPOCH = 32;
@@ -24,27 +24,23 @@ const MAX_WITHDRAWALS = 16;
  * @param {number} opts.amount - Amount in gwei for the withdrawal.
  * @param {number} opts.withdrawableEpoch - Epoch used to calculate the slot for the withdrawable block.
  * @param {number} opts.withdrawalOffset - Offset of the withdrawal in the block.
- * @param {string} opts.fork - Fork from 'ssz' library.
  * @param {number} opts.capellaSlot - Slot of Cappela fork.
  */
 function main(opts) {
   assert(opts);
   assert(opts.validatorIndex < MAX_VALIDATORS);
   assert(opts.withdrawalOffset < MAX_WITHDRAWALS);
-  assert(["electra", "gloas"].includes(opts.fork));
   assert(opts.capellaSlot % SLOTS_PER_HISTORICAL_ROOT === 0);
 
   const faker = new Faker("seed sEed seEd");
 
-  const LatestFork = ssz.gloas;
-  /** @type {ssz.electra | ssz.gloas} */
-  const WentByFork = ssz[opts.fork];
+  const Fork = ssz.gloas;
 
-  const withdrawalState = WentByFork.BeaconState.defaultView();
+  const withdrawalState = Fork.BeaconState.defaultView();
   withdrawalState.slot = opts.withdrawableEpoch * SLOTS_PER_EPOCH;
 
   /** @type {import('@chainsafe/ssz').ContainerType} */
-  const Validator = WentByFork.BeaconState.getPathInfo(["validators", 0]).type;
+  const Validator = Fork.BeaconState.getPathInfo(["validators", 0]).type;
 
   /** @type {import('@lodestar/types/lib/phase0').Validator} */
   const validator = Validator.defaultView();
@@ -65,7 +61,7 @@ function main(opts) {
   withdrawalState.validators.set(opts.validatorIndex, validator);
 
   /** @type {import('@chainsafe/ssz').ContainerType} */
-  const Withdrawal = WentByFork.Withdrawals.elementType;
+  const Withdrawal = Fork.Withdrawals.elementType;
 
   const withdrawal = Withdrawal.defaultValue();
 
@@ -74,24 +70,15 @@ function main(opts) {
   withdrawal.address = hexStrToBytesArr(opts.address);
   withdrawal.amount = BigInt(opts.amount);
 
-  const withdrawalBlock = WentByFork.BeaconBlock.defaultView();
+  const withdrawalBlock = Fork.BeaconBlock.defaultView();
   const withdrawalValues = Array.from({ length: MAX_WITHDRAWALS }, () => Withdrawal.defaultValue());
   withdrawalValues[opts.withdrawalOffset] = withdrawal;
-  const withdrawals = WentByFork.Withdrawals.toView(withdrawalValues);
+  const withdrawals = Fork.Withdrawals.toView(withdrawalValues);
 
-  let pathFromStateToWithdrawals;
-  if (opts.fork === "gloas") {
-    withdrawalState.payloadExpectedWithdrawals = withdrawals;
-    pathFromStateToWithdrawals = withdrawalState.type.getPathInfo(["payloadExpectedWithdrawals"]);
-  } else {
-    withdrawalBlock.body.executionPayload.withdrawals = withdrawals;
-    withdrawalState.latestExecutionPayloadHeader.withdrawalsRoot = withdrawals.hashTreeRoot();
-    pathFromStateToWithdrawals = withdrawalState.type.getPathInfo([
-      "latestExecutionPayloadHeader",
-      "withdrawalsRoot",
-    ]);
-    withdrawalState.tree.setNode(pathFromStateToWithdrawals.gindex, withdrawals.node);
-  }
+  withdrawalState.payloadExpectedWithdrawals = withdrawals;
+  const pathFromStateToWithdrawals = withdrawalState.type.getPathInfo([
+    "payloadExpectedWithdrawals",
+  ]);
 
   withdrawalBlock.slot = withdrawalState.slot;
   withdrawalBlock.stateRoot = withdrawalState.hashTreeRoot();
@@ -117,13 +104,13 @@ function main(opts) {
     ]),
   });
 
-  const recentState = LatestFork.BeaconState.defaultView();
+  const recentState = Fork.BeaconState.defaultView();
   recentState.slot = withdrawalState.slot + 0x421337;
 
   recentState.historicalSummaries.push(recentState.historicalSummaries.type.defaultView());
 
   for (let s = opts.capellaSlot; s < recentState.slot; s += SLOTS_PER_HISTORICAL_ROOT) {
-    const summary = LatestFork.HistoricalSummary.defaultView();
+    const summary = Fork.HistoricalSummary.defaultView();
     summary.blockSummaryRoot = faker.someBytes32();
     summary.stateSummaryRoot = faker.someBytes32();
 
@@ -162,7 +149,7 @@ function main(opts) {
     ]),
   });
 
-  const recentBlock = LatestFork.BeaconBlock.defaultView();
+  const recentBlock = Fork.BeaconBlock.defaultView();
   recentBlock.slot = recentState.slot;
   recentBlock.parentRoot = faker.someBytes32();
   recentBlock.stateRoot = recentState.hashTreeRoot();
@@ -219,7 +206,7 @@ function main(opts) {
     },
   };
 
-  const ffi_interface = VerifierHistoricalBase.abi.find((e) => e.name == "ffi_interface");
+  const ffi_interface = CSVerifierHistoricalBase.abi.find((e) => e.name == "ffi_interface");
   assert(ffi_interface);
 
   const calldata = encodeParameters(ffi_interface.inputs, [fixture]);
@@ -258,6 +245,5 @@ main({
   withdrawableEpoch: 100_500,
   withdrawalOffset: 11,
   amount: 32e9,
-  fork: process.argv[2],
   capellaSlot: 0,
 });

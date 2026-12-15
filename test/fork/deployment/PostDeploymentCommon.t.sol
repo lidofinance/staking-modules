@@ -17,6 +17,7 @@ import { IBondCurve } from "../../../src/interfaces/IBondCurve.sol";
 import { IParametersRegistry } from "../../../src/interfaces/IParametersRegistry.sol";
 import { BaseOracle } from "../../../src/lib/base-oracle/BaseOracle.sol";
 import { Slot } from "../../../src/lib/Types.sol";
+import { CSVerifier } from "../../../src/CSVerifier.sol";
 import { Versioned } from "../../../src/lib/utils/Versioned.sol";
 
 contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
@@ -367,12 +368,11 @@ contract VerifierDeploymentTest is DeploymentBaseTest {
         assertEq(verifier.WITHDRAWAL_ADDRESS(), locator.withdrawalVault());
         assertEq(address(verifier.MODULE()), address(module));
         assertEq(verifier.SLOTS_PER_EPOCH(), deployParams.slotsPerEpoch);
-        assertEq(Slot.unwrap(verifier.FIRST_SUPPORTED_SLOT()), deployParams.verifierFirstSupportedSlot);
         assertEq(Slot.unwrap(verifier.GLOAS_SLOT()), deployParams.verifierGloasSlot);
         assertEq(Slot.unwrap(verifier.CAPELLA_SLOT()), deployParams.capellaSlot);
         // `CuratedVerifier` has no withdrawal proofs.
         if (moduleType != ModuleType.Curated) {
-            assertEq(verifier.MIN_WITHDRAWAL_RATIO(), deployParams.minWithdrawalRatio);
+            assertEq(CSVerifier(address(verifier)).MIN_WITHDRAWAL_RATIO(), deployParams.minWithdrawalRatio);
         }
     }
 

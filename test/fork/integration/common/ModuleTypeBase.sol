@@ -6,17 +6,20 @@ pragma solidity 0.8.33;
 import { DeploymentFixtures, IForkIntegrationHelpers, CSMIntegrationHelpers, CuratedIntegrationHelpers } from "../../../helpers/Fixtures.sol";
 import { Utilities } from "../../../helpers/Utilities.sol";
 import { InvariantAsserts } from "../../../helpers/InvariantAsserts.sol";
+import { BeaconProofs } from "../../../helpers/BeaconProofs.sol";
 
 abstract contract ModuleTypeBase is DeploymentFixtures, Utilities, InvariantAsserts {
     uint256 private constant MIN_STAKING_ROUTER_VERSION_WITHOUT_EXIT_HOOK = 5;
 
     IForkIntegrationHelpers internal integrationHelpers;
 
-    /// @dev Proofs built by `test/helpers/*Proofs.sol` follow the interface of the Gloas verifiers.
+    /// @dev Proofs built by `test/helpers/*Proofs.sol` follow the interface of the Gloas verifiers and the Gloas state
+    ///      layout.
     modifier whenGloasVerifier() {
-        try verifier.GLOAS_SLOT() {} catch {
+        try verifier.GI_BLOCK_ROOTS() {} catch {
             vm.skip(true, "Gloas verifier is not deployed");
         }
+        vm.skip(verifier.GLOAS_SLOT().unwrap() == BeaconProofs.GLOAS_NOT_SCHEDULED, "Gloas fork is not scheduled");
         _;
     }
 

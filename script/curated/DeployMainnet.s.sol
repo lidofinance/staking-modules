@@ -34,7 +34,6 @@ contract DeployMainnet is DeployBase {
         config.hashConsensusQuorum = 5;
 
         // Verifier
-        config.verifierFirstSupportedSlot = 364032 * config.slotsPerEpoch; // https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7600.md#activation
         // TODO: set to GLOAS_FORK_EPOCH * config.slotsPerEpoch once the mainnet fork is scheduled
         // @see https://github.com/eth-clients/mainnet/blob/main/metadata/config.yaml
         config.verifierGloasSlot = type(uint64).max;

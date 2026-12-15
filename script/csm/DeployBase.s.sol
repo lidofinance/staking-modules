@@ -13,8 +13,8 @@ import { FeeDistributor } from "../../src/FeeDistributor.sol";
 import { Ejector } from "../../src/Ejector.sol";
 import { ValidatorStrikes } from "../../src/ValidatorStrikes.sol";
 import { FeeOracle } from "../../src/FeeOracle.sol";
-import { Verifier } from "../../src/Verifier.sol";
-import { IVerifier } from "../../src/interfaces/IVerifier.sol";
+import { CSVerifier } from "../../src/CSVerifier.sol";
+import { ICSVerifier } from "../../src/interfaces/ICSVerifier.sol";
 import { PermissionlessGate } from "../../src/PermissionlessGate.sol";
 import { VettedGate } from "../../src/VettedGate.sol";
 import { ParametersRegistry } from "../../src/ParametersRegistry.sol";
@@ -48,12 +48,6 @@ struct DeployParams {
     address[] oracleMembers;
     uint256 hashConsensusQuorum;
     // Verifier
-    /// @dev Unused, kept for the values recorded in older artifacts.
-    bytes32 gIFirstWithdrawal;
-    bytes32 gIFirstValidator;
-    bytes32 gIFirstHistoricalSummary;
-    bytes32 gIFirstBalanceNode;
-    uint256 verifierFirstSupportedSlot;
     uint256 verifierGloasSlot;
     uint256 capellaSlot;
     uint256 minWithdrawalRatio;
@@ -154,7 +148,7 @@ abstract contract DeployBase is Script {
     ExitPenalties public exitPenalties;
     Ejector public ejector;
     ValidatorStrikes public strikes;
-    Verifier public verifier;
+    CSVerifier public verifier;
     address public circuitBreaker;
     PermissionlessGate public permissionlessGate;
     MerkleGateFactory public vettedGateFactory;
@@ -255,12 +249,11 @@ abstract contract DeployBase is Script {
                 )
             );
 
-            verifier = new Verifier({
+            verifier = new CSVerifier({
                 withdrawalAddress: locator.withdrawalVault(),
                 module: address(csm),
                 slotsPerEpoch: uint64(config.slotsPerEpoch),
                 secondsPerSlot: uint64(config.secondsPerSlot),
-                firstSupportedSlot: Slot.wrap(uint64(config.verifierFirstSupportedSlot)),
                 gloasSlot: Slot.wrap(uint64(config.verifierGloasSlot)),
                 capellaSlot: Slot.wrap(uint64(config.capellaSlot)),
                 minWithdrawalRatio: config.minWithdrawalRatio,

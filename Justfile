@@ -251,26 +251,6 @@ test-local *args:
     just test-curated-local {{args}}
     just test-csm0x02-local {{args}}
 
-# Deploy the Gloas Verifier of a module (CSM, CSM0x02, Curated) into a copy of its artifact on a fork of the live deployment, vote, and run the module's tests against it
-test-gloas-verifier-local module *args:
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    eval "$(just _fork-up-and-down)"
-
-    local_private_key="$(just _local-private-key)"
-    just deploy-gloas-verifier {{module}} --silent --private-key="${local_private_key}" {{disable_code_size_limit}}
-
-    export DEPLOY_CONFIG={{local_artifacts_dir}}/{{lowercase(module)}}/$(just _gloas-verifier-config-name {{module}})
-    export VOTES_DIR={{local_artifacts_dir}}/votes
-    export RPC_URL={{anvil_rpc_url}}
-
-    forge test --match-contract '^VerifierDeploymentTest$' -vvv {{args}}
-    export VOTE_PREV_BLOCK="$(cast block-number --rpc-url "$RPC_URL")"
-    just vote-pending
-    just test-votes {{args}}
-    just test-integration {{args}}
-
 # Run all unit tests
 test-unit *args:
     env -u FOUNDRY_THREADS forge test --skip script --no-match-path 'test/fork/**' -vvv {{args}}
@@ -431,33 +411,6 @@ make-fork *args:
 
 kill-fork:
     @-pkill anvil && just _warn "anvil process is killed"
-
-deploy-gloas-verifier module *args: _local-artifacts
-    just _deploy-gloas-verifier {{module}} {{anvil_rpc_url}} {{local_artifacts_dir}} --broadcast {{args}}
-
-deploy-gloas-verifier-dry module *args: _local-artifacts
-    just _deploy-gloas-verifier {{module}} $RPC_URL {{local_artifacts_dir}} {{args}}
-
-deploy-gloas-verifier-live module *args:
-    just _warn "The current `tput bold`chain={{chain}}`tput sgr0` with the following rpc url: $RPC_URL"
-    just _deploy-gloas-verifier-live-confirmed {{module}} {{args}}
-
-[confirm("You are about to broadcast a Gloas Verifier deployment transaction to the network. Are you sure?")]
-_deploy-gloas-verifier-live-confirmed module *args:
-    just _assert-clean-workspace
-    just _deploy-gloas-verifier {{module}} $RPC_URL ./artifacts/{{chain}} --broadcast --verify {{args}}
-
-_gloas-verifier-config-name module:
-    @echo {{ if lowercase(module) == "csm" { "upgrade-v3-" + chain + ".json" } else { "deploy-" + chain + ".json" } }}
-
-_deploy-gloas-verifier module rpc_url artifacts_dir *args:
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    DEPLOY_CONFIG={{artifacts_dir}}/{{lowercase(module)}}/$(just _gloas-verifier-config-name {{module}}) \
-    VOTES_DIR={{artifacts_dir}}/votes \
-    forge script script/DeployGloasVerifier{{chain_script_suffix}}.s.sol:DeployGloasVerifier{{chain_script_suffix}}{{module}} --sig="run(string,string)" \
-        --rpc-url {{rpc_url}} --slow {{args}} -- `git rev-parse HEAD` {{lowercase(module)}}
 
 _warn message:
     @tput setaf 3 && printf "[WARNING]" && tput sgr0 && echo " {{message}}"

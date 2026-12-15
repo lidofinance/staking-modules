@@ -1,4 +1,4 @@
-// Usage: node validator.mjs <pubkey> <withdrawal_credentials> <slot> <balance_gwei> <active|slashed|withdrawn|exiting> <fulu|gloas>
+// Usage: node validator.mjs <pubkey> <withdrawal_credentials> <slot> <balance_gwei> <active|slashed|withdrawn|exiting>
 //
 // Builds a beacon state with a single validator and provides proofs of the validator and its balance. A withdrawn
 // validator has its balance swept by a full withdrawal in the block, with a proof of the withdrawal. The state of the
@@ -35,15 +35,13 @@ const WITHDRAWAL_OFFSET = 0;
  * @param {number} opts.slot - Slot of the state.
  * @param {number} opts.balanceGwei - The validator's balance in gwei.
  * @param {"active"|"slashed"|"withdrawn"|"exiting"} opts.status - Status of the validator.
- * @param {"fulu"|"gloas"} opts.fork - Fork from the `ssz` library defining the state layout.
  */
 function main(opts) {
   assert(opts);
   assert(["active", "slashed", "withdrawn", "exiting"].includes(opts.status));
-  assert(["fulu", "gloas"].includes(opts.fork));
 
   const faker = new Faker("seed sEed seEd");
-  const Fork = ssz[opts.fork];
+  const Fork = ssz.gloas;
   const stateEpoch = Math.floor(opts.slot / SLOTS_PER_EPOCH);
 
   /** @type {import('@chainsafe/ssz').ContainerType} */
@@ -112,18 +110,9 @@ function main(opts) {
       withdrawal.toValue(),
     ]);
 
-    let withdrawalsPath;
-    if (opts.fork == "gloas") {
-      // The state keeps the withdrawals the payload of the block is expected to have.
-      state.payloadExpectedWithdrawals = withdrawals;
-      withdrawalsPath = state.type.getPathInfo(["payloadExpectedWithdrawals"]);
-    } else {
-      block.body.executionPayload.withdrawals = withdrawals;
-      // The state keeps the root of the withdrawals of the latest block. Attach the list itself to prove its items.
-      withdrawalsPath = state.type.getPathInfo(["latestExecutionPayloadHeader", "withdrawalsRoot"]);
-      state.latestExecutionPayloadHeader.withdrawalsRoot = withdrawals.hashTreeRoot();
-      state.tree.setNode(withdrawalsPath.gindex, withdrawals.node);
-    }
+    // The state keeps the withdrawals the payload of the block is expected to have.
+    state.payloadExpectedWithdrawals = withdrawals;
+    const withdrawalsPath = state.type.getPathInfo(["payloadExpectedWithdrawals"]);
 
     withdrawalProof = createProof(state.node, {
       type: ProofType.single,
@@ -240,5 +229,4 @@ main({
   slot: Number(process.argv[4]),
   balanceGwei: Number(process.argv[5]),
   status: process.argv[6],
-  fork: process.argv[7],
 });

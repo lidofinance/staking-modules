@@ -1,4 +1,4 @@
-// Usage: node withdrawn.mjs <fork> [validator=0]
+// Usage: node withdrawn.mjs [validator=0]
 //
 // Builds a beacon state with several non-slashed validators that have reached their withdrawable epoch and provides
 // a `ProcessWithdrawnInput` fixture for the selected one. See the `validators` list at the bottom of the file.
@@ -21,7 +21,6 @@ const MAX_VALIDATORS = 1_000;
 
 /**
  * @param {Object} opts
- * @param {string} opts.fork - Fork from the `ssz` library.
  * @param {string} opts.address - Ethereum address for the withdrawal credentials.
  * @param {number} opts.stateEpoch - Epoch of the recent block's state.
  * @param {Array<{index: number, nodeOperatorId: number, keyIndex: number, withdrawableEpoch: number, balanceGwei: number}>} opts.validators
@@ -29,11 +28,10 @@ const MAX_VALIDATORS = 1_000;
  */
 function main(opts) {
   assert(opts);
-  assert(["electra", "gloas"].includes(opts.fork));
   assert(opts.selected < opts.validators.length);
 
   const faker = new Faker("seed sEed seEd");
-  const Fork = ssz[opts.fork];
+  const Fork = ssz.gloas;
 
   /** @type {import('@chainsafe/ssz').ContainerType} */
   const Validator = Fork.BeaconState.getPathInfo(["validators", 0]).type;
@@ -152,7 +150,6 @@ class Faker {
 }
 
 main({
-  fork: process.argv[2],
   address: "b3e29c46ee1745724417c0c51eb2351a1c01cf36",
   stateEpoch: 100_500,
   validators: [
@@ -181,5 +178,5 @@ main({
       balanceGwei: 32e9,
     },
   ],
-  selected: Number(process.argv[3] || "0"),
+  selected: Number(process.argv[2] || "0"),
 });

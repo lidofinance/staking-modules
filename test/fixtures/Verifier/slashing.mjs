@@ -7,13 +7,13 @@ import { ssz } from "@lodestar/types";
 import { createProof, ProofType } from "@chainsafe/persistent-merkle-tree";
 import { encodeParameters } from "web3-eth-abi";
 
-import VerifierSlashingTest from "../../../out/Verifier.t.sol/VerifierSlashingTest.json" with { type: "json" };
+import BaseVerifierSlashingTest from "../../../out/BaseVerifier.t.sol/BaseVerifierSlashingTest.json" with { type: "json" };
 
 const SLOTS_PER_EPOCH = 32;
 const EPOCHS_PER_SLASHINGS_VECTOR = 8192;
 
 const MAX_VALIDATORS = 1_000;
-const Fork = ssz.electra;
+const Fork = ssz.gloas;
 
 /**
  * @param {Object} opts
@@ -47,9 +47,10 @@ function main(opts) {
   const state = Fork.BeaconState.defaultView();
   state.slot = opts.recentEpoch * SLOTS_PER_EPOCH;
 
-  while (state.validators.length < MAX_VALIDATORS) {
-    state.validators.push(Validator.defaultView());
-  }
+  // Gloas lists are progressive and cannot be pushed to, so the list is built at once.
+  state.validators = state.validators.type.toView(
+    Array.from({ length: MAX_VALIDATORS }, () => Validator.defaultValue()),
+  );
   state.validators.set(opts.validatorIndex, validator);
 
   const recentBlock = Fork.BeaconBlock.defaultView();
@@ -94,7 +95,7 @@ function main(opts) {
     },
   };
 
-  const ffi_interface = VerifierSlashingTest.abi.find((e) => e.name == "ffi_interface");
+  const ffi_interface = BaseVerifierSlashingTest.abi.find((e) => e.name == "ffi_interface");
   assert(ffi_interface);
 
   const calldata = encodeParameters(ffi_interface.inputs, [fixture]);
