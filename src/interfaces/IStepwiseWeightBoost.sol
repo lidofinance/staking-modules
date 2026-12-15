@@ -24,18 +24,18 @@ interface IStepwiseWeightBoost is IBaseWeightBoostProvider {
     error InvalidStep(uint256 index);
     error UnorderedSteps(uint256 index);
 
-    /// @notice Replace the complete step function and request a provider-wide weight refresh.
-    /// @dev The caller must have DEFAULT_ADMIN_ROLE. MetaRegistry is notified after the new steps are stored.
+    /// @notice Replace the complete step function in ascending threshold order and request a provider-wide weight
+    /// refresh.
+    /// @dev MetaRegistry is notified after the new steps are stored.
     function setSteps(Step[] calldata steps) external;
 
-    /// @notice Returns the complete configured step function in ascending threshold order.
+    /// @notice Returns the complete configured step function.
     function getSteps() external view returns (Step[] memory);
 
     /// @notice Maximum number of configured steps.
     function MAX_STEPS() external view returns (uint256);
 
-    /// @notice Capability-wide ceiling for a step value.
-    /// @dev A provider with a narrower domain may reject values below this ceiling through its own
-    ///      step validation; see the provider interface for its effective bound.
+    /// @notice Technical ceiling for a step value.
+    /// @dev A provider can enforce its own checks to further limit the maximum step value.
     function MAX_STEP_VALUE() external view returns (uint256);
 }
