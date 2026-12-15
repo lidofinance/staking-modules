@@ -439,9 +439,9 @@ contract CustomFeeRegistryViewsTest is CustomFeeRegistryBaseTest {
         vm.prank(admin);
         feeRegistry.setSteps(steps);
 
-        _requestFeeShareDiscount(1_700); // Reaches step 17.
-        assertEq(feeRegistry.getWeightBoostMultiplierBP(NO_ID), MAX_BP + 17_000);
-        _requestFeeShareDiscount(3_400); // Reaches the final step 34.
-        assertEq(feeRegistry.getWeightBoostMultiplierBP(NO_ID), MAX_BP + 34_000);
+        for (uint256 i = 1; i < stepsCount; ++i) {
+            _requestFeeShareDiscount(steps[i].threshold);
+            assertEq(feeRegistry.getWeightBoostMultiplierBP(NO_ID), MAX_BP + steps[i].value);
+        }
     }
 }
