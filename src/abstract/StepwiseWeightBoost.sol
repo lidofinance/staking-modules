@@ -14,8 +14,8 @@ abstract contract StepwiseWeightBoost is IStepwiseWeightBoost, BaseWeightBoostPr
         Step[] steps;
     }
 
-    uint256 public constant MAX_STEPS = 35;
-    uint256 public constant MAX_STEP_VALUE = 9 * MAX_BP;
+    uint256 public constant MAX_STEPS = 32;
+    uint256 public constant MAX_STEP_VALUE = 9 * MAX_BP; // MAX_BP + MAX_STEP_VALUE = 10 x MAX_BP
 
     // keccak256(abi.encode(uint256(keccak256("StepwiseWeightBoost")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant STEPWISE_WEIGHT_BOOST_STORAGE_LOCATION =

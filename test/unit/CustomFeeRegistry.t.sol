@@ -87,7 +87,7 @@ contract CustomFeeRegistryConstructorTest is CustomFeeRegistryBaseTest {
 
     function test_constructor_Constants() public view {
         assertEq(feeRegistry.FEE_SHARE_DISCOUNT_STEP(), 100);
-        assertEq(feeRegistry.MAX_STEPS(), 35);
+        assertEq(feeRegistry.MAX_STEPS(), 32);
         assertEq(feeRegistry.MAX_STEP_VALUE(), 9 * MAX_BP);
         assertEq(feeRegistry.MAX_FEE_SHARE_DISCOUNT_CUT_COOLDOWN(), 365 days);
     }
