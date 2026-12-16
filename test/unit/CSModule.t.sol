@@ -2299,9 +2299,9 @@ contract CSMReportValidatorBalance is CSMCommon {
         uint256 balanceWei = ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + extraBalance;
 
         vm.expectEmit(address(csm));
-        emit IBaseModule.KeyAllocatedBalanceChanged(noId, 0, extraBalance);
-        vm.expectEmit(address(csm));
         emit IBaseModule.KeyConfirmedBalanceChanged(noId, 0, extraBalance);
+        vm.expectEmit(address(csm));
+        emit IBaseModule.KeyAllocatedBalanceChanged(noId, 0, extraBalance);
         vm.expectEmit(address(csm));
         emit IBaseModule.NodeOperatorBalanceUpdated(noId, balanceWei);
 
@@ -2364,6 +2364,21 @@ contract CSMReportValidatorBalance is CSMCommon {
         assertEq(csm.getKeyAllocatedBalances(noId, 0, 1), UintArr(10 ether));
         assertEq(csm.getTotalModuleStake(), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether);
         assertEq(csm.getNodeOperatorBalance(noId), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether);
+    }
+
+    function test_reportValidatorBalance_exitedKeyRaisesConfirmedBalanceOnly() public assertInvariants {
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+        csm.reportValidatorExited(noId, 0);
+
+        vm.expectEmit(address(csm));
+        emit IBaseModule.KeyConfirmedBalanceChanged(noId, 0, 10 ether);
+        csm.reportValidatorBalance(noId, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether);
+
+        assertEq(csm.getKeyConfirmedBalances(noId, 0, 1), UintArr(10 ether));
+        assertEq(csm.getKeyAllocatedBalances(noId, 0, 1), UintArr(0));
+        assertEq(csm.getTotalModuleStake(), 0);
+        assertEq(csm.getNodeOperatorBalance(noId), 0);
     }
 
     function test_reportValidatorBalance_revertWhen_ConfirmedBalanceIsZero() public assertInvariants {
