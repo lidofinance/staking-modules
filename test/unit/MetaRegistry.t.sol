@@ -6,6 +6,7 @@ pragma solidity 0.8.33;
 import { Test, Vm } from "forge-std/Test.sol";
 
 import { Initializable } from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 
 import { MetaRegistry } from "src/MetaRegistry.sol";
 import { IMetaRegistry, OperatorMetadata } from "src/interfaces/IMetaRegistry.sol";
@@ -31,10 +32,19 @@ contract MetaRegistryForTest is MetaRegistry {
 contract WeightBoostProviderMock is IWeightBoostProvider {
     uint256 internal constant DEFAULT_MULTIPLIER_BP = 10_000;
 
+    ICuratedModule public MODULE;
     mapping(uint256 nodeOperatorId => uint256 multiplierBP) public multiplierBP;
 
     function mock_setMultiplierBP(uint256 nodeOperatorId, uint256 value) external {
         multiplierBP[nodeOperatorId] = value;
+    }
+
+    function getInitializedVersion() external pure returns (uint64) {
+        return 1;
+    }
+
+    function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
+        return interfaceId == type(IWeightBoostProvider).interfaceId || interfaceId == type(IERC165).interfaceId;
     }
 
     function getWeightBoostMultiplierBP(uint256 nodeOperatorId) external view returns (uint256) {
