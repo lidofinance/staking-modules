@@ -54,7 +54,7 @@ abstract contract StepwiseWeightBoost is IStepwiseWeightBoost, AccessControlEnum
     }
 
     /// @inheritdoc AccessControlEnumerableUpgradeable
-    function supportsInterface(bytes4 interfaceId) public view override returns (bool) {
+    function supportsInterface(bytes4 interfaceId) public view virtual override returns (bool) {
         return interfaceId == type(IWeightBoostProvider).interfaceId || super.supportsInterface(interfaceId);
     }
 

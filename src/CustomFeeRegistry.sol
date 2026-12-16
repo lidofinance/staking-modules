@@ -130,6 +130,11 @@ contract CustomFeeRegistry is ICustomFeeRegistry, StepwiseWeightBoost {
         return _storage().feeShareDiscounts[nodeOperatorId].currentFeeShareDiscount;
     }
 
+    /// @inheritdoc StepwiseWeightBoost
+    function supportsInterface(bytes4 interfaceId) public view override returns (bool) {
+        return interfaceId == type(ICustomFeeRegistry).interfaceId || super.supportsInterface(interfaceId);
+    }
+
     function _cancelFeeShareDiscountCut(uint256 nodeOperatorId) internal {
         FeeShareDiscountState storage state = _storage().feeShareDiscounts[nodeOperatorId];
         state.pendingFeeShareDiscount = 0;

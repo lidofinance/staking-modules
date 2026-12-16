@@ -444,4 +444,8 @@ contract CustomFeeRegistryViewsTest is CustomFeeRegistryBaseTest {
             assertEq(feeRegistry.getWeightBoostMultiplierBP(NO_ID), MAX_BP + steps[i].value);
         }
     }
+
+    function test_supportsInterface_CustomFeeRegistry() public view {
+        assertTrue(feeRegistry.supportsInterface(type(ICustomFeeRegistry).interfaceId));
+    }
 }
