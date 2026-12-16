@@ -206,7 +206,7 @@ contract NodeOperatorStrikesIssueTest is NodeOperatorStrikesBaseTest {
         vm.warp(block.timestamp + LIFETIME);
 
         vm.prank(stranger);
-        strikes.removeExpiredStrikes(NO_ID);
+        strikes.removeExpiredStrikes(NO_ID, 0);
 
         assertEq(strikes.getActiveStrikesCount(NO_ID), 0);
         assertEq(_issue(NO_ID), cap + 1);
@@ -402,6 +402,79 @@ contract NodeOperatorStrikesRemoveExpiredTest is NodeOperatorStrikesBaseTest {
         vm.stopPrank();
     }
 
+    function test_removeExpiredStrikes_RemovesUpToMaxCount() public {
+        _issue(NO_ID);
+        _issue(NO_ID);
+        _issue(NO_ID);
+
+        vm.warp(block.timestamp + LIFETIME);
+        vm.expectEmit(true, true, false, false, address(strikes));
+        emit INodeOperatorStrikes.ExpiredStrikeRemoved(NO_ID, 3);
+        vm.expectEmit(true, true, false, false, address(strikes));
+        emit INodeOperatorStrikes.ExpiredStrikeRemoved(NO_ID, 2);
+        vm.prank(stranger);
+        strikes.removeExpiredStrikes(NO_ID, 2);
+
+        assertEq(strikes.getActiveStrikesCount(NO_ID), 1);
+        _expectNoStrike(NO_ID, 3);
+        _expectNoStrike(NO_ID, 2);
+        assertEq(strikes.getStrike(NO_ID, 1).id, 1);
+    }
+
+    function test_removeExpiredStrikes_RepeatedCallsRemoveAll() public {
+        uint256 cap = strikes.MAX_ACTIVE_STRIKES();
+        for (uint256 i; i < cap; ++i) _issue(NO_ID);
+        vm.warp(block.timestamp + LIFETIME);
+
+        vm.prank(stranger);
+        strikes.removeExpiredStrikes(NO_ID, 20);
+        assertEq(strikes.getActiveStrikesCount(NO_ID), 28);
+
+        vm.prank(stranger);
+        strikes.removeExpiredStrikes(NO_ID, 20);
+        assertEq(strikes.getActiveStrikesCount(NO_ID), 8);
+
+        vm.prank(stranger);
+        strikes.removeExpiredStrikes(NO_ID, 20);
+        assertEq(strikes.getActiveStrikesCount(NO_ID), 0);
+    }
+
+    function test_removeExpiredStrikes_MaxCountSkipsLiveStrikes() public {
+        (uint256 id1, uint256 id2, uint256 id3, uint256 id4) = _issueMixed();
+        vm.warp(block.timestamp + LIFETIME);
+
+        vm.prank(stranger);
+        strikes.removeExpiredStrikes(NO_ID, 1);
+
+        assertEq(strikes.getActiveStrikesCount(NO_ID), 3);
+        _expectNoStrike(NO_ID, id3);
+        assertEq(strikes.getStrike(NO_ID, id1).id, id1);
+
+        vm.prank(stranger);
+        strikes.removeExpiredStrikes(NO_ID, 1);
+
+        assertEq(strikes.getActiveStrikesCount(NO_ID), 2);
+        _expectNoStrike(NO_ID, id1);
+        assertEq(strikes.getStrike(NO_ID, id2).id, id2);
+        assertEq(strikes.getStrike(NO_ID, id4).id, id4);
+    }
+
+    function test_removeExpiredStrikes_RefreshesOnlyWhenStepValueChanges() public {
+        for (uint256 i; i < 6; ++i) _issue(NO_ID);
+        vm.warp(block.timestamp + LIFETIME);
+        uint256 refreshesBefore = metaRegistryMock.notifyWeightBoostChangedCallCount();
+
+        vm.prank(stranger);
+        strikes.removeExpiredStrikes(NO_ID, 1);
+        assertEq(strikes.getActiveStrikesCount(NO_ID), 5);
+        assertEq(metaRegistryMock.notifyWeightBoostChangedCallCount(), refreshesBefore);
+
+        vm.prank(stranger);
+        strikes.removeExpiredStrikes(NO_ID, 1);
+        assertEq(strikes.getActiveStrikesCount(NO_ID), 4);
+        assertEq(metaRegistryMock.notifyWeightBoostChangedCallCount(), refreshesBefore + 1);
+    }
+
     function test_removeExpiredStrikes_AlternatingSurvivorsStayResolvable() public {
         // Alternate expiring/surviving so back-to-front swap-pop must shuffle survivors repeatedly.
         vm.startPrank(committee);
@@ -415,7 +488,7 @@ contract NodeOperatorStrikesRemoveExpiredTest is NodeOperatorStrikesBaseTest {
 
         vm.warp(block.timestamp + LIFETIME);
         vm.prank(stranger);
-        strikes.removeExpiredStrikes(NO_ID);
+        strikes.removeExpiredStrikes(NO_ID, 0);
 
         assertEq(strikes.getActiveStrikesCount(NO_ID), 3);
         // Every survivor still resolves by its id (index stayed consistent through the shuffles).
@@ -438,7 +511,7 @@ contract NodeOperatorStrikesRemoveExpiredTest is NodeOperatorStrikesBaseTest {
         vm.expectEmit(true, true, false, false, address(strikes));
         emit INodeOperatorStrikes.ExpiredStrikeRemoved(NO_ID, id1);
         vm.prank(stranger); // permissionless
-        strikes.removeExpiredStrikes(NO_ID);
+        strikes.removeExpiredStrikes(NO_ID, 0);
 
         assertEq(strikes.getActiveStrikesCount(NO_ID), 2);
         _expectNoStrike(NO_ID, id1);
@@ -453,7 +526,7 @@ contract NodeOperatorStrikesRemoveExpiredTest is NodeOperatorStrikesBaseTest {
 
         vm.warp(block.timestamp + LIFETIME);
         vm.prank(stranger);
-        strikes.removeExpiredStrikes(NO_ID);
+        strikes.removeExpiredStrikes(NO_ID, 0);
 
         // A survivor stays removable by the committee (its slot was swapped during cleanup).
         vm.prank(committee);
@@ -469,7 +542,7 @@ contract NodeOperatorStrikesRemoveExpiredTest is NodeOperatorStrikesBaseTest {
 
         vm.warp(block.timestamp + LIFETIME);
         vm.prank(stranger);
-        strikes.removeExpiredStrikes(NO_ID);
+        strikes.removeExpiredStrikes(NO_ID, 0);
 
         assertEq(strikes.getActiveStrikesCount(NO_ID), 0);
     }
@@ -480,7 +553,7 @@ contract NodeOperatorStrikesRemoveExpiredTest is NodeOperatorStrikesBaseTest {
         uint256 refreshesBefore = metaRegistryMock.notifyWeightBoostChangedCallCount();
 
         vm.prank(stranger);
-        strikes.removeExpiredStrikes(NO_ID);
+        strikes.removeExpiredStrikes(NO_ID, 0);
 
         assertEq(strikes.getActiveStrikesCount(NO_ID), 2);
         assertEq(metaRegistryMock.notifyWeightBoostChangedCallCount(), refreshesBefore); // no refresh
@@ -492,7 +565,7 @@ contract NodeOperatorStrikesRemoveExpiredTest is NodeOperatorStrikesBaseTest {
         vm.warp(block.timestamp + LIFETIME);
 
         vm.prank(stranger);
-        strikes.removeExpiredStrikes(NO_ID);
+        strikes.removeExpiredStrikes(NO_ID, 0);
 
         assertEq(strikes.getActiveStrikesCount(NO_ID), 0);
         assertEq(metaRegistryMock.notifyWeightBoostChangedCallCount(), refreshesBefore);
