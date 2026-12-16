@@ -11,7 +11,6 @@ import { ModuleLinearStorage } from "../../abstract/ModuleLinearStorage.sol";
 import { AllocationState, DepositAllocatorGreedy } from "./DepositAllocatorGreedy.sol";
 import { TransientUintUintMap, TransientUintUintMapLib } from "../TransientUintUintMapLib.sol";
 import { ValidatorBalanceLimits } from "../ValidatorBalanceLimits.sol";
-import { NodeOperatorOps } from "../NodeOperatorOps.sol";
 import { StakeTracker } from "../StakeTracker.sol";
 import { TopUpAllocationLib } from "../TopUpAllocationLib.sol";
 
@@ -68,11 +67,12 @@ library CuratedDepositAllocator {
     /// @dev Returns operator-level top-up allocations for the provided operators.
     ///      - Duplicated operator ids are not expected (caller guarantees uniqueness).
     ///      - Only enabled operators outside a slashing settlement period with non-zero weight and usable capacity
-    ///        below their target limit are included.
+    ///        are included.
     ///      - Shares are computed across all eligible operators in the module,
     ///        so a subset cannot bias its share by omitting other eligible operators.
     ///      - Per-operator capacity is computed as:
-    ///        `(non_exited_keys * 2048 ETH) - current_operator_balance`, floored at zero.
+    ///        `(non_exited_keys * 2048 ETH) - current_operator_balance`, floored at zero. An explicit target limit
+    ///        caps `non_exited_keys`.
     ///      - `current_operator_balance` here is the module's tracked stake view, not a live decrementing oracle value:
     ///        active balance decreases are intentionally reflected later via withdrawal reporting.
     /// @param $ Base module storage pointer.
@@ -94,11 +94,11 @@ library CuratedDepositAllocator {
     ///      - Raw operator ids may contain duplicates; they are deduplicated before operator-level allocation
     ///        to avoid overweighting operators that appear on multiple requested keys.
     ///      - Shares are computed across all eligible operators in the module
-    ///        (allocation enabled, outside a slashing settlement period, non-zero weight and quantized capacity,
-    ///        explicit target limit not reached),
+    ///        (allocation enabled, outside a slashing settlement period, non-zero weight and quantized capacity),
     ///        so a subset cannot bias its share by omitting other eligible operators.
     ///      - Per-operator capacity is computed as:
-    ///        `(non_exited_keys * 2048 ETH) - current_operator_balance`, floored at zero.
+    ///        `(non_exited_keys * 2048 ETH) - current_operator_balance`, floored at zero. An explicit target limit
+    ///        caps `non_exited_keys`.
     ///      - `current_operator_balance` is intentionally based on tracked stake that preserves prior observed highs
     ///        until withdrawal settlement, so active slashing/leakage is accounted when penalties are finalized.
     ///      - Per-key top-up limits are not used as caps for operator-level allocation; they are
@@ -306,11 +306,8 @@ library CuratedDepositAllocator {
         if (!TopUpAllocationLib.isEnabled(operatorId)) return (0, 0, 0);
         if (block.timestamp < $.slashingSettleDeadline[operatorId]) return (0, 0, 0);
 
-        NodeOperator storage no = $.nodeOperators[operatorId];
-        if (NodeOperatorOps.isTargetLimitReached(no)) return (0, 0, 0);
-
         uint256 balance = StakeTracker.getOperatorBalance($, operatorId);
-        capacity = quantizeForTopUp(_topUpHeadroomWei(no, balance));
+        capacity = quantizeForTopUp(_topUpHeadroomWei($.nodeOperators[operatorId], balance));
         if (capacity == 0) return (0, 0, 0);
 
         uint256 externalStake;
@@ -325,13 +322,16 @@ library CuratedDepositAllocator {
     }
 
     /// @dev Returns the operator's remaining top-up headroom in wei, before quantization.
+    ///      An explicit target limit caps the number of keys the headroom is counted for.
     function _topUpHeadroomWei(
         NodeOperator storage no,
         uint256 balanceWei
     ) internal view returns (uint256 headroomWei) {
+        uint256 keysCount = StakeTracker.getOperatorNonExitedKeysCount(no);
+        if (no.targetLimitMode != 0) keysCount = Math.min(keysCount, no.targetLimit);
+
         unchecked {
-            uint256 maxTotal = StakeTracker.getOperatorNonExitedKeysCount(no) *
-                ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
+            uint256 maxTotal = keysCount * ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE;
             if (maxTotal > balanceWei) headroomWei = maxTotal - balanceWei;
         }
     }
@@ -388,8 +388,7 @@ library CuratedDepositAllocator {
     /// @dev Target = totalCurrent * operatorWeight / totalWeight (in wei).
     ///      Includes operators regardless of whether allocation is enabled or they have usable capacity.
     ///      Actual allocation recalculates shares only across enabled operators outside a slashing settlement period
-    ///      with usable capacity whose explicit target limit has not been reached,
-    ///      so real per-operator amounts may differ from the targets shown here.
+    ///      with usable capacity, so real per-operator amounts may differ from the targets shown here.
     ///      Arrays are indexed by operator id; zero-weight operators have zero values.
     /// @param $ Base module storage pointer.
     /// @return currentAllocations Current operator stake in wei.

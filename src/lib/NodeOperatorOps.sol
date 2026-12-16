@@ -349,8 +349,6 @@ library NodeOperatorOps {
             // A key slashed before the upgrade keeps the NONE status until its slashing report is replayed.
             if ($.keyStatus[pointer] != ExitStatus.NONE || $.isValidatorSlashed[pointer]) continue;
 
-            if (isTargetLimitReached($.nodeOperators[operatorIds[i]])) continue;
-
             // Share the remaining headroom across duplicate keys in the same batch so later entries
             // cannot reserve the same per-key capacity twice.
             uint256 balance = $.keyAllocatedBalance[pointer] + reservedByKey.get(pointer);
