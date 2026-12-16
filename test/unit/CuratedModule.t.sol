@@ -1609,6 +1609,23 @@ contract CuratedAllocateDeposits is CuratedCommon {
         assertEq(allocations, UintArr(8 ether));
     }
 
+    function test_allocateDeposits_keySlashedBeforeUpgradeGetsNoTopUp() public {
+        uint256 noId = createNodeOperator(2);
+        module.obtainDepositData(2, "");
+        // A slashing recorded before the upgrade sets the flag in mapping slot 8 and leaves the key status at NONE.
+        bytes32 slashedSlot = keccak256(abi.encode(KeyPointerLib.keyPointer(noId, 0), uint256(8)));
+        vm.store(address(module), slashedSlot, bytes32(uint256(1)));
+
+        (, uint256[] memory allocations) = cm.allocateDeposits(
+            8 ether,
+            UintArr(0, 1),
+            UintArr(noId, noId),
+            UintArr(8 ether, 8 ether)
+        );
+
+        assertEq(allocations, UintArr(0, 8 ether));
+    }
+
     function test_allocateDeposits_slashedOperatorExcludedFromBaseline() public assertInvariants {
         uint256 firstId = createNodeOperator(1);
         uint256 slashedId = createNodeOperator(2);

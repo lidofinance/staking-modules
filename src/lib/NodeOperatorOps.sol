@@ -346,7 +346,8 @@ library NodeOperatorOps {
         for (uint256 i; i < len; ++i) {
             uint256 pointer = KeyPointerLib.keyPointer(operatorIds[i], keyIndices[i]);
             // Return zero for exited or withdrawn keys so CSM can dequeue stale or rewound head items.
-            if ($.keyStatus[pointer] != ExitStatus.NONE) continue;
+            // A key slashed before the upgrade keeps the NONE status until its slashing report is replayed.
+            if ($.keyStatus[pointer] != ExitStatus.NONE || $.isValidatorSlashed[pointer]) continue;
 
             if (isTargetLimitReached($.nodeOperators[operatorIds[i]])) continue;
 
