@@ -307,6 +307,8 @@ library CuratedDepositAllocator {
         if (block.timestamp < $.slashingSettleDeadline[operatorId]) return (0, 0, 0);
 
         NodeOperator storage no = $.nodeOperators[operatorId];
+        if (NodeOperatorOps.isTargetLimitReached(no)) return (0, 0, 0);
+
         uint256 balance = StakeTracker.getOperatorBalance($, operatorId);
         capacity = quantizeForTopUp(_topUpHeadroomWei(no, balance));
         if (capacity == 0) return (0, 0, 0);
@@ -314,7 +316,6 @@ library CuratedDepositAllocator {
         uint256 externalStake;
         (weight, externalStake) = metaRegistry.getNodeOperatorWeightAndExternalStake(operatorId);
         if (weight == 0) return (0, 0, 0);
-        if (NodeOperatorOps.isTargetLimitReached(no)) return (0, 0, 0);
 
         // NOTE: Ongoing consolidation might lower the `currentStake` relative to the balance observed on CL. This
         // is because external stake is decreased as soon as a validator is reported as exited, but the operator
