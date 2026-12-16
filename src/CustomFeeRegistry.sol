@@ -150,7 +150,7 @@ contract CustomFeeRegistry is ICustomFeeRegistry, StepwiseWeightBoost {
     }
 
     function _isValidStep(Step calldata step) internal pure override returns (bool) {
-        return step.threshold <= MAX_BP && step.threshold % FEE_SHARE_DISCOUNT_STEP == 0;
+        return super._isValidStep(step) && step.threshold <= MAX_BP && step.threshold % FEE_SHARE_DISCOUNT_STEP == 0;
     }
 
     function _storage() internal pure returns (CustomFeeRegistryStorage storage $) {

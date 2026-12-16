@@ -107,25 +107,26 @@ abstract contract StepwiseWeightBoost is IStepwiseWeightBoost, AccessControlEnum
         if (nodeOperatorId >= MODULE.getNodeOperatorsCount()) revert NodeOperatorDoesNotExist();
     }
 
-    /// @dev Provider-specific bounds, including any ceiling stricter than MAX_STEP_VALUE. Ordering is
-    ///      enforced by the base contract.
-    function _isValidStep(Step calldata step) internal pure virtual returns (bool);
+    /// @dev Bounds of a single step. An override adds its own and must keep the value ceiling or tighten it.
+    ///      Ordering is enforced by `_setSteps`.
+    function _isValidStep(Step calldata step) internal pure virtual returns (bool) {
+        return step.value <= MAX_STEP_VALUE;
+    }
 
     function _setSteps(Step[] calldata steps) private {
         uint256 length = steps.length;
         if (length == 0 || length > MAX_STEPS) revert InvalidStepCount();
 
-        for (uint256 i; i < length; ++i) {
-            if (steps[i].value > MAX_STEP_VALUE || !_isValidStep(steps[i])) revert InvalidStep(i);
-            if (i != 0 && (steps[i].threshold <= steps[i - 1].threshold || steps[i].value <= steps[i - 1].value))
-                revert UnorderedSteps(i);
-        }
-
         StepwiseWeightBoostStorage storage $ = _stepwiseWeightBoostStorage();
         delete $.steps;
+
         for (uint256 i; i < length; ++i) {
+            if (!_isValidStep(steps[i])) revert InvalidStep(i);
+            if (i != 0 && (steps[i].threshold <= steps[i - 1].threshold || steps[i].value <= steps[i - 1].value))
+                revert UnorderedSteps(i);
             $.steps.push(steps[i]);
         }
+
         emit StepsSet(steps);
     }
 

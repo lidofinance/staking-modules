@@ -175,7 +175,10 @@ contract AdditionalBondRegistry is IAdditionalBondRegistry, StepwiseWeightBoost 
     }
 
     function _isValidStep(Step calldata step) internal pure override returns (bool) {
-        return step.threshold <= MAX_CURVE_MULTIPLIER && step.threshold % CURVE_MULTIPLIER_STEP == 0;
+        return
+            super._isValidStep(step) &&
+            step.threshold <= MAX_CURVE_MULTIPLIER &&
+            step.threshold % CURVE_MULTIPLIER_STEP == 0;
     }
 
     function _storage() internal pure returns (AdditionalBondRegistryStorage storage $) {

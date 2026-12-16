@@ -167,7 +167,7 @@ contract ERC20LockBoostProvider is IERC20LockBoostProvider, StepwiseWeightBoost 
     }
 
     function _isValidStep(Step calldata step) internal pure override returns (bool) {
-        return step.threshold != 0;
+        return super._isValidStep(step) && step.threshold != 0;
     }
 
     function _storage() internal pure returns (ERC20LockBoostProviderStorage storage $) {
