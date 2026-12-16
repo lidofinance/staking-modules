@@ -5,6 +5,7 @@ pragma solidity 0.8.33;
 
 import { AccessControlEnumerableUpgradeable } from "@openzeppelin/contracts-upgradeable/access/extensions/AccessControlEnumerableUpgradeable.sol";
 import { Initializable } from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+import { ERC165Checker } from "@openzeppelin/contracts/utils/introspection/ERC165Checker.sol";
 
 import { IAccounting } from "./interfaces/IAccounting.sol";
 import { IBondCurve } from "./interfaces/IBondCurve.sol";
@@ -158,7 +159,9 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
         address provider,
         WeightBoostProviderMode mode
     ) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        if (provider == address(0)) revert InvalidWeightBoostProvider();
+        if (!ERC165Checker.supportsInterface(provider, type(IWeightBoostProvider).interfaceId)) {
+            revert InvalidWeightBoostProvider();
+        }
 
         MetaRegistryStorage storage $ = _storage();
         if (_providerIdx(provider) != 0) revert WeightBoostProviderAlreadyAdded();

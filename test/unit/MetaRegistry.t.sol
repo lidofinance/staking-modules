@@ -1177,6 +1177,9 @@ contract MetaRegistryWeightBoostProviderTest is MetaRegistryGroupsBaseTest {
         vm.expectRevert(IMetaRegistry.InvalidWeightBoostProvider.selector);
         registry.addWeightBoostProvider(address(0), PER_NODE_OPERATOR_MODE);
 
+        vm.expectRevert(IMetaRegistry.InvalidWeightBoostProvider.selector);
+        registry.addWeightBoostProvider(address(registry), PER_NODE_OPERATOR_MODE);
+
         registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
 
         vm.expectRevert(IMetaRegistry.WeightBoostProviderAlreadyAdded.selector);
