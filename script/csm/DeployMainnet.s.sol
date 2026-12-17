@@ -81,7 +81,6 @@ contract DeployMainnet is DeployBase {
         config.penaltiesManager = 0xC52fC3081123073078698F1EAc2f1Dc7Bd71880f; // CSM Committee MS
 
         // VettedGate
-        config.identifiedCommunityStakersGateManager = 0xC52fC3081123073078698F1EAc2f1Dc7Bd71880f; // CSM Committee MS
         config.identifiedCommunityStakersGateCurveId = 2;
         config.identifiedCommunityStakersGateName = "Identified Community Stakers Gate";
         config
