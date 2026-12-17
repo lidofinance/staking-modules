@@ -9,7 +9,6 @@ import { IBaseModule } from "../interfaces/IBaseModule.sol";
 import { ICSModule } from "../interfaces/ICSModule.sol";
 import { ModuleLinearStorage } from "../abstract/ModuleLinearStorage.sol";
 
-import { NodeOperatorOps } from "./NodeOperatorOps.sol";
 import { StakeTracker } from "./StakeTracker.sol";
 import { TopUpQueueLib, TopUpQueueItem } from "./TopUpQueueLib.sol";
 import { SigningKeys } from "./SigningKeys.sol";
@@ -84,10 +83,7 @@ library TopUpQueueOps {
 
             pubkeys[i] = SigningKeys.loadKeys(item.noId(), item.keyIndex(), 1);
 
-            // A key of an operator at its explicit target limit leaves the queue without an allocation.
-            uint256 limit = NodeOperatorOps.isTargetLimitReached($.nodeOperators[item.noId()])
-                ? 0
-                : _quantizeAmount(data.topUpLimits[i]);
+            uint256 limit = _quantizeAmount(data.topUpLimits[i]);
 
             if (maxDepositAmount > 0 && limit > 0) {
                 allocations[i] = Math.min(limit, maxDepositAmount);

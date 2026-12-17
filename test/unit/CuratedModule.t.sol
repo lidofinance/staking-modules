@@ -1820,21 +1820,49 @@ contract CuratedAllocateDeposits is CuratedCommon {
         assertEq(allocations[1], 2 ether);
     }
 
-    function test_allocateDeposits_targetLimitCapsOperatorStake() public assertInvariants {
+    function test_allocateDeposits_operatorAtTargetLimitReceivesAllocation() public assertInvariants {
         uint256 noId = createNodeOperator(2);
         module.obtainDepositData(2, "");
-        // Forced limit below the 2 deposited keys: the stake may grow up to one key at the maximum balance.
-        module.updateTargetValidatorsLimits(noId, 2, 1);
+        module.updateTargetValidatorsLimits(noId, 2, 2);
 
-        uint256 keyLimit = ValidatorBalanceLimits.MAX_EXTRA_BALANCE;
         (, uint256[] memory allocations) = cm.allocateDeposits(
-            2 * keyLimit,
+            8 ether,
             UintArr(0, 1),
             UintArr(noId, noId),
-            UintArr(keyLimit, keyLimit)
+            UintArr(4 ether, 4 ether)
         );
 
-        assertEq(allocations, UintArr(ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - 64 ether, 0));
+        assertEq(allocations, UintArr(4 ether, 4 ether));
+    }
+
+    function test_allocateDeposits_operatorAboveTargetLimitExcludedFromBaseline() public assertInvariants {
+        uint256 blockedId = createNodeOperator(3);
+        uint256 firstId = createNodeOperator(3);
+        module.obtainDepositData(6, "");
+        withdrawKey(blockedId, 0);
+
+        uint256[] memory keyIndices = UintArr(1, 2, 0);
+        uint256[] memory operatorIds = UintArr(blockedId, blockedId, firstId);
+        uint256[] memory limits = UintArr(10 ether, 10 ether, 10 ether);
+        uint256 snapshot = vm.snapshotState();
+
+        // Soft limit below the 2 non-withdrawn keys.
+        module.updateTargetValidatorsLimits(blockedId, 1, 1);
+        (, uint256[] memory ids, uint256[] memory amounts) = cm.getDepositsAllocation(8 ether);
+        assertEq(ids, UintArr(firstId));
+        assertEq(amounts, UintArr(8 ether));
+        (, uint256[] memory allocations) = cm.allocateDeposits(8 ether, keyIndices, operatorIds, limits);
+        assertEq(allocations, UintArr(0, 0, 8 ether));
+
+        vm.revertToState(snapshot);
+
+        // Forced limit below the non-withdrawn keys.
+        module.updateTargetValidatorsLimits(blockedId, 2, 1);
+        (, ids, amounts) = cm.getDepositsAllocation(8 ether);
+        assertEq(ids, UintArr(firstId));
+        assertEq(amounts, UintArr(8 ether));
+        (, allocations) = cm.allocateDeposits(8 ether, keyIndices, operatorIds, limits);
+        assertEq(allocations, UintArr(0, 0, 8 ether));
     }
 
     function createNodeOperator(
@@ -2004,34 +2032,13 @@ contract CuratedGetNodeOperatorTopUpCapacity is CuratedCommon {
         _assertCapacity(noId, 0);
     }
 
-    function test_getNodeOperatorTopUpCapacity_atTargetLimit() public assertInvariants {
-        uint256 noId = _createDepositedOperator(1);
-        module.updateTargetValidatorsLimits(noId, 1, 1);
-
-        _assertCapacity(noId, ValidatorBalanceLimits.MAX_EXTRA_BALANCE);
-    }
-
     function test_getNodeOperatorTopUpCapacity_aboveTargetLimit() public assertInvariants {
-        uint256 noId = _createDepositedOperator(3);
+        uint256 noId = _createDepositedOperator(2);
+
         module.updateTargetValidatorsLimits(noId, 1, 2);
+        _assertCapacity(noId, 2 * ValidatorBalanceLimits.MAX_EXTRA_BALANCE);
 
-        _assertCapacity(
-            noId,
-            2 * ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - 3 * ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE
-        );
-    }
-
-    function test_getNodeOperatorTopUpCapacity_belowTargetLimit() public assertInvariants {
-        uint256 noId = _createDepositedOperator(1);
-        module.updateTargetValidatorsLimits(noId, 1, 2);
-
-        _assertCapacity(noId, ValidatorBalanceLimits.MAX_EXTRA_BALANCE);
-    }
-
-    function test_getNodeOperatorTopUpCapacity_zeroTargetLimit() public assertInvariants {
-        uint256 noId = _createDepositedOperator(1);
-        module.updateTargetValidatorsLimits(noId, 1, 0);
-
+        module.updateTargetValidatorsLimits(noId, 1, 1);
         _assertCapacity(noId, 0);
     }
 

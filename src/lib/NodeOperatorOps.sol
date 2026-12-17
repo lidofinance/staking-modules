@@ -329,8 +329,8 @@ library NodeOperatorOps {
         }
     }
 
-    function isTargetLimitReached(NodeOperator storage no) internal view returns (bool) {
-        return no.targetLimitMode != 0 && no.targetLimit <= StakeTracker.getOperatorNonExitedKeysCount(no);
+    function isTargetLimitExceeded(NodeOperator storage no) internal view returns (bool) {
+        return no.targetLimitMode != 0 && no.targetLimit < StakeTracker.getOperatorNonExitedKeysCount(no);
     }
 
     function capTopUpLimitsByKeyBalance(
@@ -348,6 +348,8 @@ library NodeOperatorOps {
             // Return zero for exited or withdrawn keys so CSM can dequeue stale or rewound head items.
             // A key slashed before the upgrade keeps the NONE status until its slashing report is replayed.
             if ($.keyStatus[pointer] != ExitStatus.NONE || $.isValidatorSlashed[pointer]) continue;
+
+            if (isTargetLimitExceeded($.nodeOperators[operatorIds[i]])) continue;
 
             // Share the remaining headroom across duplicate keys in the same batch so later entries
             // cannot reserve the same per-key capacity twice.

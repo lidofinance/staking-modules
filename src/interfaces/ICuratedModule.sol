@@ -121,9 +121,9 @@ interface ICuratedModule is IBaseModule, IStakingModuleV2 {
 
     /// @notice Returns the amount of top-ups a node operator has room for at the moment.
     /// @dev The capacity is `(active validators * 2048 ETH) - node operator balance`, rounded down to the top-up step.
-    ///      An explicit target limit caps the number of validators counted.
     ///      Zero means the top-up allocation skips the node operator: top-up allocation is disabled, the slashing
-    ///      settlement period has not passed, the weight is zero, or the capacity left is below one top-up step.
+    ///      settlement period has not passed, the weight is zero, the explicit target limit is exceeded,
+    ///      or the capacity left is below one top-up step.
     ///      A single top-up gives the node operator at most its share of the amount, see `getDepositsAllocation`.
     ///      Reverts until the module deposit info cache is fully refreshed.
     /// @param nodeOperatorId ID of the node operator.
@@ -147,7 +147,8 @@ interface ICuratedModule is IBaseModule, IStakingModuleV2 {
     /// @dev `target = totalCurrent * operatorWeight / totalWeight` (in wei).
     ///      Includes operators regardless of whether allocation is enabled or they have usable capacity.
     ///      Actual allocation recalculates shares only across enabled operators outside a slashing settlement period
-    ///      with usable capacity, so real per-operator amounts may differ from the targets shown here.
+    ///      with usable capacity whose explicit target limit has not been exceeded,
+    ///      so real per-operator amounts may differ from the targets shown here.
     ///      Arrays are indexed by operator id; zero-weight operators have zero values.
     /// @return currentAllocations Current operator stake in wei.
     /// @return targetAllocations Target operator stake in wei.
