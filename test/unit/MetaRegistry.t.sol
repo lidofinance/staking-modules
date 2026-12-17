@@ -6,6 +6,7 @@ pragma solidity 0.8.33;
 import { Test, Vm } from "forge-std/Test.sol";
 
 import { Initializable } from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 
 import { MetaRegistry } from "src/MetaRegistry.sol";
 import { IMetaRegistry, OperatorMetadata } from "src/interfaces/IMetaRegistry.sol";
@@ -31,10 +32,19 @@ contract MetaRegistryForTest is MetaRegistry {
 contract WeightBoostProviderMock is IWeightBoostProvider {
     uint256 internal constant DEFAULT_MULTIPLIER_BP = 10_000;
 
+    ICuratedModule public MODULE;
     mapping(uint256 nodeOperatorId => uint256 multiplierBP) public multiplierBP;
 
     function mock_setMultiplierBP(uint256 nodeOperatorId, uint256 value) external {
         multiplierBP[nodeOperatorId] = value;
+    }
+
+    function getInitializedVersion() external pure returns (uint64) {
+        return 1;
+    }
+
+    function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
+        return interfaceId == type(IWeightBoostProvider).interfaceId || interfaceId == type(IERC165).interfaceId;
     }
 
     function getWeightBoostMultiplierBP(uint256 nodeOperatorId) external view returns (uint256) {
@@ -1167,6 +1177,9 @@ contract MetaRegistryWeightBoostProviderTest is MetaRegistryGroupsBaseTest {
         vm.expectRevert(IMetaRegistry.InvalidWeightBoostProvider.selector);
         registry.addWeightBoostProvider(address(0), PER_NODE_OPERATOR_MODE);
 
+        vm.expectRevert(IMetaRegistry.InvalidWeightBoostProvider.selector);
+        registry.addWeightBoostProvider(address(registry), PER_NODE_OPERATOR_MODE);
+
         registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
 
         vm.expectRevert(IMetaRegistry.WeightBoostProviderAlreadyAdded.selector);
@@ -1515,6 +1528,7 @@ contract MetaRegistryWeightBoostProviderTest is MetaRegistryGroupsBaseTest {
 
     function test_notifyWeightBoostChanged_FromMaxPerGroupProviderRefreshesWholeGroupWhenMaxChanges() public {
         _setBondCurveWeight(0, CURVE_WEIGHT);
+        uint256 groupId = _nextGroupId();
         vm.prank(groupManager);
         _createGroup(
             _subOperatorsArr2(
@@ -1528,6 +1542,8 @@ contract MetaRegistryWeightBoostProviderTest is MetaRegistryGroupsBaseTest {
         registry.addWeightBoostProvider(address(provider), MAX_PER_GROUP_MODE);
         provider.mock_setMultiplierBP(0, 12000);
 
+        vm.expectEmit(address(registry));
+        emit IMetaRegistry.GroupWeightsRefreshed(groupId);
         vm.prank(address(provider));
         registry.notifyWeightBoostChanged(0);
 
@@ -1989,7 +2005,7 @@ contract MetaRegistryExternalModulesTest is MetaRegistryGroupsBaseTest {
     function test_setExternalModuleAllowed_Disallow() public {
         vm.expectCall(address(module), abi.encodeWithSelector(IBaseModule.requestFullDepositInfoUpdate.selector), 0);
         vm.expectEmit(address(registry));
-        emit IMetaRegistry.ExternalModuleSet(EXTERNAL_MODULE_ID, address(0));
+        emit IMetaRegistry.ExternalModuleUnset(EXTERNAL_MODULE_ID);
         vm.prank(admin);
         registry.setExternalModuleAllowed(EXTERNAL_MODULE_ID, false);
 

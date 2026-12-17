@@ -16,7 +16,7 @@ import { IAragonVotingLockVault } from "src/interfaces/IAragonVotingLockVault.so
 import { IERC20LockBoostProvider } from "src/interfaces/IERC20LockBoostProvider.sol";
 import { IERC20LockVault } from "src/interfaces/IERC20LockVault.sol";
 import { IMetaRegistry } from "src/interfaces/IMetaRegistry.sol";
-import { IBaseWeightBoostProvider } from "src/interfaces/IBaseWeightBoostProvider.sol";
+import { IWeightBoostProvider } from "src/interfaces/IWeightBoostProvider.sol";
 import { IStepwiseWeightBoost, Step } from "src/interfaces/IStepwiseWeightBoost.sol";
 import { ISnapshotDelegationLockVault } from "src/interfaces/ISnapshotDelegationLockVault.sol";
 import { MetaRegistry } from "src/MetaRegistry.sol";
@@ -265,7 +265,7 @@ contract ERC20LockBoostProviderConstructorTest is ERC20LockBoostProviderBaseTest
     }
 
     function test_constructor_RevertWhen_ZeroAddresses() public {
-        vm.expectRevert(IBaseWeightBoostProvider.ZeroModuleAddress.selector);
+        vm.expectRevert(IWeightBoostProvider.ZeroModuleAddress.selector);
         new ERC20LockBoostProvider(address(0), address(token), address(vaultBeacon), MIN_LOCK_PERIOD);
 
         vm.expectRevert(IERC20LockBoostProvider.ZeroTokenAddress.selector);
@@ -322,7 +322,7 @@ contract ERC20LockBoostProviderInitializeTest is ERC20LockBoostProviderBaseTest 
         );
         _enableInitializers(address(p));
 
-        vm.expectRevert(IBaseWeightBoostProvider.ZeroAdminAddress.selector);
+        vm.expectRevert(IWeightBoostProvider.ZeroAdminAddress.selector);
         p.initialize(address(0), LOCK_PERIOD, _defaultSteps());
     }
 
@@ -545,13 +545,13 @@ contract ERC20LockBoostProviderLockTest is ERC20LockBoostProviderBaseTest {
 
     function test_lock_RevertWhen_NotNodeOperatorOwner() public {
         vm.prank(stranger);
-        vm.expectRevert(IBaseWeightBoostProvider.SenderIsNotNodeOperatorOwner.selector);
+        vm.expectRevert(IWeightBoostProvider.SenderIsNotNodeOperatorOwner.selector);
         provider.lock(NODE_OPERATOR_ID, 1 ether);
     }
 
     function test_lock_RevertWhen_NodeOperatorDoesNotExist() public {
         vm.prank(nodeOperatorOwner);
-        vm.expectRevert(IBaseWeightBoostProvider.NodeOperatorDoesNotExist.selector);
+        vm.expectRevert(IWeightBoostProvider.NodeOperatorDoesNotExist.selector);
         provider.lock(NODE_OPERATOR_ID + 1, 1 ether);
     }
 }

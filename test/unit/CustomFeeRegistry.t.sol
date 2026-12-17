@@ -9,7 +9,7 @@ import { Initializable } from "@openzeppelin/contracts-upgradeable/proxy/utils/I
 
 import { CustomFeeRegistry } from "src/CustomFeeRegistry.sol";
 import { ICustomFeeRegistry } from "src/interfaces/ICustomFeeRegistry.sol";
-import { IBaseWeightBoostProvider } from "src/interfaces/IBaseWeightBoostProvider.sol";
+import { IWeightBoostProvider } from "src/interfaces/IWeightBoostProvider.sol";
 import { IStepwiseWeightBoost, Step } from "src/interfaces/IStepwiseWeightBoost.sol";
 
 import { CuratedProviderFixture } from "../helpers/CuratedProviderFixture.sol";
@@ -87,13 +87,13 @@ contract CustomFeeRegistryConstructorTest is CustomFeeRegistryBaseTest {
 
     function test_constructor_Constants() public view {
         assertEq(feeRegistry.FEE_SHARE_DISCOUNT_STEP(), 100);
-        assertEq(feeRegistry.MAX_STEPS(), 35);
+        assertEq(feeRegistry.MAX_STEPS(), 32);
         assertEq(feeRegistry.MAX_STEP_VALUE(), 9 * MAX_BP);
         assertEq(feeRegistry.MAX_FEE_SHARE_DISCOUNT_CUT_COOLDOWN(), 365 days);
     }
 
     function test_constructor_RevertWhen_ZeroModule() public {
-        vm.expectRevert(IBaseWeightBoostProvider.ZeroModuleAddress.selector);
+        vm.expectRevert(IWeightBoostProvider.ZeroModuleAddress.selector);
         new CustomFeeRegistry(address(0));
     }
 }
@@ -117,7 +117,7 @@ contract CustomFeeRegistryInitializeTest is CustomFeeRegistryBaseTest {
     function test_initialize_RevertWhen_ZeroAdmin() public {
         CustomFeeRegistry registry = new CustomFeeRegistry(address(module));
         _enableInitializers(address(registry));
-        vm.expectRevert(IBaseWeightBoostProvider.ZeroAdminAddress.selector);
+        vm.expectRevert(IWeightBoostProvider.ZeroAdminAddress.selector);
         registry.initialize(address(0), COOLDOWN, new Step[](0));
     }
 
@@ -218,7 +218,7 @@ contract CustomFeeRegistryRequestFeeShareDiscountTest is CustomFeeRegistryBaseTe
     }
 
     function test_requestFeeShareDiscount_RevertWhen_NotOwner() public {
-        vm.expectRevert(IBaseWeightBoostProvider.SenderIsNotNodeOperatorOwner.selector);
+        vm.expectRevert(IWeightBoostProvider.SenderIsNotNodeOperatorOwner.selector);
         vm.prank(stranger);
         feeRegistry.requestFeeShareDiscount(NO_ID, 3_700);
     }
@@ -265,7 +265,7 @@ contract CustomFeeRegistryCancelFeeShareDiscountCutTest is CustomFeeRegistryBase
     }
 
     function test_cancelFeeShareDiscountCut_RevertWhen_NotOwner() public {
-        vm.expectRevert(IBaseWeightBoostProvider.SenderIsNotNodeOperatorOwner.selector);
+        vm.expectRevert(IWeightBoostProvider.SenderIsNotNodeOperatorOwner.selector);
         vm.prank(stranger);
         feeRegistry.cancelFeeShareDiscountCut(NO_ID);
     }
@@ -316,7 +316,7 @@ contract CustomFeeRegistryApplyFeeShareDiscountCutTest is CustomFeeRegistryBaseT
 
     function test_applyFeeShareDiscountCut_RevertWhen_NotOwner() public {
         vm.warp(cooldownUntil);
-        vm.expectRevert(IBaseWeightBoostProvider.SenderIsNotNodeOperatorOwner.selector);
+        vm.expectRevert(IWeightBoostProvider.SenderIsNotNodeOperatorOwner.selector);
         vm.prank(stranger);
         feeRegistry.applyFeeShareDiscountCut(NO_ID);
     }
@@ -439,9 +439,13 @@ contract CustomFeeRegistryViewsTest is CustomFeeRegistryBaseTest {
         vm.prank(admin);
         feeRegistry.setSteps(steps);
 
-        _requestFeeShareDiscount(1_700); // Reaches step 17.
-        assertEq(feeRegistry.getWeightBoostMultiplierBP(NO_ID), MAX_BP + 17_000);
-        _requestFeeShareDiscount(3_400); // Reaches the final step 34.
-        assertEq(feeRegistry.getWeightBoostMultiplierBP(NO_ID), MAX_BP + 34_000);
+        for (uint256 i = 1; i < stepsCount; ++i) {
+            _requestFeeShareDiscount(steps[i].threshold);
+            assertEq(feeRegistry.getWeightBoostMultiplierBP(NO_ID), MAX_BP + steps[i].value);
+        }
+    }
+
+    function test_supportsInterface_CustomFeeRegistry() public view {
+        assertTrue(feeRegistry.supportsInterface(type(ICustomFeeRegistry).interfaceId));
     }
 }

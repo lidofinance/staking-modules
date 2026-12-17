@@ -5,6 +5,7 @@ pragma solidity 0.8.33;
 
 import { AccessControlEnumerableUpgradeable } from "@openzeppelin/contracts-upgradeable/access/extensions/AccessControlEnumerableUpgradeable.sol";
 import { Initializable } from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+import { ERC165Checker } from "@openzeppelin/contracts/utils/introspection/ERC165Checker.sol";
 
 import { IAccounting } from "./interfaces/IAccounting.sol";
 import { IBondCurve } from "./interfaces/IBondCurve.sol";
@@ -57,8 +58,8 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
     bytes32 public constant SET_OPERATOR_INFO_ROLE = keccak256("SET_OPERATOR_INFO_ROLE");
     bytes32 public constant SET_BOND_CURVE_WEIGHT_ROLE = keccak256("SET_BOND_CURVE_WEIGHT_ROLE");
 
-    // ID of the stub node operator group that means "not in any group". This value is used for all node operators that are not assigned to any group, so it
-    // can't be used as a real group ID.
+    // ID of the stub node operator group that means "not in any group". This value is used for all node operators that
+    // are not assigned to any group, so it can't be used as a real group ID.
     uint256 public constant NO_GROUP_ID = 0;
 
     uint256 public constant MAX_WEIGHT_BOOST_PROVIDERS = 10;
@@ -158,12 +159,12 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
         address provider,
         WeightBoostProviderMode mode
     ) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        if (provider == address(0)) revert InvalidWeightBoostProvider();
+        if (!ERC165Checker.supportsInterface(provider, type(IWeightBoostProvider).interfaceId)) {
+            revert InvalidWeightBoostProvider();
+        }
 
         MetaRegistryStorage storage $ = _storage();
-        if (_providerIdx(provider) != 0) {
-            revert WeightBoostProviderAlreadyAdded();
-        }
+        if (_providerIdx(provider) != 0) revert WeightBoostProviderAlreadyAdded();
         if ($.weightBoostProviders.length >= MAX_WEIGHT_BOOST_PROVIDERS) revert TooManyWeightBoostProviders();
 
         $.weightBoostProviders.push(WeightBoostProviderEntry({ provider: IWeightBoostProvider(provider), mode: mode }));
@@ -192,6 +193,11 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
         if ($.externalModules[moduleId] == moduleAddress) revert ExternalModuleAlreadySet();
 
         $.externalModules[moduleId] = moduleAddress;
+        if (!allowed) {
+            emit ExternalModuleUnset(moduleId);
+            return;
+        }
+
         emit ExternalModuleSet(moduleId, moduleAddress);
     }
 
@@ -221,14 +227,12 @@ contract MetaRegistry is IMetaRegistry, Initializable, AccessControlEnumerableUp
 
     /// @inheritdoc IMetaRegistry
     function notifyWeightBoostChanged(uint256 nodeOperatorId) external {
-        MetaRegistryStorage storage $ = _storage();
-        uint256 groupId = $.groupIndex.groupIdByOperatorId[nodeOperatorId];
-        // Provider notifications are node-operator scoped; operators outside groups have no group cache to refresh.
-        if (groupId == NO_GROUP_ID) return;
-
-        // Mostly warm-up gas: the refresh below reads the same provider slots again.
         uint256 idx = _providerIdx(msg.sender);
         if (idx == 0) return;
+
+        MetaRegistryStorage storage $ = _storage();
+        uint256 groupId = $.groupIndex.groupIdByOperatorId[nodeOperatorId];
+        if (groupId == NO_GROUP_ID) return;
 
         if ($.weightBoostProviders[idx - 1].mode == WeightBoostProviderMode.MaxPerGroup) {
             _refreshGroupWeights(groupId);

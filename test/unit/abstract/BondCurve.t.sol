@@ -698,8 +698,8 @@ contract BondCurveFuzz is Test {
         uint256 multiplier,
         uint256 bondStep
     ) public {
-        vm.assume(multiplier >= MAX_BP && multiplier <= MAX_MULTIPLIER);
-        vm.assume(bondStep > 1 ether && bondStep < 10 ether);
+        multiplier = bound(multiplier, MAX_BP, MAX_MULTIPLIER);
+        bondStep = bound(bondStep, 1 ether + 1, 10 ether - 1);
 
         uint256[2][] memory _bondCurve = new uint256[2][](5);
         _bondCurve[0][0] = 1;
