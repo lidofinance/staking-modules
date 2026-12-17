@@ -30,10 +30,6 @@ contract FeeOracleForTest is FeeOracle {
         // contract in tests with no proxy above, we need to set the version to 0.
         CONTRACT_VERSION_POSITION.setStorageUint256(0);
     }
-
-    function mock_setContractVersion(uint256 version) external {
-        CONTRACT_VERSION_POSITION.setStorageUint256(version);
-    }
 }
 
 contract FeeOracleTest is Test, Utilities, InvariantAsserts {
@@ -358,21 +354,6 @@ contract FeeOracleTest is Test, Utilities, InvariantAsserts {
 
         vm.expectRevert(IFeeOracle.ZeroAdminAddress.selector);
         oracle.initialize(address(0), address(consensus), CONSENSUS_VERSION);
-    }
-
-    function test_finalizeUpgradeV3() public assertInvariants {
-        oracle = new FeeOracleForTest({
-            feeDistributor: address(distributor),
-            strikes: address(strikes),
-            secondsPerSlot: chainConfig.secondsPerSlot,
-            genesisTime: chainConfig.genesisTime
-        });
-        oracle.mock_setContractVersion(2);
-
-        oracle.finalizeUpgradeV3(CONSENSUS_VERSION);
-
-        assertEq(oracle.getConsensusVersion(), CONSENSUS_VERSION);
-        assertEq(oracle.getContractVersion(), 3);
     }
 
     function test_recovererRole() public assertInvariants {

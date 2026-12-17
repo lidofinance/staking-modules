@@ -80,7 +80,6 @@ contract DeployHoodi is DeployBase {
         config.penaltiesManager = 0x4AF43Ee34a6fcD1fEcA1e1F832124C763561dA53; // Dev team EOA
 
         // VettedGate
-        config.identifiedCommunityStakersGateManager = 0x4AF43Ee34a6fcD1fEcA1e1F832124C763561dA53; // Dev team EOA
         config.identifiedCommunityStakersGateCurveId = 2;
         config.identifiedCommunityStakersGateName = "Identified Community Stakers Gate";
         config
