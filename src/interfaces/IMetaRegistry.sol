@@ -51,6 +51,7 @@ interface IMetaRegistry {
     event WeightBoostProviderRemoved(address indexed provider);
     event WeightBoostProviderConfigChanged(address indexed provider);
     event ExternalModuleSet(uint256 indexed moduleId, address moduleAddress);
+    event ExternalModuleUnset(uint256 indexed moduleId);
     event GroupWeightsRefreshed(uint256 indexed groupId);
     event OperatorMetadataSet(uint256 indexed nodeOperatorId, OperatorMetadata metadata);
     event NodeOperatorEffectiveWeightChanged(uint256 indexed nodeOperatorId, uint256 oldWeight, uint256 newWeight);

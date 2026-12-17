@@ -1609,6 +1609,23 @@ contract CuratedAllocateDeposits is CuratedCommon {
         assertEq(allocations, UintArr(8 ether));
     }
 
+    function test_allocateDeposits_keySlashedBeforeUpgradeGetsNoTopUp() public {
+        uint256 noId = createNodeOperator(2);
+        module.obtainDepositData(2, "");
+        // A slashing recorded before the upgrade sets the flag in mapping slot 8 and leaves the key status at NONE.
+        bytes32 slashedSlot = keccak256(abi.encode(KeyPointerLib.keyPointer(noId, 0), uint256(8)));
+        vm.store(address(module), slashedSlot, bytes32(uint256(1)));
+
+        (, uint256[] memory allocations) = cm.allocateDeposits(
+            8 ether,
+            UintArr(0, 1),
+            UintArr(noId, noId),
+            UintArr(8 ether, 8 ether)
+        );
+
+        assertEq(allocations, UintArr(0, 8 ether));
+    }
+
     function test_allocateDeposits_slashedOperatorExcludedFromBaseline() public assertInvariants {
         uint256 firstId = createNodeOperator(1);
         uint256 slashedId = createNodeOperator(2);
@@ -1803,7 +1820,22 @@ contract CuratedAllocateDeposits is CuratedCommon {
         assertEq(allocations[1], 2 ether);
     }
 
-    function test_topUpObtainDepositData_manualTargetLimitOperatorExcludedFromBaseline() public assertInvariants {
+    function test_allocateDeposits_operatorAtTargetLimitReceivesAllocation() public assertInvariants {
+        uint256 noId = createNodeOperator(2);
+        module.obtainDepositData(2, "");
+        module.updateTargetValidatorsLimits(noId, 2, 2);
+
+        (, uint256[] memory allocations) = cm.allocateDeposits(
+            8 ether,
+            UintArr(0, 1),
+            UintArr(noId, noId),
+            UintArr(4 ether, 4 ether)
+        );
+
+        assertEq(allocations, UintArr(4 ether, 4 ether));
+    }
+
+    function test_allocateDeposits_operatorAboveTargetLimitExcludedFromBaseline() public assertInvariants {
         uint256 blockedId = createNodeOperator(3);
         uint256 firstId = createNodeOperator(3);
         module.obtainDepositData(6, "");
@@ -1814,8 +1846,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
         uint256[] memory limits = UintArr(10 ether, 10 ether, 10 ether);
         uint256 snapshot = vm.snapshotState();
 
-        // Soft limit equal to the 2 non-withdrawn keys.
-        module.updateTargetValidatorsLimits(blockedId, 1, 2);
+        // Soft limit below the 2 non-withdrawn keys.
+        module.updateTargetValidatorsLimits(blockedId, 1, 1);
         (, uint256[] memory ids, uint256[] memory amounts) = cm.getDepositsAllocation(8 ether);
         assertEq(ids, UintArr(firstId));
         assertEq(amounts, UintArr(8 ether));
@@ -2000,10 +2032,13 @@ contract CuratedGetNodeOperatorTopUpCapacity is CuratedCommon {
         _assertCapacity(noId, 0);
     }
 
-    function test_getNodeOperatorTopUpCapacity_targetLimitReached() public assertInvariants {
-        uint256 noId = _createDepositedOperator(1);
-        module.updateTargetValidatorsLimits(noId, 1, 1);
+    function test_getNodeOperatorTopUpCapacity_aboveTargetLimit() public assertInvariants {
+        uint256 noId = _createDepositedOperator(2);
 
+        module.updateTargetValidatorsLimits(noId, 1, 2);
+        _assertCapacity(noId, 2 * ValidatorBalanceLimits.MAX_EXTRA_BALANCE);
+
+        module.updateTargetValidatorsLimits(noId, 1, 1);
         _assertCapacity(noId, 0);
     }
 

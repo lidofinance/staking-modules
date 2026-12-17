@@ -242,7 +242,7 @@ contract AdditionalBondRegistryDeploymentTest is DeploymentBaseTest {
             365 days,
             "additional bond registry max cooldown"
         );
-        assertEq(additionalBondRegistry.MAX_STEPS(), 35, "additional bond registry max steps");
+        assertEq(additionalBondRegistry.MAX_STEPS(), 32, "additional bond registry max steps");
         assertEq(additionalBondRegistry.MAX_STEP_VALUE(), 90_000, "additional bond registry max weight multiplier");
     }
 
@@ -284,7 +284,7 @@ contract NodeOperatorStrikesDeploymentTest is DeploymentBaseTest {
     function test_immutables_onlyFull() public view {
         _assertProviderWiring(address(nodeOperatorStrikes), "node operator strikes");
         assertEq(nodeOperatorStrikes.MAX_DESCRIPTION_LENGTH(), 1024, "strikes max description length");
-        assertEq(nodeOperatorStrikes.MAX_STEPS(), 35, "strikes max steps");
+        assertEq(nodeOperatorStrikes.MAX_STEPS(), 32, "strikes max steps");
         assertEq(nodeOperatorStrikes.MAX_STEP_VALUE(), 90_000, "strikes max step value");
     }
 
@@ -345,7 +345,7 @@ contract LDOLockBoostProviderDeploymentTest is DeploymentBaseTest {
             "LDO lock provider min lock period"
         );
         assertEq(ldoLockBoostProvider.MAX_LOCK_PERIOD(), 365 days, "LDO lock provider max lock period");
-        assertEq(ldoLockBoostProvider.MAX_STEPS(), 35, "LDO lock provider max steps");
+        assertEq(ldoLockBoostProvider.MAX_STEPS(), 32, "LDO lock provider max steps");
         assertEq(ldoLockBoostProvider.MAX_STEP_VALUE(), 90_000, "LDO lock provider max step value");
     }
 
@@ -419,7 +419,7 @@ contract CustomFeeRegistryDeploymentTest is DeploymentBaseTest {
     function test_immutables_onlyFull() public view {
         _assertProviderWiring(address(customFeeRegistry), "custom fee registry");
         assertEq(customFeeRegistry.FEE_SHARE_DISCOUNT_STEP(), 100, "custom fee share discount step");
-        assertEq(customFeeRegistry.MAX_STEPS(), 35, "custom fee max weight steps");
+        assertEq(customFeeRegistry.MAX_STEPS(), 32, "custom fee max weight steps");
         assertEq(customFeeRegistry.MAX_STEP_VALUE(), 90_000, "custom fee max weight multiplier");
         assertEq(
             customFeeRegistry.MAX_FEE_SHARE_DISCOUNT_CUT_COOLDOWN(),

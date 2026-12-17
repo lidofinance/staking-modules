@@ -975,7 +975,7 @@ contract CSMTopUpQueue is CSMCommon {
         assertEq(_getTopUpQueueLength(), 0);
     }
 
-    function test_topUp_manualTargetLimitHeadKeyIsDequeuedWithoutAllocation() public {
+    function test_topUp_aboveManualTargetLimitHeadKeyIsDequeuedWithoutAllocation() public {
         createNodeOperator(3);
         createNodeOperator(1);
         csm.obtainDepositData(4, "");
@@ -993,8 +993,8 @@ contract CSMTopUpQueue is CSMCommon {
         expected[3] = 4 ether;
         uint256 snapshot = vm.snapshotState();
 
-        // Soft limit equal to the 2 non-withdrawn keys.
-        csm.updateTargetValidatorsLimits(0, 1, 2);
+        // Soft limit below the 2 non-withdrawn keys.
+        csm.updateTargetValidatorsLimits(0, 1, 1);
         (, uint256[] memory allocations) = csm.allocateDeposits(8 ether, keyIndices, operatorIds, topUpLimits);
         assertEq(allocations, expected);
         assertEq(csm.getKeyAllocatedBalances(0, 0, 3), UintArr(0, 0, 0));
@@ -1010,10 +1010,10 @@ contract CSMTopUpQueue is CSMCommon {
         assertEq(_getTopUpQueueLength(), 0);
     }
 
-    function test_topUp_exitFreesCapacityAtTargetLimit() public {
+    function test_topUp_exitDownToTargetLimitResumesTopUps() public {
         uint256 noId = createNodeOperator(2);
-        csm.updateTargetValidatorsLimits(noId, 1, 2);
         csm.obtainDepositData(2, "");
+        csm.updateTargetValidatorsLimits(noId, 1, 1);
         csm.reportValidatorExited(noId, 0);
 
         (, uint256[] memory allocations) = csm.allocateDeposits(
@@ -2299,9 +2299,9 @@ contract CSMReportValidatorBalance is CSMCommon {
         uint256 balanceWei = ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + extraBalance;
 
         vm.expectEmit(address(csm));
-        emit IBaseModule.KeyAllocatedBalanceChanged(noId, 0, extraBalance);
-        vm.expectEmit(address(csm));
         emit IBaseModule.KeyConfirmedBalanceChanged(noId, 0, extraBalance);
+        vm.expectEmit(address(csm));
+        emit IBaseModule.KeyAllocatedBalanceChanged(noId, 0, extraBalance);
         vm.expectEmit(address(csm));
         emit IBaseModule.NodeOperatorBalanceUpdated(noId, balanceWei);
 
@@ -2364,6 +2364,21 @@ contract CSMReportValidatorBalance is CSMCommon {
         assertEq(csm.getKeyAllocatedBalances(noId, 0, 1), UintArr(10 ether));
         assertEq(csm.getTotalModuleStake(), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether);
         assertEq(csm.getNodeOperatorBalance(noId), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether);
+    }
+
+    function test_reportValidatorBalance_exitedKeyRaisesConfirmedBalanceOnly() public assertInvariants {
+        uint256 noId = createNodeOperator();
+        csm.obtainDepositData(1, "");
+        csm.reportValidatorExited(noId, 0);
+
+        vm.expectEmit(address(csm));
+        emit IBaseModule.KeyConfirmedBalanceChanged(noId, 0, 10 ether);
+        csm.reportValidatorBalance(noId, 0, ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 10 ether);
+
+        assertEq(csm.getKeyConfirmedBalances(noId, 0, 1), UintArr(10 ether));
+        assertEq(csm.getKeyAllocatedBalances(noId, 0, 1), UintArr(0));
+        assertEq(csm.getTotalModuleStake(), 0);
+        assertEq(csm.getNodeOperatorBalance(noId), 0);
     }
 
     function test_reportValidatorBalance_revertWhen_ConfirmedBalanceIsZero() public assertInvariants {

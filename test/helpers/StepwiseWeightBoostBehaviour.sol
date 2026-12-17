@@ -5,7 +5,11 @@ pragma solidity 0.8.33;
 
 import { Test } from "forge-std/Test.sol";
 
+import { IAccessControlEnumerable } from "@openzeppelin/contracts/access/extensions/IAccessControlEnumerable.sol";
+import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
+
 import { IStepwiseWeightBoost, Step } from "src/interfaces/IStepwiseWeightBoost.sol";
+import { IWeightBoostProvider } from "src/interfaces/IWeightBoostProvider.sol";
 
 import { Utilities } from "./Utilities.sol";
 
@@ -122,5 +126,12 @@ abstract contract StepwiseWeightBoostBehaviour is Test, Utilities {
 
     function test_getInitializedVersion() public view {
         assertEq(_stepwise().getInitializedVersion(), 1);
+    }
+
+    function test_supportsInterface() public view {
+        IERC165 provider = IERC165(address(_stepwise()));
+        assertTrue(provider.supportsInterface(type(IWeightBoostProvider).interfaceId));
+        assertTrue(provider.supportsInterface(type(IAccessControlEnumerable).interfaceId));
+        assertFalse(provider.supportsInterface(0xffffffff));
     }
 }
