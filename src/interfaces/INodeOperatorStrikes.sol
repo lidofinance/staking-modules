@@ -69,10 +69,11 @@ interface INodeOperatorStrikes is IStepwiseWeightBoost {
     /// @param strikeId ID of the strike to remove.
     function removeStrike(uint256 nodeOperatorId, uint256 strikeId) external;
 
-    /// @notice Permissionlessly remove all of a Node Operator's strikes whose lifetime has elapsed.
-    ///         No-op if none are expired.
+    /// @notice Permissionlessly remove up to `maxCount` of a Node Operator's strikes whose lifetime
+    ///         has elapsed. No-op if none are expired.
     /// @param nodeOperatorId ID of the Node Operator.
-    function removeExpiredStrikes(uint256 nodeOperatorId) external;
+    /// @param maxCount Maximum number of strikes to remove, zero for no limit.
+    function removeExpiredStrikes(uint256 nodeOperatorId, uint256 maxCount) external;
 
     /// @notice Number of active (non-removed) strikes of a Node Operator.
     /// @param nodeOperatorId ID of the Node Operator.
