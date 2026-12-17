@@ -68,7 +68,7 @@ library CuratedDepositAllocator {
     /// @dev Returns operator-level top-up allocations for the provided operators.
     ///      - Duplicated operator ids are not expected (caller guarantees uniqueness).
     ///      - Only enabled operators outside a slashing settlement period with non-zero weight and usable capacity
-    ///        below their target limit are included.
+    ///        that are not above their explicit target limit are included.
     ///      - Shares are computed across all eligible operators in the module,
     ///        so a subset cannot bias its share by omitting other eligible operators.
     ///      - Per-operator capacity is computed as:
@@ -95,7 +95,7 @@ library CuratedDepositAllocator {
     ///        to avoid overweighting operators that appear on multiple requested keys.
     ///      - Shares are computed across all eligible operators in the module
     ///        (allocation enabled, outside a slashing settlement period, non-zero weight and quantized capacity,
-    ///        explicit target limit not reached),
+    ///        explicit target limit not exceeded),
     ///        so a subset cannot bias its share by omitting other eligible operators.
     ///      - Per-operator capacity is computed as:
     ///        `(non_exited_keys * 2048 ETH) - current_operator_balance`, floored at zero.
@@ -307,6 +307,8 @@ library CuratedDepositAllocator {
         if (block.timestamp < $.slashingSettleDeadline[operatorId]) return (0, 0, 0);
 
         NodeOperator storage no = $.nodeOperators[operatorId];
+        if (NodeOperatorOps.isTargetLimitExceeded(no)) return (0, 0, 0);
+
         uint256 balance = StakeTracker.getOperatorBalance($, operatorId);
         capacity = quantizeForTopUp(_topUpHeadroomWei(no, balance));
         if (capacity == 0) return (0, 0, 0);
@@ -314,7 +316,6 @@ library CuratedDepositAllocator {
         uint256 externalStake;
         (weight, externalStake) = metaRegistry.getNodeOperatorWeightAndExternalStake(operatorId);
         if (weight == 0) return (0, 0, 0);
-        if (NodeOperatorOps.isTargetLimitReached(no)) return (0, 0, 0);
 
         // NOTE: Ongoing consolidation might lower the `currentStake` relative to the balance observed on CL. This
         // is because external stake is decreased as soon as a validator is reported as exited, but the operator
@@ -387,7 +388,7 @@ library CuratedDepositAllocator {
     /// @dev Target = totalCurrent * operatorWeight / totalWeight (in wei).
     ///      Includes operators regardless of whether allocation is enabled or they have usable capacity.
     ///      Actual allocation recalculates shares only across enabled operators outside a slashing settlement period
-    ///      with usable capacity whose explicit target limit has not been reached,
+    ///      with usable capacity whose explicit target limit has not been exceeded,
     ///      so real per-operator amounts may differ from the targets shown here.
     ///      Arrays are indexed by operator id; zero-weight operators have zero values.
     /// @param $ Base module storage pointer.

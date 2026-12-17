@@ -226,9 +226,12 @@ contract DeployMainnet is DeployBase {
         // CustomFeeRegistry
         // TODO: finalize custom fee parameters.
         config.customFeeRegistryConfig.feeShareDiscountCutCooldown = 15 days;
-        for (uint128 i = 1; i < 35; ++i) {
-            config.customFeeRegistryConfig.boostSteps.push(Step({ threshold: i * 100, value: i * 400 }));
-        }
+        config.customFeeRegistryConfig.boostSteps.push(Step({ threshold: 500, value: 2_000 }));
+        config.customFeeRegistryConfig.boostSteps.push(Step({ threshold: 1_000, value: 4_000 }));
+        config.customFeeRegistryConfig.boostSteps.push(Step({ threshold: 1_500, value: 6_000 }));
+        config.customFeeRegistryConfig.boostSteps.push(Step({ threshold: 2_000, value: 8_000 }));
+        config.customFeeRegistryConfig.boostSteps.push(Step({ threshold: 2_500, value: 10_000 }));
+        config.customFeeRegistryConfig.boostSteps.push(Step({ threshold: 3_000, value: 12_000 }));
 
         _setUp();
     }

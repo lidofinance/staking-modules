@@ -6,7 +6,7 @@ pragma solidity 0.8.33;
 import { IMetaRegistry } from "../interfaces/IMetaRegistry.sol";
 
 library ExternalOperatorLib {
-    uint256 public constant ENTRY_LEN_NOR = 10; // 1 + 1 + 8 (magic byte, uint8 moduleId, uint64 nodeOperatorId)
+    uint256 public constant ENTRY_LEN = 10; // 1 + 1 + 8 (magic byte, uint8 moduleId, uint64 nodeOperatorId)
     // Existing group entries start with this byte.
     bytes1 private constant LEGACY_MAGIC_BYTE = 0x00;
 
@@ -19,7 +19,7 @@ library ExternalOperatorLib {
 
     function decode(IMetaRegistry.ExternalOperator memory self) internal pure returns (uint8 moduleId, uint64 noId) {
         bytes memory data = self.data;
-        if (data.length != ENTRY_LEN_NOR || data[0] != LEGACY_MAGIC_BYTE) revert InvalidExternalOperatorDataEntry();
+        if (data.length != ENTRY_LEN || data[0] != LEGACY_MAGIC_BYTE) revert InvalidExternalOperatorDataEntry();
 
         moduleId = uint8(data[1]);
         assembly ("memory-safe") {

@@ -25,7 +25,8 @@ library HighWatermarkBalanceTracker {
         }
 
         uint256 pointer = KeyPointerLib.keyPointer(nodeOperatorId, keyIndex);
-        if ($.keyStatus[pointer] != ExitStatus.NONE) revert IBaseModule.UnreportableBalance();
+        ExitStatus status = $.keyStatus[pointer];
+        if (status == ExitStatus.WITHDRAWN) revert IBaseModule.UnreportableBalance();
 
         uint256 oldConfirmed = $.keyConfirmedBalance[pointer];
         uint256 newConfirmed = ValidatorBalanceLimits.normalizeExtraBalance(currentBalanceWei);
@@ -33,17 +34,19 @@ library HighWatermarkBalanceTracker {
         // advance the high watermark, are not reportable.
         if (newConfirmed <= oldConfirmed) revert IBaseModule.UnreportableBalance();
 
-        uint256 allocatedIncrementWei;
-        uint256 oldAllocated = $.keyAllocatedBalance[pointer];
-        if (oldAllocated < newConfirmed) {
-            allocatedIncrementWei = newConfirmed - oldAllocated;
-            $.keyAllocatedBalance[pointer] = newConfirmed;
-            emit IBaseModule.KeyAllocatedBalanceChanged(nodeOperatorId, keyIndex, newConfirmed);
-        }
-
         $.keyConfirmedBalance[pointer] = newConfirmed;
         emit IBaseModule.KeyConfirmedBalanceChanged(nodeOperatorId, keyIndex, newConfirmed);
 
-        StakeTracker.increaseOperatorBalance($, nodeOperatorId, allocatedIncrementWei);
+        uint256 allocatedIncrementWei;
+        uint256 oldAllocated = $.keyAllocatedBalance[pointer];
+        if (status == ExitStatus.NONE && oldAllocated < newConfirmed) {
+            $.keyAllocatedBalance[pointer] = newConfirmed;
+            emit IBaseModule.KeyAllocatedBalanceChanged(nodeOperatorId, keyIndex, newConfirmed);
+
+            unchecked {
+                allocatedIncrementWei = newConfirmed - oldAllocated;
+            }
+            StakeTracker.increaseOperatorBalance($, nodeOperatorId, allocatedIncrementWei);
+        }
     }
 }
