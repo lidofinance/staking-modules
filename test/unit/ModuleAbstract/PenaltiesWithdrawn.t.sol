@@ -20,6 +20,7 @@ import { ModuleFixtures } from "./_Base.t.sol";
 abstract contract ModuleProofBasedExitAccounting is ModuleFixtures {
     function test_finalizeUpgrade_SeedsCountersFromWithdrawals() public assertInvariants {
         uint256 noId = createNodeOperator(3);
+        uint256 keyCapacity = _enableTopUps(noId);
         module.obtainDepositData(3, "");
         module.reportRegularWithdrawnValidator(WithdrawnValidatorInfo(noId, 0, 32 ether));
         // Simulate an old oracle counter of two exits, where only one key is withdrawn.
@@ -43,12 +44,13 @@ abstract contract ModuleProofBasedExitAccounting is ModuleFixtures {
         assertEq(module.getNodeOperator(noId).totalExitedKeys, 1);
         (uint256 totalExited, , ) = module.getStakingModuleSummary();
         assertEq(totalExited, 1);
-        assertEq(module.getTopUpCapacity(), 2);
+        assertEq(module.getTopUpCapacity(), 2 * keyCapacity);
         assertEq(module.getTotalModuleStake(), 64 ether);
     }
 
     function test_reportValidatorExited_ThenWithdrawnAccountsForExitOnce() public assertInvariants {
         uint256 noId = createNodeOperator(2);
+        uint256 keyCapacity = _enableTopUps(noId);
         module.obtainDepositData(2, "");
         bytes32 withdrawnCountSlot = bytes32(uint256(1));
         uint256 nonce = module.getNonce();
@@ -63,7 +65,7 @@ abstract contract ModuleProofBasedExitAccounting is ModuleFixtures {
         assertFalse(module.isValidatorWithdrawn(noId, 0));
         assertEq(uint256(vm.load(address(module), withdrawnCountSlot)), 0);
         assertEq(module.getNodeOperatorNonWithdrawnKeys(noId), 2);
-        assertEq(module.getTopUpCapacity(), 1);
+        assertEq(module.getTopUpCapacity(), keyCapacity);
         assertEq(module.getNodeOperatorBalance(noId), 32 ether);
         assertEq(module.getTotalModuleStake(), 32 ether);
 
@@ -73,7 +75,7 @@ abstract contract ModuleProofBasedExitAccounting is ModuleFixtures {
         assertEq(module.getNodeOperator(noId).totalExitedKeys, 1);
         assertEq(module.getNodeOperator(noId).totalWithdrawnKeys, 1);
         assertEq(uint256(vm.load(address(module), withdrawnCountSlot)), 1);
-        assertEq(module.getTopUpCapacity(), 1);
+        assertEq(module.getTopUpCapacity(), keyCapacity);
         assertEq(module.getTotalModuleStake(), 32 ether);
     }
 
@@ -147,6 +149,17 @@ abstract contract ModuleProofBasedExitAccounting is ModuleFixtures {
         vm.prank(stranger);
         expectRoleRevert(stranger, role);
         module.reportValidatorExited(0, 0);
+    }
+
+    /// @return keyCapacity Top-up capacity a deposited key adds to the module.
+    function _enableTopUps(uint256 noId) internal returns (uint256 keyCapacity) {
+        if (moduleType() == ModuleType.Curated) {
+            ICuratedModule(address(module)).enableTopUpAllocation(noId);
+        } else {
+            (bool enabled, , , ) = ICSModule(address(module)).getTopUpQueue();
+            if (!enabled) return 0;
+        }
+        return ValidatorBalanceLimits.MAX_EXTRA_BALANCE;
     }
 
     function _finalizeExitAccountingUpgrade() internal {

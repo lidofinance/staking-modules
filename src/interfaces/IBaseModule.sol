@@ -343,6 +343,8 @@ interface IBaseModule is IStakingModule, IAccessControlEnumerable, IAssetRecover
     function updateDepositableValidatorsCount(uint256 nodeOperatorId) external;
 
     /// @notice Update deposit info for the given Node Operator.
+    /// @dev In CuratedModule, call it once the slashing settlement period of the Node Operator is over:
+    ///      the Node Operator stays out of the top-up allocation and `getTopUpCapacity` until its next update.
     /// @param nodeOperatorId ID of the Node Operator
     function updateDepositInfo(uint256 nodeOperatorId) external;
 
@@ -395,7 +397,7 @@ interface IBaseModule is IStakingModule, IAccessControlEnumerable, IAssetRecover
 
     /// @notice Get the timestamp until which the slashing settlement period of the Node Operator lasts
     /// @dev Set on a slashing report. Restricts the bond claims, see `IAccounting.getClaimableBondShares`.
-    ///      In CuratedModule, also excludes the Node Operator from top-up allocation.
+    ///      In CuratedModule, also excludes the Node Operator from top-up allocation, see `updateDepositInfo`.
     /// @param nodeOperatorId ID of the Node Operator
     /// @return Timestamp of the slashing settlement period end, bond claims are restricted before it (0 if never set)
     function getSlashingSettleDeadline(uint256 nodeOperatorId) external view returns (uint256);

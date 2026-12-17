@@ -122,8 +122,9 @@ interface ICuratedModule is IBaseModule, IStakingModuleV2 {
     /// @notice Returns the amount of top-ups a node operator has room for at the moment.
     /// @dev The capacity is `(active validators * 2048 ETH) - node operator balance`, rounded down to the top-up step.
     ///      Zero means the top-up allocation skips the node operator: top-up allocation is disabled, the slashing
-    ///      settlement period has not passed, the weight is zero, the explicit target limit is exceeded,
-    ///      or the capacity left is below one top-up step.
+    ///      settlement period has not passed or the deposit info of the node operator has not been updated after
+    ///      it, the weight is zero, the explicit target limit is exceeded, or the capacity left is below one
+    ///      top-up step.
     ///      A single top-up gives the node operator at most its share of the amount, see `getDepositsAllocation`.
     ///      Reverts until the module deposit info cache is fully refreshed.
     /// @param nodeOperatorId ID of the node operator.

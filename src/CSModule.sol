@@ -17,6 +17,7 @@ import { DepositQueueLib, Batch } from "./lib/DepositQueueLib.sol";
 import { SigningKeys } from "./lib/SigningKeys.sol";
 import { DepositQueueOps } from "./lib/DepositQueueOps.sol";
 import { TopUpQueueOps } from "./lib/TopUpQueueOps.sol";
+import { StakeTracker } from "./lib/StakeTracker.sol";
 import { NodeOperatorOps } from "./lib/NodeOperatorOps.sol";
 import { HighWatermarkBalanceTracker } from "./lib/HighWatermarkBalanceTracker.sol";
 import { OperatorTracker } from "./lib/OperatorTracker.sol";
@@ -217,6 +218,21 @@ contract CSModule is ICSModule, BaseModule {
         TopUpQueueItem item = _topUpQueue().at(index);
         nodeOperatorId = item.noId();
         keyIndex = item.keyIndex();
+    }
+
+    /// @inheritdoc IStakingModuleV2
+    function getTopUpCapacity() external view returns (uint256) {
+        if (!_topUpQueueEnabled()) return 0;
+
+        BaseModuleStorage storage $ = _baseStorage();
+        // Top-ups go to the queued keys only, and no further than the room left in the module.
+        return
+            Math.min(
+                _topUpQueue().length() * ValidatorBalanceLimits.MAX_EXTRA_BALANCE,
+                StakeTracker.getModuleNonExitedKeysCount($) *
+                    ValidatorBalanceLimits.MAX_EXTRA_BALANCE -
+                    $.totalExtraStake
+            );
     }
 
     /// @inheritdoc IStakingModule

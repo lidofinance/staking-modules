@@ -11,6 +11,7 @@ import { ModuleLinearStorage } from "../../abstract/ModuleLinearStorage.sol";
 import { AllocationState, DepositAllocatorGreedy } from "./DepositAllocatorGreedy.sol";
 import { TransientUintUintMap, TransientUintUintMapLib } from "../TransientUintUintMapLib.sol";
 import { ValidatorBalanceLimits } from "../ValidatorBalanceLimits.sol";
+import { ExcludedTopUpCapacity } from "../ExcludedTopUpCapacity.sol";
 import { NodeOperatorOps } from "../NodeOperatorOps.sol";
 import { StakeTracker } from "../StakeTracker.sol";
 import { TopUpAllocationLib } from "../TopUpAllocationLib.sol";
@@ -303,18 +304,18 @@ library CuratedDepositAllocator {
         IMetaRegistry metaRegistry,
         uint256 operatorId
     ) private view returns (uint256 capacity, uint256 weight, uint256 currentStake) {
-        if (!TopUpAllocationLib.isEnabled(operatorId)) return (0, 0, 0);
-        if (block.timestamp < $.slashingSettleDeadline[operatorId]) return (0, 0, 0);
-
-        NodeOperator storage no = $.nodeOperators[operatorId];
-        if (NodeOperatorOps.isTargetLimitExceeded(no)) return (0, 0, 0);
+        // The module tells the operators left out and keeps it up to date with their changes, see
+        // `getOperatorExcludedTopUpCapacity`. The end of a slashing settlement period is not followed: the operator
+        // stays out until its next change.
+        if (ExcludedTopUpCapacity.get(operatorId) != 0) return (0, 0, 0);
 
         uint256 balance = StakeTracker.getOperatorBalance($, operatorId);
-        capacity = quantizeForTopUp(_topUpHeadroomWei(no, balance));
+        capacity = quantizeForTopUp(_topUpHeadroomWei($.nodeOperators[operatorId], balance));
         if (capacity == 0) return (0, 0, 0);
 
         uint256 externalStake;
         (weight, externalStake) = metaRegistry.getNodeOperatorWeightAndExternalStake(operatorId);
+        // The shares are told by the weights, see `_normalizeWeightsToShares`.
         if (weight == 0) return (0, 0, 0);
 
         // NOTE: Ongoing consolidation might lower the `currentStake` relative to the balance observed on CL. This
@@ -436,6 +437,30 @@ library CuratedDepositAllocator {
         uint256 operatorId
     ) external view returns (uint256 capacity) {
         (capacity, , ) = _topUpCandidate($, ICuratedModule(address(this)).META_REGISTRY(), operatorId);
+    }
+
+    /// @notice Returns the room for top-ups of an operator left out of the top-up allocation.
+    /// @dev An operator is left out while its room is below TOP_UP_STEP, its top-up allocation is disabled, its
+    ///      slashing settlement period has not passed, its explicit target limit is exceeded or its weight is zero.
+    /// @param $ Base module storage pointer.
+    /// @param operatorId Operator id.
+    /// @return excluded Room in wei. Zero for an operator the top-up allocation counts.
+    function getOperatorExcludedTopUpCapacity(
+        ModuleLinearStorage.BaseModuleStorage storage $,
+        uint256 operatorId
+    ) external view returns (uint256 excluded) {
+        NodeOperator storage no = $.nodeOperators[operatorId];
+        excluded = _topUpHeadroomWei(no, StakeTracker.getOperatorBalance($, operatorId));
+
+        if (excluded < TOP_UP_STEP) return excluded;
+        if (!TopUpAllocationLib.isEnabled(operatorId)) return excluded;
+        if (block.timestamp < $.slashingSettleDeadline[operatorId]) return excluded;
+        if (NodeOperatorOps.isTargetLimitExceeded(no)) return excluded;
+        // The weight is read without the external stake, which MetaRegistry cannot tell while it notifies the
+        // module of the weights of a group being updated.
+        if (ICuratedModule(address(this)).META_REGISTRY().getNodeOperatorWeight(operatorId) == 0) return excluded;
+
+        return 0;
     }
 
     /// @dev Quantizes a value down to the nearest multiple of TOP_UP_STEP.
