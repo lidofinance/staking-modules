@@ -3,9 +3,8 @@
 
 pragma solidity 0.8.33;
 
-/// @dev Room for top-ups of the Node Operators left out of the top-up allocation, as the module recorded it last.
-///      The module takes the total out of its top-up capacity, and the top-up allocation skips a Node Operator
-///      with a non-zero room.
+/// @dev Top-up capacity of the Node Operators skipped by the top-up allocation.
+///      A non-zero value means the Node Operator is skipped. The total is subtracted from the module capacity.
 library ExcludedTopUpCapacity {
     struct Storage {
         mapping(uint256 nodeOperatorId => uint256) byOperator;

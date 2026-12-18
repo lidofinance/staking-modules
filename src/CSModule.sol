@@ -225,7 +225,7 @@ contract CSModule is ICSModule, BaseModule {
         if (!_topUpQueueEnabled()) return 0;
 
         BaseModuleStorage storage $ = _baseStorage();
-        // Top-ups go to the queued keys only, and no further than the room left in the module.
+        // Only the queued keys are topped up, within the capacity left in the module.
         return
             Math.min(
                 _topUpQueue().length() * ValidatorBalanceLimits.MAX_EXTRA_BALANCE,

@@ -304,9 +304,9 @@ library CuratedDepositAllocator {
         IMetaRegistry metaRegistry,
         uint256 operatorId
     ) private view returns (uint256 capacity, uint256 weight, uint256 currentStake) {
-        // The module tells the operators left out and keeps it up to date with their changes, see
-        // `getOperatorExcludedTopUpCapacity`. The end of a slashing settlement period is not followed: the operator
-        // stays out until its next change.
+        // A skipped operator gets nothing: any restriction takes out all of its capacity, not a part of it, see
+        // `getOperatorExcludedTopUpCapacity`. After a slashing settlement period, the operator stays skipped until
+        // its next update.
         if (ExcludedTopUpCapacity.get(operatorId) != 0) return (0, 0, 0);
 
         uint256 balance = StakeTracker.getOperatorBalance($, operatorId);
@@ -315,7 +315,6 @@ library CuratedDepositAllocator {
 
         uint256 externalStake;
         (weight, externalStake) = metaRegistry.getNodeOperatorWeightAndExternalStake(operatorId);
-        // The shares are told by the weights, see `_normalizeWeightsToShares`.
         if (weight == 0) return (0, 0, 0);
 
         // NOTE: Ongoing consolidation might lower the `currentStake` relative to the balance observed on CL. This
@@ -439,12 +438,16 @@ library CuratedDepositAllocator {
         (capacity, , ) = _topUpCandidate($, ICuratedModule(address(this)).META_REGISTRY(), operatorId);
     }
 
-    /// @notice Returns the room for top-ups of an operator left out of the top-up allocation.
-    /// @dev An operator is left out while its room is below TOP_UP_STEP, its top-up allocation is disabled, its
-    ///      slashing settlement period has not passed, its explicit target limit is exceeded or its weight is zero.
+    /// @notice Returns the top-up capacity of an operator skipped by the top-up allocation, zero otherwise.
+    /// @dev An operator is skipped when:
+    ///         - its capacity is below TOP_UP_STEP
+    ///         - its top-up allocation is disabled
+    ///         - its slashing settlement period has not passed
+    ///         - its explicit target limit is exceeded
+    ///         - its weight is zero
     /// @param $ Base module storage pointer.
     /// @param operatorId Operator id.
-    /// @return excluded Room in wei. Zero for an operator the top-up allocation counts.
+    /// @return excluded Capacity in wei.
     function getOperatorExcludedTopUpCapacity(
         ModuleLinearStorage.BaseModuleStorage storage $,
         uint256 operatorId
@@ -456,8 +459,7 @@ library CuratedDepositAllocator {
         if (!TopUpAllocationLib.isEnabled(operatorId)) return excluded;
         if (block.timestamp < $.slashingSettleDeadline[operatorId]) return excluded;
         if (NodeOperatorOps.isTargetLimitExceeded(no)) return excluded;
-        // The weight is read without the external stake, which MetaRegistry cannot tell while it notifies the
-        // module of the weights of a group being updated.
+        // The external stake is not needed, and it is not available while MetaRegistry updates a group.
         if (ICuratedModule(address(this)).META_REGISTRY().getNodeOperatorWeight(operatorId) == 0) return excluded;
 
         return 0;

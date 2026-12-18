@@ -287,12 +287,16 @@ contract CuratedModule is ICuratedModule, BaseModule {
     }
 
     /// @inheritdoc IStakingModuleV2
+    /// @dev A key takes top-ups in whole steps, so its capacity below one top-up step is counted here but never
+    ///      accepted. It is not rounded off: that needs rounded key balances, which the stake and the penalties
+    ///      are counted from. The remainder is gone once the key is reported at MAX_EFFECTIVE_BALANCE.
     function getTopUpCapacity() external view returns (uint256) {
         BaseModuleStorage storage $ = _baseStorage();
-        // Top-ups are not accepted until the deposit info is refreshed.
+        // Top-ups are not accepted until the deposit info is refreshed. Zero is returned instead of reverting,
+        // so the router tops up other modules; a revert would stop the top-ups to all of them.
         if ($.upToDateOperatorDepositInfoCount != $.nodeOperatorsCount) return 0;
-        // The excluded room is a part of the room of the module: for a Node Operator it is all of its own room,
-        // which only changes along with `_syncTopUpCapacity` since an excluded Node Operator gets no top-ups.
+        // The excluded capacity never exceeds the capacity of the module: it belongs to the Node Operators the
+        // top-up allocation skips, and is updated on every change of them.
         return
             StakeTracker.getModuleNonExitedKeysCount($) *
             ValidatorBalanceLimits.MAX_EXTRA_BALANCE -
@@ -367,9 +371,6 @@ contract CuratedModule is ICuratedModule, BaseModule {
         uint256 newCount,
         bool incrementNonceIfUpdated
     ) internal override returns (bool depositableChanged) {
-        // Changes of keys, limits and weight of the Node Operator end up here.
-        _syncTopUpCapacity(nodeOperatorId);
-
         if (newCount > 0) {
             uint256 weight = _metaRegistry().getNodeOperatorWeight(nodeOperatorId);
             if (weight == 0) newCount = 0;
@@ -381,14 +382,14 @@ contract CuratedModule is ICuratedModule, BaseModule {
             newCount: newCount,
             incrementNonceIfUpdated: incrementNonceIfUpdated
         });
+
+        // Changes of keys, limits and weight of the Node Operator end up here.
+        _syncTopUpCapacity(nodeOperatorId);
     }
 
-    /// @dev Excludes the room of the Node Operator from the top-up capacity of the module while the top-up
-    ///      allocation gives it nothing. Has to follow any change of the Node Operator's keys, balance, limits,
-    ///      weight or top-up allocation flag, except for a top-up: the room below the top-up step it can leave
-    ///      stays counted until the next change, e.g. a balance report. The end of a slashing settlement period
-    ///      is not such a change either: the Node Operator stays excluded, and gets no top-ups, until the next
-    ///      one, `updateDepositInfo` included.
+    /// @dev Updates the excluded top-up capacity of the Node Operator. Has to be called on every change of its
+    ///      keys, balance, limits, weight or top-up allocation flag. Two things are picked up only by the next call:
+    ///      a capacity below the top-up step left by a top-up, and the end of a slashing settlement period.
     function _syncTopUpCapacity(uint256 nodeOperatorId) internal {
         ExcludedTopUpCapacity.set(
             nodeOperatorId,

@@ -173,8 +173,8 @@ interface IStakingModuleV2 {
     /// @dev This is the activation base for deposited keys without a recorded exit plus tracked extra stake.
     function getTotalModuleStake() external view returns (uint256 totalModuleStakeWei);
 
-    /// @notice Returns the amount of top-ups the module has room for at the moment.
-    /// @dev The router uses it to estimate top-up capacity for 0x02 modules. This is an upper bound: a top-up can
+    /// @notice Returns the amount of ether the module can accept as top-ups at the moment.
+    /// @dev The router uses it to allocate top-ups between 0x02 modules. This is an upper bound: a top-up can
     ///      still get less because of the keys and limits passed and the allocation rules of the module.
     /// @return capacityWei Top-up capacity in wei.
     function getTopUpCapacity() external view returns (uint256 capacityWei);

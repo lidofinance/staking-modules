@@ -2115,28 +2115,28 @@ contract CuratedGetTopUpCapacity is CuratedCommon {
         uint256 noId = _createDepositedOperator(1);
 
         cm.syncValidatorBalance(noId, 0, 35 ether, 10);
-        // The room of a node operator getting top-ups is not rounded to the top-up step.
+        // The capacity is not rounded to the top-up step.
         _assertCapacity(KEY_CAPACITY - 3 ether);
     }
 
-    function test_getTopUpCapacity_roomBelowTopUpStep() public assertInvariants {
+    function test_getTopUpCapacity_belowTopUpStep() public assertInvariants {
         uint256 noId = _createDepositedOperator(1);
 
         cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - 1 ether, 10);
         _assertCapacity(0);
     }
 
-    function test_getTopUpCapacity_roomBelowTopUpStepAfterTopUp() public assertInvariants {
+    function test_getTopUpCapacity_belowTopUpStepAfterTopUp() public assertInvariants {
         uint256 noId = _createDepositedOperator(2);
         cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - 2.9 ether, 10);
         cm.syncValidatorBalance(noId, 1, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - 0.9 ether, 10);
         _assertCapacity(3.8 ether);
 
-        // The room a top-up leaves below the top-up step is counted until the next change of the node operator.
+        // A top-up leaves a capacity below the top-up step, which stays until the next update of the node operator.
         cm.allocateDeposits(2 ether, UintArr(0), UintArr(noId), UintArr(2 ether));
         _assertCapacity(1.8 ether);
 
-        // A balance report on any key of the node operator is such a change.
+        // A balance report is such an update.
         cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE, 11);
         _assertCapacity(0);
     }
@@ -2169,7 +2169,7 @@ contract CuratedGetTopUpCapacity is CuratedCommon {
         module.reportValidatorSlashing(noId, 0, 1 days);
         _assertCapacity(0);
 
-        // The end of the period is picked up by the next change of the node operator.
+        // The end of the period is picked up by the next update of the node operator.
         vm.warp(module.getSlashingSettleDeadline(noId));
         _assertCapacity(0);
 
@@ -2182,7 +2182,7 @@ contract CuratedGetTopUpCapacity is CuratedCommon {
         module.reportValidatorSlashing(noId, 0, 1 days);
         vm.warp(module.getSlashingSettleDeadline(noId));
 
-        // Neither the capacity nor the top-up allocation counts the node operator until its next change.
+        // The node operator stays skipped until its next update.
         (, uint256[] memory allocations) = cm.allocateDeposits(4 ether, UintArr(1), UintArr(noId), UintArr(4 ether));
         assertEq(allocations, UintArr(0));
         _assertCapacity(0);
@@ -2248,7 +2248,7 @@ contract CuratedGetTopUpCapacity is CuratedCommon {
         uint256 noId = _createDepositedOperator(1);
         bytes memory weightCall = abi.encodeWithSelector(IMetaRegistry.getNodeOperatorWeight.selector, noId);
 
-        // MetaRegistry notifies of a weight in the middle of a group update, when it cannot tell the external stake.
+        // The external stake is not available while MetaRegistry updates a group.
         _mockOperatorWeight(noId, 0);
         vm.mockCallRevert(
             address(metaRegistry),
@@ -2300,8 +2300,7 @@ contract CuratedGetTopUpCapacity is CuratedCommon {
         module.obtainDepositData(keysCount, "");
     }
 
-    /// @dev The module capacity covers the capacities the allocation counts for the node operators and exceeds
-    ///      them by less than a top-up step per node operator.
+    /// @dev The module capacity is the sum of the node operator capacities plus less than a top-up step for each.
     function _assertCapacity(uint256 expected) internal view {
         assertEq(cm.getTopUpCapacity(), expected, "capacity");
 
