@@ -19,17 +19,13 @@ interface IERC20LockBoostProvider is IStepwiseWeightBoost {
     }
 
     event TokensLocked(uint256 indexed nodeOperatorId, uint256 amount, uint256 lockUntil);
-    event TokensWithdrawn(
-        uint256 indexed nodeOperatorId,
-        address indexed receiver,
-        uint256 amount,
-        uint256 remainingAmount
-    );
-    event VaultCreated(uint256 indexed nodeOperatorId, address indexed vault, address indexed token);
+    event TokensWithdrawn(uint256 indexed nodeOperatorId, address indexed receiver, uint256 amount);
+    event VaultCreated(uint256 nodeOperatorId, address vault);
     event LockPeriodSet(uint256 lockPeriod);
 
     error ZeroTokenAddress();
     error ZeroVaultBeaconAddress();
+    error ZeroReceiverAddress();
     error InvalidAmount();
     error InvalidLockPeriod();
     error SameLockPeriod();
@@ -57,21 +53,18 @@ interface IERC20LockBoostProvider is IStepwiseWeightBoost {
     /// @notice Returns the current lock period.
     function getLockPeriod() external view returns (uint256);
 
-    /// @notice Set the default lock period applied to new locks and top-ups. Only DEFAULT_ADMIN_ROLE;
-    ///         existing locks keep their deadlines.
+    /// @notice Set the default lock period applied to new locks, existing locks keep their deadlines.
     /// @param lockPeriod New lock period, in [MIN_LOCK_PERIOD, MAX_LOCK_PERIOD].
     function setLockPeriod(uint256 lockPeriod) external;
 
-    /// @notice Lock tokens for a Node Operator or add tokens to an existing lock. Only the Node
-    ///         Operator owner.
+    /// @notice Lock tokens for a Node Operator or add tokens to an existing lock.
     /// @dev Each call restarts the lock period for the whole locked amount.
     /// @param nodeOperatorId ID of the Node Operator.
     /// @param amount Token amount to lock.
     function lock(uint256 nodeOperatorId, uint256 amount) external;
 
-    /// @notice Withdraw locked tokens. Only the Node Operator owner. Allowed after the lock period, or
-    ///         early when the operator is outside any group and has neither active nor depositable
-    ///         validators.
+    /// @notice Withdraw locked tokens. Allowed after the lock period, or earlier when the operator is outside any group
+    /// and has neither active nor depositable validators.
     /// @param nodeOperatorId ID of the Node Operator.
     /// @param amount Token amount to withdraw.
     /// @param receiver Address to receive tokens.

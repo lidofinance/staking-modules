@@ -11,10 +11,10 @@ import { ISnapshotDelegationLockVault } from "./interfaces/ISnapshotDelegationLo
 
 /// @notice ERC20 lock vault with Lido Aragon Voting and Snapshot delegation capabilities.
 contract LidoGovernanceLockVault is ERC20LockVault, IAragonVotingLockVault, ISnapshotDelegationLockVault {
-    bytes32 private constant SNAPSHOT_ALL_SPACES = bytes32(0);
-
     address public immutable VOTING_CONTRACT;
     address public immutable SNAPSHOT_DELEGATION;
+
+    bytes32 private constant SNAPSHOT_ALL_SPACES = bytes32(0);
 
     constructor(
         address token,
@@ -32,41 +32,36 @@ contract LidoGovernanceLockVault is ERC20LockVault, IAragonVotingLockVault, ISna
 
     /// @inheritdoc IAragonVotingLockVault
     function assignVotingDelegate(address votingDelegate) external {
-        _onlyNodeOperatorOwner();
+        _onlyVaultOwner();
 
         ILidoAragonVoting(VOTING_CONTRACT).assignDelegate(votingDelegate);
     }
 
     /// @inheritdoc IAragonVotingLockVault
     function unassignVotingDelegate() external {
-        _onlyNodeOperatorOwner();
+        _onlyVaultOwner();
 
         ILidoAragonVoting(VOTING_CONTRACT).unassignDelegate();
     }
 
     /// @inheritdoc ISnapshotDelegationLockVault
     function assignSnapshotDelegate(address snapshotDelegate) external {
-        _onlyNodeOperatorOwner();
+        _onlyVaultOwner();
 
-        ISnapshotDelegation(snapshotDelegation()).setDelegate(SNAPSHOT_ALL_SPACES, snapshotDelegate);
+        ISnapshotDelegation(SNAPSHOT_DELEGATION).setDelegate(SNAPSHOT_ALL_SPACES, snapshotDelegate);
     }
 
     /// @inheritdoc ISnapshotDelegationLockVault
     function unassignSnapshotDelegate() external {
-        _onlyNodeOperatorOwner();
+        _onlyVaultOwner();
 
-        ISnapshotDelegation(snapshotDelegation()).clearDelegate(SNAPSHOT_ALL_SPACES);
+        ISnapshotDelegation(SNAPSHOT_DELEGATION).clearDelegate(SNAPSHOT_ALL_SPACES);
     }
 
     /// @inheritdoc IAragonVotingLockVault
     function vote(uint256 voteId, bool support) external {
-        _onlyNodeOperatorOwner();
+        _onlyVaultOwner();
 
         ILidoAragonVoting(VOTING_CONTRACT).vote(voteId, support, false);
-    }
-
-    /// @inheritdoc ISnapshotDelegationLockVault
-    function snapshotDelegation() public view returns (address) {
-        return SNAPSHOT_DELEGATION;
     }
 }

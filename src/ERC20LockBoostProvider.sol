@@ -62,20 +62,59 @@ contract ERC20LockBoostProvider is IERC20LockBoostProvider, StepwiseWeightBoost 
     /// @inheritdoc IERC20LockBoostProvider
     function lock(uint256 nodeOperatorId, uint256 amount) external {
         StepwiseWeightBoost._onlyNodeOperatorOwner(nodeOperatorId);
-        _lockTokens(nodeOperatorId, amount);
+        if (amount == 0) revert InvalidAmount();
+
+        ERC20LockBoostProviderStorage storage $ = _storage();
+        OperatorLock storage lockInfo = $.locks[nodeOperatorId];
+
+        address vault = lockInfo.vault;
+        if (vault == address(0)) {
+            vault = address(
+                new BeaconProxy({
+                    beacon: address(VAULT_BEACON),
+                    data: abi.encodeCall(IERC20LockVault.initialize, (nodeOperatorId))
+                })
+            );
+            lockInfo.vault = vault;
+            emit VaultCreated(nodeOperatorId, vault);
+        }
+
+        uint256 oldAmount = lockInfo.amount;
+        uint256 newAmount = oldAmount + amount;
+        uint256 lockUntil = block.timestamp + $.lockPeriod;
+
+        lockInfo.amount = newAmount.toUint128();
+        lockInfo.lockUntil = lockUntil.toUint128();
+
+        IERC20(TOKEN).safeTransferFrom(msg.sender, vault, amount);
+
+        emit TokensLocked(nodeOperatorId, amount, lockUntil);
+        StepwiseWeightBoost._notifyMetaRegistryIfWeightChanged(nodeOperatorId, oldAmount, newAmount);
     }
 
     /// @inheritdoc IERC20LockBoostProvider
     function withdraw(uint256 nodeOperatorId, uint256 amount, address receiver) external {
         StepwiseWeightBoost._onlyNodeOperatorOwner(nodeOperatorId);
+        if (amount == 0) revert InvalidAmount();
+        if (receiver == address(0)) revert ZeroReceiverAddress();
 
         OperatorLock storage lockInfo = _storage().locks[nodeOperatorId];
-        if (lockInfo.amount == 0) revert NoTokensLocked();
         if (block.timestamp < lockInfo.lockUntil && !_isEarlyWithdrawalAllowed(nodeOperatorId)) {
             revert LockPeriodNotEnded();
         }
 
-        _withdraw(nodeOperatorId, amount, receiver);
+        uint256 oldAmount = lockInfo.amount;
+        if (oldAmount == 0) revert NoTokensLocked();
+        if (amount > oldAmount) revert InvalidAmount();
+
+        uint256 newAmount = oldAmount - amount;
+        lockInfo.amount = newAmount.toUint128();
+        if (newAmount == 0) lockInfo.lockUntil = 0;
+
+        IERC20LockVault(lockInfo.vault).transferTokens(receiver, amount);
+
+        emit TokensWithdrawn(nodeOperatorId, receiver, amount);
+        StepwiseWeightBoost._notifyMetaRegistryIfWeightChanged(nodeOperatorId, oldAmount, newAmount);
     }
 
     /// @inheritdoc IWeightBoostProvider
@@ -96,57 +135,6 @@ contract ERC20LockBoostProvider is IERC20LockBoostProvider, StepwiseWeightBoost 
     /// @inheritdoc IERC20LockBoostProvider
     function getLockPeriod() external view returns (uint256) {
         return _storage().lockPeriod;
-    }
-
-    function _lockTokens(uint256 nodeOperatorId, uint256 amount) internal {
-        if (amount == 0) revert InvalidAmount();
-
-        ERC20LockBoostProviderStorage storage $ = _storage();
-        OperatorLock storage lockInfo = $.locks[nodeOperatorId];
-
-        address vault = lockInfo.vault;
-        if (vault == address(0)) {
-            vault = address(
-                new BeaconProxy({
-                    beacon: address(VAULT_BEACON),
-                    data: abi.encodeCall(IERC20LockVault.initialize, (nodeOperatorId))
-                })
-            );
-            lockInfo.vault = vault;
-            emit VaultCreated(nodeOperatorId, vault, TOKEN);
-        }
-
-        uint256 oldAmount = lockInfo.amount;
-        uint256 newAmount = oldAmount + amount;
-        uint256 lockUntil = block.timestamp + $.lockPeriod;
-
-        lockInfo.amount = newAmount.toUint128();
-        lockInfo.lockUntil = lockUntil.toUint128();
-
-        IERC20(TOKEN).safeTransferFrom(msg.sender, vault, amount);
-
-        emit TokensLocked(nodeOperatorId, amount, lockUntil);
-        StepwiseWeightBoost._notifyMetaRegistryIfWeightChanged(nodeOperatorId, oldAmount, newAmount);
-    }
-
-    function _withdraw(uint256 nodeOperatorId, uint256 amount, address receiver) internal {
-        if (amount == 0) revert InvalidAmount();
-
-        OperatorLock storage lockInfo = _storage().locks[nodeOperatorId];
-        uint256 oldAmount = lockInfo.amount;
-        if (oldAmount == 0) revert NoTokensLocked();
-        if (amount > oldAmount) revert InvalidAmount();
-
-        uint256 newAmount = oldAmount - amount;
-        lockInfo.amount = newAmount.toUint128();
-        if (newAmount == 0) {
-            lockInfo.lockUntil = 0;
-        }
-
-        IERC20LockVault(lockInfo.vault).transferTokens(receiver, amount);
-
-        emit TokensWithdrawn(nodeOperatorId, receiver, amount, newAmount);
-        StepwiseWeightBoost._notifyMetaRegistryIfWeightChanged(nodeOperatorId, oldAmount, newAmount);
     }
 
     function _setLockPeriod(uint256 lockPeriod) internal {
