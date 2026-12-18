@@ -210,6 +210,10 @@ contract MyModule is BaseModule {
         revert NotImplementedInTest();
     }
 
+    function getTopUpCapacity() external pure returns (uint256) {
+        revert NotImplementedInTest();
+    }
+
     function getStakingModuleSummary()
         external
         view

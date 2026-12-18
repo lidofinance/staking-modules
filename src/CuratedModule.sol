@@ -14,12 +14,14 @@ import { BaseModule } from "./abstract/BaseModule.sol";
 
 import { SigningKeys } from "./lib/SigningKeys.sol";
 import { CheckpointBalanceTracker } from "./lib/CheckpointBalanceTracker.sol";
+import { StakeTracker } from "./lib/StakeTracker.sol";
 import { CuratedDepositAllocator } from "./lib/allocator/CuratedDepositAllocator.sol";
 import { NodeOperatorOps } from "./lib/NodeOperatorOps.sol";
 import { WithdrawnValidatorLib } from "./lib/WithdrawnValidatorLib.sol";
 import { KeyPointerLib } from "./lib/KeyPointerLib.sol";
 import { ValidatorBalanceLimits } from "./lib/ValidatorBalanceLimits.sol";
 import { TopUpAllocationLib } from "./lib/TopUpAllocationLib.sol";
+import { ExcludedTopUpCapacity } from "./lib/ExcludedTopUpCapacity.sol";
 
 contract CuratedModule is ICuratedModule, BaseModule {
     /// @custom:storage-location erc7201:CuratedModule
@@ -61,6 +63,10 @@ contract CuratedModule is ICuratedModule, BaseModule {
     /// @inheritdoc ICuratedModule
     function finalizeUpgradeV3() external reinitializer(INITIALIZED_VERSION) {
         NodeOperatorOps.migrateExitedValidatorsCount(_baseStorage());
+        uint256 operatorsCount = _baseStorage().nodeOperatorsCount;
+        for (uint256 i; i < operatorsCount; ++i) {
+            _syncTopUpCapacity(i);
+        }
         _incrementModuleNonce();
     }
 
@@ -69,6 +75,7 @@ contract CuratedModule is ICuratedModule, BaseModule {
         _checkRole(ENABLE_TOP_UP_ALLOCATION_ROLE);
         _onlyExistingNodeOperator(nodeOperatorId);
         TopUpAllocationLib.setState(nodeOperatorId, true);
+        _syncTopUpCapacity(nodeOperatorId);
         emit TopUpAllocationEnabled(nodeOperatorId);
     }
 
@@ -80,6 +87,7 @@ contract CuratedModule is ICuratedModule, BaseModule {
             revert SenderIsNotEligible();
         }
         TopUpAllocationLib.setState(nodeOperatorId, false);
+        _syncTopUpCapacity(nodeOperatorId);
         emit TopUpAllocationDisabled(nodeOperatorId);
     }
 
@@ -127,6 +135,8 @@ contract CuratedModule is ICuratedModule, BaseModule {
             uint32 depositableValidatorsCount = no.depositableValidatorsCount - uint32(allocation);
             no.depositableValidatorsCount = depositableValidatorsCount;
             emit DepositableSigningKeysCountChanged(operatorId, depositableValidatorsCount);
+
+            _syncTopUpCapacity(operatorId);
         }
         unchecked {
             // `allocated` is capped by _depositableValidatorsCount which is uint64.
@@ -193,6 +203,7 @@ contract CuratedModule is ICuratedModule, BaseModule {
             currentBalanceWei: currentBalanceWei,
             balanceSlot: balanceSlot
         });
+        _syncTopUpCapacity(nodeOperatorId);
     }
 
     /// @inheritdoc ICuratedModule
@@ -215,6 +226,7 @@ contract CuratedModule is ICuratedModule, BaseModule {
             currentBalanceWei: currentBalanceWei,
             balanceSlot: balanceSlot
         });
+        _syncTopUpCapacity(nodeOperatorId);
     }
 
     /// @inheritdoc ICuratedModule
@@ -272,6 +284,24 @@ contract CuratedModule is ICuratedModule, BaseModule {
     function getNodeOperatorTopUpCapacity(uint256 nodeOperatorId) external view returns (uint256) {
         _requireDepositInfoUpToDate();
         return CuratedDepositAllocator.getOperatorTopUpCapacity(_baseStorage(), nodeOperatorId);
+    }
+
+    /// @inheritdoc IStakingModuleV2
+    /// @dev A key takes top-ups in whole steps, so its capacity below one top-up step is counted here but never
+    ///      accepted. It is not rounded off: that needs rounded key balances, which the stake and the penalties
+    ///      are counted from. The remainder is gone once the key is reported at MAX_EFFECTIVE_BALANCE.
+    function getTopUpCapacity() external view returns (uint256) {
+        BaseModuleStorage storage $ = _baseStorage();
+        // Top-ups are not accepted until the deposit info is refreshed. Zero is returned instead of reverting,
+        // so the router tops up other modules; a revert would stop the top-ups to all of them.
+        if ($.upToDateOperatorDepositInfoCount != $.nodeOperatorsCount) return 0;
+        // The excluded capacity never exceeds the capacity of the module: it belongs to the Node Operators the
+        // top-up allocation skips, and is updated on every change of them.
+        return
+            StakeTracker.getModuleNonExitedKeysCount($) *
+            ValidatorBalanceLimits.MAX_EXTRA_BALANCE -
+            $.totalExtraStake -
+            ExcludedTopUpCapacity.total();
     }
 
     /// @inheritdoc ICuratedModule
@@ -352,6 +382,19 @@ contract CuratedModule is ICuratedModule, BaseModule {
             newCount: newCount,
             incrementNonceIfUpdated: incrementNonceIfUpdated
         });
+
+        // Changes of keys, limits and weight of the Node Operator end up here.
+        _syncTopUpCapacity(nodeOperatorId);
+    }
+
+    /// @dev Updates the excluded top-up capacity of the Node Operator. Has to be called on every change of its
+    ///      keys, balance, limits, weight or top-up allocation flag. Two things are picked up only by the next call:
+    ///      a capacity below the top-up step left by a top-up, and the end of a slashing settlement period.
+    function _syncTopUpCapacity(uint256 nodeOperatorId) internal {
+        ExcludedTopUpCapacity.set(
+            nodeOperatorId,
+            CuratedDepositAllocator.getOperatorExcludedTopUpCapacity(_baseStorage(), nodeOperatorId)
+        );
     }
 
     function _loadTopUpPublicKeys(

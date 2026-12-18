@@ -616,11 +616,6 @@ abstract contract BaseModule is
         return StakeTracker.getTotalModuleStake(_baseStorage());
     }
 
-    /// @inheritdoc IStakingModuleV2
-    function getTopUpCapacity() external view returns (uint256) {
-        return StakeTracker.getModuleNonExitedKeysCount(_baseStorage());
-    }
-
     /// @inheritdoc IBaseModule
     function getNodeOperatorDepositInfoToUpdateCount() external view returns (uint256 count) {
         BaseModuleStorage storage $ = _baseStorage();

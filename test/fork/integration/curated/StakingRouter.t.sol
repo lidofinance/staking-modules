@@ -207,6 +207,9 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "settlement period");
 
         vm.warp(module.getSlashingSettleDeadline(noId));
+        assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "deposit info is not updated");
+
+        module.updateDepositInfo(noId);
         assertEq(
             _topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP),
             CuratedDepositAllocator.TOP_UP_STEP,
