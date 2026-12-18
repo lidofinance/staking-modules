@@ -27,6 +27,8 @@ anvil_host := env_var_or_default("ANVIL_IP_ADDR", "127.0.0.1")
 anvil_port := env_var_or_default("ANVIL_PORT", "8545")
 anvil_rpc_url := "http://" + anvil_host + ":" + anvil_port
 disable_code_size_limit := if env("DISABLE_CODE_SIZE_LIMIT", "") != "" { "--disable-code-size-limit" } else { "" }
+# Same EVM rules as `evm_version` in foundry.toml.
+anvil_hardfork := "--hardfork amsterdam"
 local_artifacts_dir := "./artifacts/local" / chain
 votes_dir := env("VOTES_DIR", "./artifacts" / chain / "votes")
 
@@ -108,7 +110,7 @@ _fork-up:
     fi
 
     anvil -f "${rpc_url}" --host {{anvil_host}} --port {{anvil_port}} \
-        --config-out localhost.json {{disable_code_size_limit}} \
+        --config-out localhost.json {{anvil_hardfork}} {{disable_code_size_limit}} \
         --compute-units-per-second "${FOUNDRY_COMPUTE_UNITS_PER_SECOND}" \
         --retries "${ANVIL_FORK_RETRIES}" \
         --fork-retry-backoff "${ANVIL_FORK_RETRY_BACKOFF}" \
@@ -406,7 +408,7 @@ oz-upgrades:
 make-fork *args:
     @if nc -z -w 1 {{anvil_host}} {{anvil_port}} > /dev/null 2>&1; \
         then just _warn "anvil process is already running at {{anvil_rpc_url}}. Make sure it's connected to the right network and in the right state."; \
-        else exec anvil -f ${RPC_URL} --host {{anvil_host}} --port {{anvil_port}} --config-out localhost.json {{disable_code_size_limit}} --timeout 90000 {{args}}; \
+        else exec anvil -f ${RPC_URL} --host {{anvil_host}} --port {{anvil_port}} --config-out localhost.json {{anvil_hardfork}} {{disable_code_size_limit}} --timeout 90000 {{args}}; \
     fi
 
 kill-fork:
