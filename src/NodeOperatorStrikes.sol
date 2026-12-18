@@ -14,7 +14,7 @@ import { MAX_BP } from "./lib/Constants.sol";
 ///         removal is permissionless once a strike's lifetime elapses.
 contract NodeOperatorStrikes is INodeOperatorStrikes, StepwiseWeightBoost {
     struct OperatorStrikes {
-        /// @dev Monotonic strike ID counter; removed IDs are never reused.
+        /// @dev Monotonic strike ID counter.
         uint64 lastId;
         /// @dev IDs of non-removed strikes, used for enumeration, counting, and swap-pop removal.
         uint256[] activeIds;
@@ -85,7 +85,7 @@ contract NodeOperatorStrikes is INodeOperatorStrikes, StepwiseWeightBoost {
     function removeStrike(uint256 nodeOperatorId, uint256 strikeId) external onlyRole(STRIKES_COMMITTEE_ROLE) {
         OperatorStrikes storage rec = _storage().operatorStrikes[nodeOperatorId];
         uint256 previousCount = rec.activeIds.length;
-        _removeStrike(rec, _activeIndex(rec, strikeId), strikeId);
+        _removeStrike(rec, _activeIndex(rec, strikeId));
         emit StrikeRemoved(nodeOperatorId, strikeId);
 
         StepwiseWeightBoost._notifyMetaRegistryIfWeightChanged(nodeOperatorId, previousCount, previousCount - 1);
@@ -104,7 +104,7 @@ contract NodeOperatorStrikes is INodeOperatorStrikes, StepwiseWeightBoost {
             --i;
             uint256 strikeId = activeIds[i];
             if (rec.strikes[strikeId].expiry > block.timestamp) continue;
-            _removeStrike(rec, i, strikeId);
+            _removeStrike(rec, i);
             emit ExpiredStrikeRemoved(nodeOperatorId, strikeId);
             --maxCount;
         }
@@ -127,14 +127,19 @@ contract NodeOperatorStrikes is INodeOperatorStrikes, StepwiseWeightBoost {
     }
 
     /// @inheritdoc INodeOperatorStrikes
+    function getStrikesCount(uint256 nodeOperatorId) external view returns (uint256 count) {
+        return _storage().operatorStrikes[nodeOperatorId].lastId;
+    }
+
+    /// @inheritdoc INodeOperatorStrikes
     function getStrike(uint256 nodeOperatorId, uint256 strikeId) external view returns (Strike memory strike) {
         strike = _storage().operatorStrikes[nodeOperatorId].strikes[strikeId];
-        // expiry == 0 means removed or never issued.
+        // expiry == 0 means never issued.
         if (strike.expiry == 0) revert StrikeDoesNotExist();
     }
 
     /// @inheritdoc INodeOperatorStrikes
-    function getStrikes(uint256 nodeOperatorId) external view returns (Strike[] memory strikes) {
+    function getActiveStrikes(uint256 nodeOperatorId) external view returns (Strike[] memory strikes) {
         OperatorStrikes storage rec = _storage().operatorStrikes[nodeOperatorId];
         uint256[] storage activeIds = rec.activeIds;
         uint256 len = activeIds.length;
@@ -145,15 +150,14 @@ contract NodeOperatorStrikes is INodeOperatorStrikes, StepwiseWeightBoost {
         }
     }
 
-    /// @dev Swap-pops the id and deletes the record. Caller emits and refreshes the weight (once per batch).
-    function _removeStrike(OperatorStrikes storage rec, uint256 idx, uint256 strikeId) internal {
+    /// @dev Swap-pops the entry in activeIds. The record is kept.
+    function _removeStrike(OperatorStrikes storage rec, uint256 idx) internal {
         uint256[] storage activeIds = rec.activeIds;
         uint256 lastIdx = activeIds.length - 1;
         if (idx != lastIdx) {
             activeIds[idx] = activeIds[lastIdx];
         }
         activeIds.pop();
-        delete rec.strikes[strikeId];
     }
 
     /// @dev Index of `strikeId` in `activeIds`; reverts `StrikeDoesNotExist` if absent.

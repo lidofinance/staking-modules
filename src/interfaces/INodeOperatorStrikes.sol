@@ -14,7 +14,7 @@ struct StrikeInput {
 }
 
 /// @dev Stored strike record (kept in a mapping by id, so the struct can grow without migration).
-///      A live strike has `expiry != 0`; a removed or never-issued one reads as zeroed.
+///      Removal keeps the record; a never-issued one reads as zeroed.
 struct Strike {
     uint64 id;
     uint64 expiry;
@@ -29,7 +29,7 @@ struct Strike {
 interface INodeOperatorStrikes is IStepwiseWeightBoost {
     event StrikeIssued(
         uint256 indexed nodeOperatorId,
-        uint256 indexed strikeId,
+        uint256 strikeId,
         bytes32 indexed category,
         uint256 expiry,
         string description
@@ -79,12 +79,18 @@ interface INodeOperatorStrikes is IStepwiseWeightBoost {
     /// @param nodeOperatorId ID of the Node Operator.
     function getActiveStrikesCount(uint256 nodeOperatorId) external view returns (uint256 count);
 
-    /// @notice Returns a single strike record. Reverts with `StrikeDoesNotExist` if removed or never issued.
+    /// @notice Number of strikes ever issued to a Node Operator, removed ones included. Strike IDs run
+    ///         from 1 to this number.
+    /// @param nodeOperatorId ID of the Node Operator.
+    function getStrikesCount(uint256 nodeOperatorId) external view returns (uint256 count);
+
+    /// @notice Returns a single strike record, whether active or removed. Reverts with `StrikeDoesNotExist`
+    ///         if never issued.
     /// @param nodeOperatorId ID of the Node Operator.
     /// @param strikeId ID of the strike.
     function getStrike(uint256 nodeOperatorId, uint256 strikeId) external view returns (Strike memory strike);
 
     /// @notice Returns all of a Node Operator's active (non-removed) strikes.
     /// @param nodeOperatorId ID of the Node Operator.
-    function getStrikes(uint256 nodeOperatorId) external view returns (Strike[] memory strikes);
+    function getActiveStrikes(uint256 nodeOperatorId) external view returns (Strike[] memory strikes);
 }
