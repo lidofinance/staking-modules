@@ -21,13 +21,13 @@ contract LidoGovernanceLockVault is ERC20LockVault, IAragonVotingLockVault, ISna
         address provider,
         address module,
         address votingContract,
-        address snapshotDelegation_
+        address snapshotDelegation
     ) ERC20LockVault(token, provider, module) {
         if (votingContract == address(0)) revert ZeroVotingContractAddress();
-        if (snapshotDelegation_ == address(0)) revert ZeroSnapshotDelegationAddress();
+        if (snapshotDelegation == address(0)) revert ZeroSnapshotDelegationAddress();
 
         VOTING_CONTRACT = votingContract;
-        SNAPSHOT_DELEGATION = snapshotDelegation_;
+        SNAPSHOT_DELEGATION = snapshotDelegation;
     }
 
     /// @inheritdoc IAragonVotingLockVault
