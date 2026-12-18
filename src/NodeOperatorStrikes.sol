@@ -92,19 +92,21 @@ contract NodeOperatorStrikes is INodeOperatorStrikes, StepwiseWeightBoost {
     }
 
     /// @inheritdoc INodeOperatorStrikes
-    function removeExpiredStrikes(uint256 nodeOperatorId) external {
+    function removeExpiredStrikes(uint256 nodeOperatorId, uint256 maxCount) external {
         OperatorStrikes storage rec = _storage().operatorStrikes[nodeOperatorId];
         uint256[] storage activeIds = rec.activeIds;
         uint256 previousCount = activeIds.length;
+        if (maxCount == 0) maxCount = previousCount;
 
         // Back-to-front so swap-pop never skips an id.
         uint256 i = activeIds.length;
-        while (i > 0) {
+        while (i > 0 && maxCount > 0) {
             --i;
             uint256 strikeId = activeIds[i];
             if (rec.strikes[strikeId].expiry > block.timestamp) continue;
             _removeStrike(rec, i, strikeId);
             emit ExpiredStrikeRemoved(nodeOperatorId, strikeId);
+            --maxCount;
         }
 
         StepwiseWeightBoost._notifyMetaRegistryIfWeightChanged(nodeOperatorId, previousCount, activeIds.length);

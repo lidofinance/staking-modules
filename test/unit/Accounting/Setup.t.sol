@@ -121,12 +121,4 @@ contract InitTest is BaseInitTest {
         vm.expectRevert(IAccounting.InvalidChargePenaltyRecipientAddress.selector);
         accounting.initialize(curve, admin, 8 weeks, address(stETH));
     }
-
-    function test_finalizeUpgradeV3() public {
-        _enableInitializers(address(accounting));
-
-        accounting.finalizeUpgradeV3();
-
-        assertEq(accounting.getInitializedVersion(), 3);
-    }
 }

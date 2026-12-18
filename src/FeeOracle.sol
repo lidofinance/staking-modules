@@ -53,14 +53,6 @@ contract FeeOracle is IFeeOracle, BaseOracle, PausableWithRoles, AssetRecoverer 
         }
     }
 
-    /// @dev This method is expected to be called only when the contract is upgraded from version 2 to version 3 for the existing version 2 deployment.
-    ///      If the version 3 contract is deployed from scratch, the `initialize` method should be used instead.
-    ///      To prevent possible frontrun this method should strictly be called in the same TX as the upgrade transaction and should not be called separately.
-    function finalizeUpgradeV3(uint256 consensusVersion) external {
-        _setConsensusVersion(consensusVersion);
-        _updateContractVersion(INITIALIZED_VERSION);
-    }
-
     /// @inheritdoc IFeeOracle
     function submitReportData(ReportData calldata data, uint256 contractVersion) external whenResumed {
         _checkMsgSenderIsAllowedToSubmitData();

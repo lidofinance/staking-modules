@@ -80,12 +80,6 @@ contract FeeDistributor is IFeeDistributor, Initializable, AccessControlEnumerab
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
     }
 
-    /// @dev This method is expected to be called only when the contract is upgraded from version 2 to version 3 for the existing
-    ///      version 2 deployment. If the version 3 contract is deployed from scratch, the `initialize` method should be used instead.
-    ///      To prevent possible frontrun this method should strictly be called in the same TX as the upgrade transaction and should not be called separately.
-    // solhint-disable-next-line no-empty-blocks
-    function finalizeUpgradeV3() external reinitializer(INITIALIZED_VERSION) {}
-
     /// @inheritdoc IFeeDistributor
     function setRebateRecipient(address _rebateRecipient) external onlyRole(DEFAULT_ADMIN_ROLE) {
         _setRebateRecipient(_rebateRecipient);

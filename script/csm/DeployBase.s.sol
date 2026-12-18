@@ -86,8 +86,6 @@ struct DeployParams {
     uint256 defaultLivenessThresholdBP;
     address penaltiesManager;
     // ICS VettedGate
-    // TODO: Legacy-only field. Kept only for SimulateVote.upgrade() END_REFERRAL_SEASON_ROLE revoke.
-    address identifiedCommunityStakersGateManager;
     uint256 identifiedCommunityStakersGateCurveId;
     string identifiedCommunityStakersGateName;
     bytes32 identifiedCommunityStakersGateTreeRoot;

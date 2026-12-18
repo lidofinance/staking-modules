@@ -18,16 +18,6 @@ import { CuratedIntegrationBase } from "../common/ModuleTypeBase.sol";
 import { StakingRouterIntegrationTestBase } from "../common/StakingRouter.t.sol";
 
 contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase, CuratedIntegrationBase {
-    /// @dev Mirrors the internal `CuratedModule.INITIALIZED_VERSION`.
-    uint64 internal constant CURATED_V2_VERSION = 2;
-
-    modifier whenUpgradedToV2() {
-        if (module.getInitializedVersion() < CURATED_V2_VERSION) {
-            vm.skip(true, "Curated v2 upgrade is not executed");
-        }
-        _;
-    }
-
     function setUp() public override {
         super.setUp();
 
@@ -92,7 +82,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         assertLt(actualDeposits, requestedDeposits);
     }
 
-    function test_allocateDeposits_returnsKeyAndAllocation() public whenUpgradedToV2 assertInvariants {
+    function test_allocateDeposits_returnsKeyAndAllocation() public assertInvariants {
         (uint256 noId, uint256 keyIndex, bytes memory pubkey) = integrationHelpers.getDepositableTopUpNodeOperator(
             nextAddress()
         );
@@ -115,7 +105,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         assertEq(curatedModule.getNodeOperatorBalance(noId) - operatorBalanceBefore, topUpLimit);
     }
 
-    function test_allocateDeposits_subEtherLimitDoesNotAllocate() public whenUpgradedToV2 assertInvariants {
+    function test_allocateDeposits_subEtherLimitDoesNotAllocate() public assertInvariants {
         (uint256 noId, uint256 keyIndex, ) = integrationHelpers.getDepositableTopUpNodeOperator(nextAddress());
 
         ICuratedModule curatedModule = ICuratedModule(address(module));
@@ -129,7 +119,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         assertEq(curatedModule.getNodeOperatorBalance(noId), operatorBalanceBefore);
     }
 
-    function test_allocateDeposits_repeatedZeroLimitsDoNotChangeNonce() public whenUpgradedToV2 assertInvariants {
+    function test_allocateDeposits_repeatedZeroLimitsDoNotChangeNonce() public assertInvariants {
         (uint256 noId, uint256 keyIndex, ) = integrationHelpers.getDepositableTopUpNodeOperator(nextAddress());
 
         uint256 nonce = stakingRouter.getStakingModuleNonce(moduleId);
@@ -144,7 +134,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         }
     }
 
-    function test_allocateDeposits_followsTopUpAllocationFlag() public whenUpgradedToV2 assertInvariants {
+    function test_allocateDeposits_followsTopUpAllocationFlag() public assertInvariants {
         (uint256 noId, address owner) = _addDepositedNodeOperator();
 
         // The first deposit leaves top-up allocation disabled.
@@ -169,12 +159,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         );
     }
 
-    function test_allocateDeposits_balanceProofRaisesAllocatedBalance()
-        public
-        whenUpgradedToV2
-        whenGloasVerifier
-        assertInvariants
-    {
+    function test_allocateDeposits_balanceProofRaisesAllocatedBalance() public whenGloasVerifier assertInvariants {
         (uint256 noId, ) = _addDepositedNodeOperator();
         _enableTopUpAllocation(noId);
         uint256 allocated = _topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP);
@@ -194,12 +179,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         );
     }
 
-    function test_allocateDeposits_slashedKeyIsNotAllocated()
-        public
-        whenUpgradedToV2
-        whenGloasVerifier
-        assertInvariants
-    {
+    function test_allocateDeposits_slashedKeyIsNotAllocated() public whenGloasVerifier assertInvariants {
         // The second key keeps the module eligible for a router allocation after the first key exits.
         uint256 noId = integrationHelpers.addDepositedNodeOperator(nextAddress(), 2);
         _enableTopUpAllocation(noId);
@@ -216,7 +196,6 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
 
     function test_allocateDeposits_slashedOperatorIsNotAllocatedUntilSettleDeadline()
         public
-        whenUpgradedToV2
         whenGloasVerifier
         assertInvariants
     {
@@ -238,12 +217,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         );
     }
 
-    function test_allocateDeposits_withdrawnKeyIsNotAllocated()
-        public
-        whenUpgradedToV2
-        whenGloasVerifier
-        assertInvariants
-    {
+    function test_allocateDeposits_withdrawnKeyIsNotAllocated() public whenGloasVerifier assertInvariants {
         uint256 noId = integrationHelpers.addDepositedNodeOperator(nextAddress(), 2);
         _enableTopUpAllocation(noId);
         assertEq(
@@ -258,7 +232,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "withdrawn");
     }
 
-    function test_allocateDeposits_revertsOnUndepositedKey() public whenUpgradedToV2 {
+    function test_allocateDeposits_revertsOnUndepositedKey() public {
         (uint256 noId, , ) = integrationHelpers.getDepositableTopUpNodeOperator(nextAddress());
         uint256 undepositedKeyIndex = module.getNodeOperator(noId).totalDepositedKeys;
 

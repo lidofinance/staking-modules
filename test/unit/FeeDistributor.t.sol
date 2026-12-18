@@ -151,22 +151,6 @@ contract FeeDistributorInitTest is FeeDistributorTestBase {
         vm.expectRevert(IFeeDistributor.InvalidRebateRecipientAddress.selector);
         proxy.setRebateRecipient(address(proxy));
     }
-
-    function test_finalizeUpgradeV3() public {
-        _enableInitializers(address(feeDistributor));
-
-        feeDistributor.finalizeUpgradeV3();
-
-        assertEq(feeDistributor.getInitializedVersion(), 3);
-    }
-
-    function test_finalizeUpgradeV3_RevertWhen_calledTwice() public {
-        _enableInitializers(address(feeDistributor));
-        feeDistributor.finalizeUpgradeV3();
-
-        vm.expectRevert(Initializable.InvalidInitialization.selector);
-        feeDistributor.finalizeUpgradeV3();
-    }
 }
 
 contract FeeDistributorTest is FeeDistributorTestBase {
