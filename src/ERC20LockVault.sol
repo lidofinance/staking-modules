@@ -10,14 +10,15 @@ import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.s
 import { IBaseModule } from "./interfaces/IBaseModule.sol";
 import { IERC20LockVault } from "./interfaces/IERC20LockVault.sol";
 
-/// @notice Minimal per-operator vault holding locked ERC20 tokens.
-contract ERC20LockVault is IERC20LockVault, Initializable {
+/// @notice Base of the per-operator vaults holding locked ERC20 tokens.
+abstract contract ERC20LockVault is IERC20LockVault, Initializable {
     using SafeERC20 for IERC20;
 
-    uint256 private _nodeOperatorId;
     address public immutable TOKEN;
     address public immutable PROVIDER;
     IBaseModule public immutable MODULE;
+
+    uint256 private _nodeOperatorId;
 
     constructor(address token, address provider, address module) {
         if (token == address(0)) revert ZeroTokenAddress();
@@ -39,8 +40,6 @@ contract ERC20LockVault is IERC20LockVault, Initializable {
     /// @inheritdoc IERC20LockVault
     function transferTokens(address receiver, uint256 amount) external {
         _onlyProvider();
-        if (receiver == address(0)) revert ZeroReceiverAddress();
-
         IERC20(TOKEN).safeTransfer(receiver, amount);
     }
 
@@ -49,7 +48,7 @@ contract ERC20LockVault is IERC20LockVault, Initializable {
         return _nodeOperatorId;
     }
 
-    function _onlyNodeOperatorOwner() internal view {
+    function _onlyVaultOwner() internal view {
         if (msg.sender != MODULE.getNodeOperatorOwner(_nodeOperatorId)) revert SenderIsNotNodeOperatorOwner();
     }
 

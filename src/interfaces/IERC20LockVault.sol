@@ -10,7 +10,6 @@ interface IERC20LockVault {
     error ZeroTokenAddress();
     error ZeroProviderAddress();
     error ZeroModuleAddress();
-    error ZeroReceiverAddress();
     error SenderIsNotProvider();
     error SenderIsNotNodeOperatorOwner();
 

@@ -371,7 +371,7 @@ contract LDOLockBoostProviderDeploymentTest is DeploymentBaseTest {
             "LDO lock vault impl voting"
         );
         assertEq(
-            ldoLockVaultImpl.snapshotDelegation(),
+            ldoLockVaultImpl.SNAPSHOT_DELEGATION(),
             deployParams.ldoLockBoostProviderConfig.snapshotDelegation,
             "LDO lock vault impl snapshot delegation"
         );
