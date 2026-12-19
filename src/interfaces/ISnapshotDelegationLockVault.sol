@@ -8,7 +8,7 @@ interface ISnapshotDelegationLockVault {
     error ZeroSnapshotDelegationAddress();
 
     /// @notice Snapshot delegation registry used by this vault.
-    function snapshotDelegation() external view returns (address);
+    function SNAPSHOT_DELEGATION() external view returns (address);
 
     /// @notice Assign a Snapshot delegate from the vault address for all spaces.
     /// @param snapshotDelegate Address to assign as delegate.

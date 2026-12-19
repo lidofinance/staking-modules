@@ -73,17 +73,8 @@ contract SnapshotDelegationMock {
     }
 }
 
-contract ERC20LockBoostProviderForTest is ERC20LockBoostProvider {
-    constructor(
-        address module,
-        address token,
-        address vaultBeacon,
-        uint256 minLockPeriod
-    ) ERC20LockBoostProvider(module, token, vaultBeacon, minLockPeriod) {}
-
-    function mock_withdraw(uint256 nodeOperatorId, uint256 amount, address receiver) external {
-        _withdraw(nodeOperatorId, amount, receiver);
-    }
+contract ERC20LockVaultForTest is ERC20LockVault {
+    constructor(address token, address provider, address module) ERC20LockVault(token, provider, module) {}
 }
 
 contract ERC20LockBoostProviderBaseTest is Test, Utilities, Fixtures {
@@ -453,16 +444,19 @@ contract ERC20LockBoostProviderLockTest is ERC20LockBoostProviderBaseTest {
         vm.warp(nowTs);
 
         _mintAndApprove(amount);
+        address vault = vm.computeCreateAddress(address(provider), vm.getNonce(address(provider)));
+        vm.expectEmit(address(provider));
+        emit IERC20LockBoostProvider.VaultCreated(NODE_OPERATOR_ID, vault);
         vm.expectEmit(address(provider));
         emit IERC20LockBoostProvider.TokensLocked(NODE_OPERATOR_ID, amount, nowTs + LOCK_PERIOD);
         vm.prank(nodeOperatorOwner);
         provider.lock(NODE_OPERATOR_ID, amount);
 
         IERC20LockBoostProvider.OperatorLock memory lockInfo = provider.getLock(NODE_OPERATOR_ID);
-        assertTrue(lockInfo.vault != address(0));
+        assertEq(lockInfo.vault, vault);
         assertEq(provider.getVault(NODE_OPERATOR_ID), lockInfo.vault);
         assertEq(LidoGovernanceLockVault(lockInfo.vault).VOTING_CONTRACT(), address(voting));
-        assertEq(LidoGovernanceLockVault(lockInfo.vault).snapshotDelegation(), address(snapshotDelegation));
+        assertEq(LidoGovernanceLockVault(lockInfo.vault).SNAPSHOT_DELEGATION(), address(snapshotDelegation));
         assertEq(lockInfo.amount, amount);
         assertEq(lockInfo.lockUntil, nowTs + LOCK_PERIOD);
         assertEq(token.balanceOf(lockInfo.vault), amount);
@@ -564,7 +558,7 @@ contract ERC20LockBoostProviderWithdrawTest is ERC20LockBoostProviderBaseTest {
 
         vm.warp(lockInfo.lockUntil);
         vm.expectEmit(address(provider));
-        emit IERC20LockBoostProvider.TokensWithdrawn(NODE_OPERATOR_ID, receiver, 60 ether, 140 ether);
+        emit IERC20LockBoostProvider.TokensWithdrawn(NODE_OPERATOR_ID, receiver, 60 ether);
         vm.prank(nodeOperatorOwner);
         provider.withdraw(NODE_OPERATOR_ID, 60 ether, receiver);
 
@@ -701,7 +695,7 @@ contract ERC20LockBoostProviderWithdrawTest is ERC20LockBoostProviderBaseTest {
 
         vm.startPrank(nodeOperatorOwner);
 
-        vm.expectRevert(IERC20LockVault.ZeroReceiverAddress.selector);
+        vm.expectRevert(IERC20LockBoostProvider.ZeroReceiverAddress.selector);
         provider.withdraw(NODE_OPERATOR_ID, 1 ether, address(0));
 
         vm.expectRevert(IERC20LockBoostProvider.InvalidAmount.selector);
@@ -717,18 +711,6 @@ contract ERC20LockBoostProviderWithdrawTest is ERC20LockBoostProviderBaseTest {
         vm.prank(nodeOperatorOwner);
         vm.expectRevert(IERC20LockBoostProvider.NoTokensLocked.selector);
         provider.withdraw(NODE_OPERATOR_ID, 1 ether, receiver);
-    }
-
-    function test_withdraw_InternalGuardRevertWhen_NoTokensLocked() public {
-        ERC20LockBoostProviderForTest p = new ERC20LockBoostProviderForTest(
-            address(module),
-            address(token),
-            address(vaultBeacon),
-            MIN_LOCK_PERIOD
-        );
-
-        vm.expectRevert(IERC20LockBoostProvider.NoTokensLocked.selector);
-        p.mock_withdraw(NODE_OPERATOR_ID, 1 ether, receiver);
     }
 }
 
@@ -871,7 +853,7 @@ contract ERC20LockVaultTest is Test, Utilities {
         stranger = nextAddress("STRANGER");
 
         token = new ERC20Testable();
-        vaultImpl = new ERC20LockVault(address(token), provider, module);
+        vaultImpl = new ERC20LockVaultForTest(address(token), provider, module);
         vaultBeacon = new UpgradeableBeacon(address(vaultImpl), admin);
         vault = ERC20LockVault(
             address(
@@ -892,13 +874,13 @@ contract ERC20LockVaultTest is Test, Utilities {
 
     function test_constructor_RevertWhen_ZeroAddresses() public {
         vm.expectRevert(IERC20LockVault.ZeroTokenAddress.selector);
-        new ERC20LockVault(address(0), provider, module);
+        new ERC20LockVaultForTest(address(0), provider, module);
 
         vm.expectRevert(IERC20LockVault.ZeroProviderAddress.selector);
-        new ERC20LockVault(address(token), address(0), module);
+        new ERC20LockVaultForTest(address(token), address(0), module);
 
         vm.expectRevert(IERC20LockVault.ZeroModuleAddress.selector);
-        new ERC20LockVault(address(token), provider, address(0));
+        new ERC20LockVaultForTest(address(token), provider, address(0));
     }
 
     function test_initialize_RevertWhen_DoubleCall() public {
@@ -915,16 +897,12 @@ contract ERC20LockVaultTest is Test, Utilities {
         assertEq(token.balanceOf(receiver), 1 ether);
     }
 
-    function test_transferTokens_RevertWhen_InvalidCallerOrReceiver() public {
+    function test_transferTokens_RevertWhen_NotProvider() public {
         token.mint(address(vault), 1 ether);
 
         vm.prank(stranger);
         vm.expectRevert(IERC20LockVault.SenderIsNotProvider.selector);
         vault.transferTokens(receiver, 1 ether);
-
-        vm.prank(provider);
-        vm.expectRevert(IERC20LockVault.ZeroReceiverAddress.selector);
-        vault.transferTokens(address(0), 1 ether);
     }
 }
 
@@ -991,7 +969,6 @@ contract LidoGovernanceLockVaultTest is Test, Utilities {
         assertEq(address(vault.MODULE()), address(module));
         assertEq(vault.VOTING_CONTRACT(), address(voting));
         assertEq(vault.SNAPSHOT_DELEGATION(), address(snapshotDelegation));
-        assertEq(vault.snapshotDelegation(), address(snapshotDelegation));
     }
 
     function test_constructor_RevertWhen_ZeroGovernanceAddresses() public {
@@ -1046,7 +1023,7 @@ contract LidoGovernanceLockVaultTest is Test, Utilities {
         vm.prank(nodeOperatorOwner);
         vault.assignSnapshotDelegate(snapshotDelegate);
 
-        assertEq(vault.snapshotDelegation(), address(newSnapshotDelegation));
+        assertEq(vault.SNAPSHOT_DELEGATION(), address(newSnapshotDelegation));
         assertEq(snapshotDelegation.delegateOf(address(vault), SNAPSHOT_ALL_SPACES), address(0));
         assertEq(newSnapshotDelegation.delegateOf(address(vault), SNAPSHOT_ALL_SPACES), snapshotDelegate);
     }
