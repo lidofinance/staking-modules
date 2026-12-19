@@ -394,7 +394,7 @@ abstract contract DeployBase is Script {
                     provider: address(ldoLockBoostProvider),
                     module: address(curatedModule),
                     votingContract: ldoConfig.votingContract,
-                    snapshotDelegation_: ldoConfig.snapshotDelegation
+                    snapshotDelegation: ldoConfig.snapshotDelegation
                 });
                 ldoLockVaultBeacon = new UpgradeableBeacon(address(ldoLockVaultImpl), deployer);
 

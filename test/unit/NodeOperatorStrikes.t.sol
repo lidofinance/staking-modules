@@ -78,9 +78,12 @@ contract NodeOperatorStrikesBaseTest is Test, Utilities, Fixtures, CuratedProvid
         strikeId = strikes.issueStrike(_input(nodeOperatorId, CATEGORY, LIFETIME));
     }
 
-    function _expectNoStrike(uint256 nodeOperatorId, uint256 strikeId) internal {
-        vm.expectRevert(INodeOperatorStrikes.StrikeDoesNotExist.selector);
-        strikes.getStrike(nodeOperatorId, strikeId);
+    function _isActive(uint256 nodeOperatorId, uint256 strikeId) internal view returns (bool) {
+        Strike[] memory active = strikes.getActiveStrikes(nodeOperatorId);
+        for (uint256 i; i < active.length; ++i) {
+            if (active[i].id == strikeId) return true;
+        }
+        return false;
     }
 }
 
@@ -289,7 +292,7 @@ contract NodeOperatorStrikesRemoveTest is NodeOperatorStrikesBaseTest {
         strikes.removeStrike(NO_ID, id);
 
         assertEq(strikes.getActiveStrikesCount(NO_ID), 1);
-        _expectNoStrike(NO_ID, id); // removed
+        assertFalse(_isActive(NO_ID, id));
         assertEq(metaRegistryMock.notifyWeightBoostChangedCallCount(), refreshesBefore + 1);
     }
 
@@ -353,15 +356,12 @@ contract NodeOperatorStrikesRemoveTest is NodeOperatorStrikesBaseTest {
         vm.warp(block.timestamp + LIFETIME);
         assertEq(strikes.getActiveStrikesCount(NO_ID), 4);
 
-        // Gap at id 2 reverts; all others are individually reachable.
-        assertEq(strikes.getStrike(NO_ID, 1).id, 1);
-        _expectNoStrike(NO_ID, 2); // gap
-        assertEq(strikes.getStrike(NO_ID, 3).id, 3);
-        assertEq(strikes.getStrike(NO_ID, 4).id, 4);
-        assertEq(strikes.getStrike(NO_ID, 5).id, 5);
+        // Every issued strike stays reachable by id, the removed one included.
+        assertEq(strikes.getStrikesCount(NO_ID), 5);
+        for (uint256 id = 1; id <= 5; ++id) assertEq(strikes.getStrike(NO_ID, id).id, id);
 
         // Sum of active ids is a duplicate-free witness.
-        Strike[] memory active = strikes.getStrikes(NO_ID);
+        Strike[] memory active = strikes.getActiveStrikes(NO_ID);
         assertEq(active.length, 4);
         uint256 idSum;
         for (uint256 i; i < active.length; ++i) idSum += active[i].id;
@@ -377,17 +377,17 @@ contract NodeOperatorStrikesRemoveTest is NodeOperatorStrikesBaseTest {
         vm.prank(committee);
         strikes.removeStrike(NO_ID, 1);
 
-        // The swapped strike must still resolve by its id and stay removable.
+        // The swapped strike must stay active and removable by its id.
         assertEq(strikes.getActiveStrikesCount(NO_ID), 2);
-        assertEq(strikes.getStrike(NO_ID, id3).id, id3);
-        assertEq(strikes.getStrike(NO_ID, id2).id, id2);
+        assertTrue(_isActive(NO_ID, id3));
+        assertTrue(_isActive(NO_ID, id2));
 
         vm.prank(committee);
         strikes.removeStrike(NO_ID, id3);
 
         assertEq(strikes.getActiveStrikesCount(NO_ID), 1);
-        assertEq(strikes.getStrike(NO_ID, id2).id, id2);
-        _expectNoStrike(NO_ID, id3); // removed
+        assertTrue(_isActive(NO_ID, id2));
+        assertFalse(_isActive(NO_ID, id3));
     }
 }
 
@@ -416,9 +416,9 @@ contract NodeOperatorStrikesRemoveExpiredTest is NodeOperatorStrikesBaseTest {
         strikes.removeExpiredStrikes(NO_ID, 2);
 
         assertEq(strikes.getActiveStrikesCount(NO_ID), 1);
-        _expectNoStrike(NO_ID, 3);
-        _expectNoStrike(NO_ID, 2);
-        assertEq(strikes.getStrike(NO_ID, 1).id, 1);
+        assertFalse(_isActive(NO_ID, 3));
+        assertFalse(_isActive(NO_ID, 2));
+        assertTrue(_isActive(NO_ID, 1));
     }
 
     function test_removeExpiredStrikes_RepeatedCallsRemoveAll() public {
@@ -447,16 +447,16 @@ contract NodeOperatorStrikesRemoveExpiredTest is NodeOperatorStrikesBaseTest {
         strikes.removeExpiredStrikes(NO_ID, 1);
 
         assertEq(strikes.getActiveStrikesCount(NO_ID), 3);
-        _expectNoStrike(NO_ID, id3);
-        assertEq(strikes.getStrike(NO_ID, id1).id, id1);
+        assertFalse(_isActive(NO_ID, id3));
+        assertTrue(_isActive(NO_ID, id1));
 
         vm.prank(stranger);
         strikes.removeExpiredStrikes(NO_ID, 1);
 
         assertEq(strikes.getActiveStrikesCount(NO_ID), 2);
-        _expectNoStrike(NO_ID, id1);
-        assertEq(strikes.getStrike(NO_ID, id2).id, id2);
-        assertEq(strikes.getStrike(NO_ID, id4).id, id4);
+        assertFalse(_isActive(NO_ID, id1));
+        assertTrue(_isActive(NO_ID, id2));
+        assertTrue(_isActive(NO_ID, id4));
     }
 
     function test_removeExpiredStrikes_RefreshesOnlyWhenStepValueChanges() public {
@@ -491,13 +491,13 @@ contract NodeOperatorStrikesRemoveExpiredTest is NodeOperatorStrikesBaseTest {
         strikes.removeExpiredStrikes(NO_ID, 0);
 
         assertEq(strikes.getActiveStrikesCount(NO_ID), 3);
-        // Every survivor still resolves by its id (index stayed consistent through the shuffles).
-        assertEq(strikes.getStrike(NO_ID, id2).id, id2);
-        assertEq(strikes.getStrike(NO_ID, id4).id, id4);
-        assertEq(strikes.getStrike(NO_ID, id6).id, id6);
-        _expectNoStrike(NO_ID, 1);
-        _expectNoStrike(NO_ID, 3);
-        _expectNoStrike(NO_ID, 5);
+        // Every survivor stays active (index stayed consistent through the shuffles).
+        assertTrue(_isActive(NO_ID, id2));
+        assertTrue(_isActive(NO_ID, id4));
+        assertTrue(_isActive(NO_ID, id6));
+        assertFalse(_isActive(NO_ID, 1));
+        assertFalse(_isActive(NO_ID, 3));
+        assertFalse(_isActive(NO_ID, 5));
     }
 
     function test_removeExpiredStrikes_RemovesOnlyExpired() public {
@@ -514,10 +514,10 @@ contract NodeOperatorStrikesRemoveExpiredTest is NodeOperatorStrikesBaseTest {
         strikes.removeExpiredStrikes(NO_ID, 0);
 
         assertEq(strikes.getActiveStrikesCount(NO_ID), 2);
-        _expectNoStrike(NO_ID, id1);
-        _expectNoStrike(NO_ID, id3);
-        assertEq(strikes.getStrike(NO_ID, id2).id, id2);
-        assertEq(strikes.getStrike(NO_ID, id4).id, id4);
+        assertFalse(_isActive(NO_ID, id1));
+        assertFalse(_isActive(NO_ID, id3));
+        assertTrue(_isActive(NO_ID, id2));
+        assertTrue(_isActive(NO_ID, id4));
         assertEq(metaRegistryMock.notifyWeightBoostChangedCallCount(), refreshesBefore + 1); // refreshed once
     }
 
@@ -532,7 +532,7 @@ contract NodeOperatorStrikesRemoveExpiredTest is NodeOperatorStrikesBaseTest {
         vm.prank(committee);
         strikes.removeStrike(NO_ID, id2);
         assertEq(strikes.getActiveStrikesCount(NO_ID), 1);
-        assertEq(strikes.getStrike(NO_ID, id4).id, id4);
+        assertTrue(_isActive(NO_ID, id4));
     }
 
     function test_removeExpiredStrikes_AllExpired() public {
@@ -670,7 +670,7 @@ contract NodeOperatorStrikesWeightMultiplierTest is NodeOperatorStrikesBaseTest 
         assertEq(strikes.getWeightBoostMultiplierBP(NO_ID), 7_500);
     }
 
-    function test_getStrikes_ExcludesRemoved() public {
+    function test_getActiveStrikes_ExcludesRemoved() public {
         uint256 id1 = _issue(NO_ID);
         uint256 id2 = _issue(NO_ID);
         uint256 id3 = _issue(NO_ID);
@@ -679,13 +679,13 @@ contract NodeOperatorStrikesWeightMultiplierTest is NodeOperatorStrikesBaseTest 
         vm.prank(committee);
         strikes.removeStrike(NO_ID, id2);
 
-        Strike[] memory active = strikes.getStrikes(NO_ID);
+        Strike[] memory active = strikes.getActiveStrikes(NO_ID);
         assertEq(active.length, 2);
         assertEq(active[0].id, id1);
         assertEq(active[1].id, id3);
     }
 
-    function test_getStrikes() public {
+    function test_getActiveStrikes() public {
         uint256 t = block.timestamp;
         bytes32 catA = keccak256("late-attestations");
         bytes32 catB = keccak256("missed-proposal");
@@ -699,7 +699,7 @@ contract NodeOperatorStrikesWeightMultiplierTest is NodeOperatorStrikesBaseTest 
         );
         vm.stopPrank();
 
-        Strike[] memory active = strikes.getStrikes(NO_ID);
+        Strike[] memory active = strikes.getActiveStrikes(NO_ID);
         assertEq(active.length, 2);
 
         // Each record carries its own distinct fields.
@@ -712,5 +712,52 @@ contract NodeOperatorStrikesWeightMultiplierTest is NodeOperatorStrikesBaseTest 
         assertEq(active[1].category, catB);
         assertEq(uint256(active[1].expiry), t + LIFETIME * 2);
         assertEq(active[1].description, "second");
+    }
+
+    function test_getStrikesCount_CountsRemoved() public {
+        assertEq(strikes.getStrikesCount(NO_ID), 0);
+
+        uint256 id1 = _issue(NO_ID);
+        _issue(NO_ID);
+        _issue(NO_ID);
+        vm.prank(committee);
+        strikes.removeStrike(NO_ID, id1);
+
+        assertEq(strikes.getStrikesCount(NO_ID), 3);
+        assertEq(strikes.getActiveStrikesCount(NO_ID), 2);
+        assertEq(strikes.getStrikesCount(NO_ID + 1), 0);
+    }
+
+    function test_getStrike_RemovedStrikeStaysReadable() public {
+        uint256 expiry = block.timestamp + LIFETIME;
+        uint256 id1 = _issue(NO_ID);
+        uint256 id2 = _issue(NO_ID);
+
+        vm.prank(committee);
+        strikes.removeStrike(NO_ID, id1);
+        vm.warp(expiry);
+        strikes.removeExpiredStrikes(NO_ID, 0);
+        assertEq(strikes.getActiveStrikesCount(NO_ID), 0);
+
+        for (uint256 id = id1; id <= id2; ++id) {
+            Strike memory s = strikes.getStrike(NO_ID, id);
+            assertEq(s.id, id);
+            assertEq(s.expiry, expiry);
+            assertEq(s.category, CATEGORY);
+            assertEq(s.description, DESCRIPTION);
+        }
+    }
+
+    function test_getStrike_RevertWhen_NeverIssued() public {
+        uint256 id = _issue(NO_ID);
+
+        vm.expectRevert(INodeOperatorStrikes.StrikeDoesNotExist.selector);
+        strikes.getStrike(NO_ID, 0);
+
+        vm.expectRevert(INodeOperatorStrikes.StrikeDoesNotExist.selector);
+        strikes.getStrike(NO_ID, id + 1);
+
+        vm.expectRevert(INodeOperatorStrikes.StrikeDoesNotExist.selector);
+        strikes.getStrike(NO_ID + 1, id);
     }
 }
