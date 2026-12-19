@@ -9,6 +9,7 @@ import { StakeTracker } from "src/lib/StakeTracker.sol";
 import { KeyPointerLib } from "src/lib/KeyPointerLib.sol";
 import { TopUpAllocationLib } from "src/lib/TopUpAllocationLib.sol";
 import { ValidatorBalanceLimits } from "src/lib/ValidatorBalanceLimits.sol";
+import { CuratedDepositAllocator } from "src/lib/allocator/CuratedDepositAllocator.sol";
 import { CuratedModule } from "src/CuratedModule.sol";
 import { IBaseModule, NodeOperator, NodeOperatorManagementProperties, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
 import { IBondCurve } from "src/interfaces/IBondCurve.sol";
@@ -938,6 +939,16 @@ contract CuratedAllocateDeposits is CuratedCommon {
         assertEq(allocations[0], 2 ether);
     }
 
+    function test_allocateDeposits_operatorAtTargetLimitToppedUp() public assertInvariants {
+        uint256 noId = createNodeOperator(1);
+        module.obtainDepositData(1, "");
+        module.updateTargetValidatorsLimits(noId, 1, 1);
+
+        (, uint256[] memory allocations) = cm.allocateDeposits(4 ether, UintArr(0), UintArr(noId), UintArr(4 ether));
+
+        assertEq(allocations, UintArr(4 ether));
+    }
+
     function test_allocateDeposits_capacityCapsAllocation() public assertInvariants {
         uint256 noId = createNodeOperator(1);
         module.obtainDepositData(1, "");
@@ -1604,7 +1615,12 @@ contract CuratedAllocateDeposits is CuratedCommon {
         assertEq(allocations, UintArr(0));
         assertTrue(cm.isTopUpAllocationEnabled(slashedId));
 
+        // The end of the period takes effect with the next deposit info update of the node operator.
         vm.warp(deadline);
+        (, allocations) = cm.allocateDeposits(8 ether, UintArr(1), UintArr(slashedId), UintArr(8 ether));
+        assertEq(allocations, UintArr(0));
+
+        module.updateDepositInfo(slashedId);
         (, allocations) = cm.allocateDeposits(8 ether, UintArr(1), UintArr(slashedId), UintArr(8 ether));
         assertEq(allocations, UintArr(8 ether));
     }
@@ -1645,6 +1661,7 @@ contract CuratedAllocateDeposits is CuratedCommon {
         assertEq(allocations, UintArr(6 ether));
 
         vm.warp(module.getSlashingSettleDeadline(slashedId));
+        module.updateDepositInfo(slashedId);
         (, ids, amounts) = cm.getDepositsAllocation(12 ether);
         assertEq(ids, UintArr(slashedId, thirdId));
         assertEq(amounts, UintArr(6 ether, 6 ether));
@@ -2022,6 +2039,9 @@ contract CuratedGetNodeOperatorTopUpCapacity is CuratedCommon {
         _assertCapacity(noId, 0);
 
         vm.warp(deadline);
+        _assertCapacity(noId, 0);
+
+        module.updateDepositInfo(noId);
         _assertCapacity(noId, ValidatorBalanceLimits.MAX_EXTRA_BALANCE);
     }
 
@@ -2067,6 +2087,230 @@ contract CuratedGetNodeOperatorTopUpCapacity is CuratedCommon {
         assertEq(cm.getNodeOperatorTopUpCapacity(noId), expected, "capacity");
         (uint256 allocated, , ) = cm.getDepositsAllocation(type(uint128).max);
         assertEq(allocated, expected, "allocated");
+    }
+}
+
+contract CuratedGetTopUpCapacity is CuratedCommon {
+    uint256 internal constant KEY_CAPACITY = ValidatorBalanceLimits.MAX_EXTRA_BALANCE;
+    // The position of `ExcludedTopUpCapacity.Storage`: the mapping by node operator, then the total.
+    uint256 internal constant EXCLUDED_POSITION = uint256(keccak256("lido.CuratedModule.excludedTopUpCapacity"));
+
+    function test_getTopUpCapacity_seedDeposit() public assertInvariants {
+        uint256 noId = createNodeOperator(3);
+        cm.enableTopUpAllocation(noId);
+        _assertCapacity(0);
+
+        module.obtainDepositData(2, "");
+        _assertCapacity(2 * KEY_CAPACITY);
+    }
+
+    function test_getTopUpCapacity_topUp() public assertInvariants {
+        uint256 noId = _createDepositedOperator(2);
+
+        cm.allocateDeposits(6 ether, UintArr(0, 1), UintArr(noId, noId), UintArr(4 ether, 2 ether));
+        _assertCapacity(2 * KEY_CAPACITY - 6 ether);
+    }
+
+    function test_getTopUpCapacity_balanceSync() public assertInvariants {
+        uint256 noId = _createDepositedOperator(1);
+
+        cm.syncValidatorBalance(noId, 0, 35 ether, 10);
+        // The capacity is not rounded to the top-up step.
+        _assertCapacity(KEY_CAPACITY - 3 ether);
+    }
+
+    function test_getTopUpCapacity_belowTopUpStep() public assertInvariants {
+        uint256 noId = _createDepositedOperator(1);
+
+        cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - 1 ether, 10);
+        _assertCapacity(0);
+    }
+
+    function test_getTopUpCapacity_belowTopUpStepAfterTopUp() public assertInvariants {
+        uint256 noId = _createDepositedOperator(2);
+        cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - 2.9 ether, 10);
+        cm.syncValidatorBalance(noId, 1, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - 0.9 ether, 10);
+        _assertCapacity(3.8 ether);
+
+        // A top-up leaves a capacity below the top-up step, which stays until the next update of the node operator.
+        cm.allocateDeposits(2 ether, UintArr(0), UintArr(noId), UintArr(2 ether));
+        _assertCapacity(1.8 ether);
+
+        // A balance report is such an update.
+        cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE, 11);
+        _assertCapacity(0);
+    }
+
+    function test_getTopUpCapacity_partialWithdrawal() public assertInvariants {
+        uint256 noId = _createDepositedOperator(1);
+        cm.syncValidatorBalance(noId, 0, 64 ether, 10);
+
+        cm.reportPartialWithdrawal(noId, 0, 1, 11, 40 ether, 11);
+        _assertCapacity(KEY_CAPACITY - 8 ether);
+    }
+
+    function test_getTopUpCapacity_validatorExited() public assertInvariants {
+        uint256 noId = _createDepositedOperator(2);
+
+        module.reportValidatorExited(noId, 0);
+        _assertCapacity(KEY_CAPACITY);
+    }
+
+    function test_getTopUpCapacity_validatorWithdrawn() public assertInvariants {
+        uint256 noId = _createDepositedOperator(2);
+
+        withdrawKey(noId, 0);
+        _assertCapacity(KEY_CAPACITY);
+    }
+
+    function test_getTopUpCapacity_slashingSettlementPeriod() public assertInvariants {
+        uint256 noId = _createDepositedOperator(2);
+
+        module.reportValidatorSlashing(noId, 0, 1 days);
+        _assertCapacity(0);
+
+        // The end of the period is picked up by the next update of the node operator.
+        vm.warp(module.getSlashingSettleDeadline(noId));
+        _assertCapacity(0);
+
+        module.updateDepositInfo(noId);
+        _assertCapacity(KEY_CAPACITY);
+    }
+
+    function test_getTopUpCapacity_topUpAfterSlashingSettlementPeriod() public assertInvariants {
+        uint256 noId = _createDepositedOperator(2);
+        module.reportValidatorSlashing(noId, 0, 1 days);
+        vm.warp(module.getSlashingSettleDeadline(noId));
+
+        // The node operator stays skipped until its next update.
+        (, uint256[] memory allocations) = cm.allocateDeposits(4 ether, UintArr(1), UintArr(noId), UintArr(4 ether));
+        assertEq(allocations, UintArr(0));
+        _assertCapacity(0);
+
+        module.updateDepositInfo(noId);
+        (, allocations) = cm.allocateDeposits(4 ether, UintArr(1), UintArr(noId), UintArr(4 ether));
+        assertEq(allocations, UintArr(4 ether));
+        _assertCapacity(KEY_CAPACITY - 4 ether);
+    }
+
+    function test_getTopUpCapacity_topUpAllocationDisabled() public assertInvariants {
+        uint256 firstId = _createDepositedOperator(1);
+        uint256 secondId = _createDepositedOperator(2);
+        _assertCapacity(3 * KEY_CAPACITY);
+
+        vm.prank(nodeOperator);
+        cm.disableTopUpAllocation(secondId);
+        _assertCapacity(KEY_CAPACITY);
+
+        vm.prank(nodeOperator);
+        cm.disableTopUpAllocation(firstId);
+        _assertCapacity(0);
+
+        cm.enableTopUpAllocation(secondId);
+        _assertCapacity(2 * KEY_CAPACITY);
+    }
+
+    function test_getTopUpCapacity_targetLimit() public assertInvariants {
+        uint256 noId = _createDepositedOperator(2);
+
+        // The limit is below the keys of the node operator.
+        module.updateTargetValidatorsLimits(noId, 1, 1);
+        _assertCapacity(0);
+
+        module.updateTargetValidatorsLimits(noId, 1, 2);
+        _assertCapacity(2 * KEY_CAPACITY);
+    }
+
+    function test_getTopUpCapacity_exitToTargetLimit() public assertInvariants {
+        uint256 noId = _createDepositedOperator(2);
+        module.updateTargetValidatorsLimits(noId, 1, 1);
+        _assertCapacity(0);
+
+        module.reportValidatorExited(noId, 0);
+        _assertCapacity(KEY_CAPACITY);
+    }
+
+    function test_getTopUpCapacity_zeroWeight() public assertInvariants {
+        uint256 noId = _createDepositedOperator(1);
+
+        _mockOperatorWeight(noId, 0);
+        vm.prank(address(metaRegistry));
+        cm.notifyNodeOperatorWeightChange(noId, DEFAULT_OPERATOR_WEIGHT, 0);
+        _assertCapacity(0);
+
+        _mockOperatorWeight(noId, DEFAULT_OPERATOR_WEIGHT);
+        vm.prank(address(metaRegistry));
+        cm.notifyNodeOperatorWeightChange(noId, 0, DEFAULT_OPERATOR_WEIGHT);
+        _assertCapacity(KEY_CAPACITY);
+    }
+
+    function test_getTopUpCapacity_weightChangeWithoutExternalStake() public assertInvariants {
+        uint256 noId = _createDepositedOperator(1);
+        bytes memory weightCall = abi.encodeWithSelector(IMetaRegistry.getNodeOperatorWeight.selector, noId);
+
+        // The external stake is not available while MetaRegistry updates a group.
+        _mockOperatorWeight(noId, 0);
+        vm.mockCallRevert(
+            address(metaRegistry),
+            abi.encodeWithSelector(IMetaRegistry.getNodeOperatorWeightAndExternalStake.selector, noId),
+            ""
+        );
+        vm.prank(address(metaRegistry));
+        cm.notifyNodeOperatorWeightChange(noId, DEFAULT_OPERATOR_WEIGHT, 0);
+        assertEq(cm.getTopUpCapacity(), 0);
+
+        vm.mockCall(address(metaRegistry), weightCall, abi.encode(DEFAULT_OPERATOR_WEIGHT));
+        vm.prank(address(metaRegistry));
+        cm.notifyNodeOperatorWeightChange(noId, 0, DEFAULT_OPERATOR_WEIGHT);
+        assertEq(cm.getTopUpCapacity(), KEY_CAPACITY);
+
+        _mockOperatorWeight(noId, DEFAULT_OPERATOR_WEIGHT);
+    }
+
+    function test_getTopUpCapacity_depositInfoIsNotUpToDate() public assertInvariants {
+        _createDepositedOperator(1);
+
+        vm.prank(address(accounting));
+        module.requestFullDepositInfoUpdate();
+        assertEq(cm.getTopUpCapacity(), 0);
+
+        module.batchDepositInfoUpdate(1);
+        _assertCapacity(KEY_CAPACITY);
+    }
+
+    function test_finalizeUpgradeV3_excludesTopUpCapacity() public assertInvariants {
+        _createDepositedOperator(2);
+        uint256 secondId = _createDepositedOperator(1);
+        vm.prank(nodeOperator);
+        cm.disableTopUpAllocation(secondId);
+
+        // The previous version excluded no top-up capacity.
+        vm.store(address(cm), keccak256(abi.encode(secondId, EXCLUDED_POSITION)), bytes32(0));
+        vm.store(address(cm), bytes32(EXCLUDED_POSITION + 1), bytes32(0));
+        assertEq(cm.getTopUpCapacity(), 3 * KEY_CAPACITY);
+
+        vm.store(address(module), INITIALIZABLE_STORAGE, bytes32(uint256(module.getInitializedVersion() - 1)));
+        cm.finalizeUpgradeV3();
+        _assertCapacity(2 * KEY_CAPACITY);
+    }
+
+    function _createDepositedOperator(uint256 keysCount) internal returns (uint256 noId) {
+        noId = createNodeOperator(keysCount);
+        cm.enableTopUpAllocation(noId);
+        module.obtainDepositData(keysCount, "");
+    }
+
+    /// @dev The module capacity is the sum of the node operator capacities plus less than a top-up step for each.
+    function _assertCapacity(uint256 expected) internal view {
+        assertEq(cm.getTopUpCapacity(), expected, "capacity");
+
+        uint256 capacity;
+        uint256 count = module.getNodeOperatorsCount();
+        for (uint256 i; i < count; ++i) {
+            capacity += cm.getNodeOperatorTopUpCapacity(i);
+        }
+        assertGe(expected, capacity, "node operators capacity");
+        assertLe(expected - capacity, count * CuratedDepositAllocator.TOP_UP_STEP, "rounding");
     }
 }
 
@@ -3151,6 +3395,7 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
         // Slash key 0, leave key 1 intact.
         cm.reportValidatorSlashing(noId, 0, 0);
         vm.warp(cm.getSlashingSettleDeadline(noId));
+        cm.updateDepositInfo(noId);
 
         (, uint256[] memory allocations) = cm.allocateDeposits({
             maxDepositAmount: 10 ether,

@@ -633,6 +633,34 @@ contract CSMTopUpQueue is CSMCommon {
         assertFalse(_getTopUpQueueActive());
     }
 
+    function test_getTopUpCapacity() public assertInvariants {
+        uint256 noId = createNodeOperator(2);
+        csm.obtainDepositData(2, "");
+        assertEq(csm.getTopUpCapacity(), 2 * ValidatorBalanceLimits.MAX_EXTRA_BALANCE);
+
+        // The key gets less than its limit and stays in the queue.
+        csm.allocateDeposits(4 ether, UintArr(0), UintArr(noId), UintArr(6 ether));
+        assertEq(csm.getTopUpCapacity(), 2 * ValidatorBalanceLimits.MAX_EXTRA_BALANCE - 4 ether);
+
+        csm.reportValidatorExited(noId, 0);
+        assertEq(csm.getTopUpCapacity(), ValidatorBalanceLimits.MAX_EXTRA_BALANCE);
+    }
+
+    function test_getTopUpCapacity_boundByQueue() public assertInvariants {
+        uint256 noId = createNodeOperator(3);
+        csm.obtainDepositData(3, "");
+        assertEq(csm.getTopUpCapacity(), 3 * ValidatorBalanceLimits.MAX_EXTRA_BALANCE);
+
+        // The first key gets all of its limit and leaves the queue.
+        csm.allocateDeposits(6 ether, UintArr(0), UintArr(noId), UintArr(6 ether));
+        assertEq(_getTopUpQueueLength(), 2);
+        assertEq(csm.getTopUpCapacity(), 2 * ValidatorBalanceLimits.MAX_EXTRA_BALANCE);
+
+        csm.allocateDeposits(12 ether, UintArr(1, 2), UintArr(noId, noId), UintArr(6 ether, 6 ether));
+        assertEq(_getTopUpQueueLength(), 0);
+        assertEq(csm.getTopUpCapacity(), 0);
+    }
+
     function test_newDepositsScheduleTopUps() public {
         createNodeOperator(2);
         createNodeOperator(2);

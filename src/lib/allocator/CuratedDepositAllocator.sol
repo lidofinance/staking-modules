@@ -11,6 +11,7 @@ import { ModuleLinearStorage } from "../../abstract/ModuleLinearStorage.sol";
 import { AllocationState, DepositAllocatorGreedy } from "./DepositAllocatorGreedy.sol";
 import { TransientUintUintMap, TransientUintUintMapLib } from "../TransientUintUintMapLib.sol";
 import { ValidatorBalanceLimits } from "../ValidatorBalanceLimits.sol";
+import { ExcludedTopUpCapacity } from "../ExcludedTopUpCapacity.sol";
 import { NodeOperatorOps } from "../NodeOperatorOps.sol";
 import { StakeTracker } from "../StakeTracker.sol";
 import { TopUpAllocationLib } from "../TopUpAllocationLib.sol";
@@ -303,14 +304,13 @@ library CuratedDepositAllocator {
         IMetaRegistry metaRegistry,
         uint256 operatorId
     ) private view returns (uint256 capacity, uint256 weight, uint256 currentStake) {
-        if (!TopUpAllocationLib.isEnabled(operatorId)) return (0, 0, 0);
-        if (block.timestamp < $.slashingSettleDeadline[operatorId]) return (0, 0, 0);
-
-        NodeOperator storage no = $.nodeOperators[operatorId];
-        if (NodeOperatorOps.isTargetLimitExceeded(no)) return (0, 0, 0);
+        // A skipped operator gets nothing: any restriction takes out all of its capacity, not a part of it, see
+        // `getOperatorExcludedTopUpCapacity`. After a slashing settlement period, the operator stays skipped until
+        // its next update.
+        if (ExcludedTopUpCapacity.get(operatorId) != 0) return (0, 0, 0);
 
         uint256 balance = StakeTracker.getOperatorBalance($, operatorId);
-        capacity = quantizeForTopUp(_topUpHeadroomWei(no, balance));
+        capacity = quantizeForTopUp(_topUpHeadroomWei($.nodeOperators[operatorId], balance));
         if (capacity == 0) return (0, 0, 0);
 
         uint256 externalStake;
@@ -436,6 +436,33 @@ library CuratedDepositAllocator {
         uint256 operatorId
     ) external view returns (uint256 capacity) {
         (capacity, , ) = _topUpCandidate($, ICuratedModule(address(this)).META_REGISTRY(), operatorId);
+    }
+
+    /// @notice Returns the top-up capacity of an operator skipped by the top-up allocation, zero otherwise.
+    /// @dev An operator is skipped when:
+    ///         - its capacity is below TOP_UP_STEP
+    ///         - its top-up allocation is disabled
+    ///         - its slashing settlement period has not passed
+    ///         - its explicit target limit is exceeded
+    ///         - its weight is zero
+    /// @param $ Base module storage pointer.
+    /// @param operatorId Operator id.
+    /// @return excluded Capacity in wei.
+    function getOperatorExcludedTopUpCapacity(
+        ModuleLinearStorage.BaseModuleStorage storage $,
+        uint256 operatorId
+    ) external view returns (uint256 excluded) {
+        NodeOperator storage no = $.nodeOperators[operatorId];
+        excluded = _topUpHeadroomWei(no, StakeTracker.getOperatorBalance($, operatorId));
+
+        if (excluded < TOP_UP_STEP) return excluded;
+        if (!TopUpAllocationLib.isEnabled(operatorId)) return excluded;
+        if (block.timestamp < $.slashingSettleDeadline[operatorId]) return excluded;
+        if (NodeOperatorOps.isTargetLimitExceeded(no)) return excluded;
+        // The external stake is not needed, and it is not available while MetaRegistry updates a group.
+        if (ICuratedModule(address(this)).META_REGISTRY().getNodeOperatorWeight(operatorId) == 0) return excluded;
+
+        return 0;
     }
 
     /// @dev Quantizes a value down to the nearest multiple of TOP_UP_STEP.
