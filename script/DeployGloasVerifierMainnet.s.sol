@@ -8,9 +8,8 @@ import { WCType } from "./utils/WithdrawalCredentials.sol";
 
 abstract contract DeployGloasVerifierMainnet is DeployGloasVerifierBase {
     constructor() DeployGloasVerifierBase("mainnet", 1) {
-        // TODO: set to GLOAS_FORK_EPOCH * 32 once the mainnet fork is scheduled
         // @see https://github.com/eth-clients/mainnet/blob/main/metadata/config.yaml
-        verifierGloasSlot = type(uint64).max;
+        verifierGloasSlot = 16179200;
 
         // Lido addresses
         config.lidoLocatorAddress = 0xC1d0b3DE6792Bf6b4b37EccdcC24e45978Cfd2Eb;
