@@ -68,7 +68,7 @@
     "hashConsensusQuorum": 6,
     "defaultAllowedExitDelay": 345600,
     "penaltiesManager": "0x4AF43Ee34a6fcD1fEcA1e1F832124C763561dA53",
-    "secondAdminAddress": "0x4AF43Ee34a6fcD1fEcA1e1F832124C763561dA53",
+    "secondAdminAddress": "0x39eA5eB5671E8629654659cf5fac094C91CEa8c1",
     "oracleReportEpochsPerFrame": 3150,
     "secondsPerSlot": 12,
     "capellaSlot": 0,

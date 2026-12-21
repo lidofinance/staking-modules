@@ -593,7 +593,7 @@
     "circuitBreaker": "0x44a5789dFeDa59cD176Ab5709ec2F4829dE4d555",
     "circuitBreakerPauser": "0x84DffcfB232594975C608DE92544Ff239a24c9E9",
     "resealManager": "0x05172CbCDb7307228F781436b327679e4DAE166B",
-    "secondAdminAddress": "0x4AF43Ee34a6fcD1fEcA1e1F832124C763561dA53"
+    "secondAdminAddress": "0x39eA5eB5671E8629654659cf5fac094C91CEa8c1"
   },
   "CuratedGateFactory": "0x0e26d2cC3f0c2A17D2D784068cAAD34206B6804D",
   "CuratedGateImpl": "0xA8347dD3fe2f0c8d100B7e224E2B243dF99bA941",

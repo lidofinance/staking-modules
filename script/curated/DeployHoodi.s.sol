@@ -195,7 +195,7 @@ contract DeployHoodi is DeployBase {
         // DG
         config.resealManager = 0x05172CbCDb7307228F781436b327679e4DAE166B;
 
-        config.secondAdminAddress = 0x4AF43Ee34a6fcD1fEcA1e1F832124C763561dA53; // Dev team EOA
+        config.secondAdminAddress = 0x39eA5eB5671E8629654659cf5fac094C91CEa8c1; // Staking Modules Dev multisig
 
         // CurveMultiplier
         config.additionalBondRegistryConfig.curveMultiplierReductionCooldown = 7 days;
