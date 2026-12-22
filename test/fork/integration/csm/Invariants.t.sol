@@ -21,8 +21,16 @@ contract CommunityInvariantsCSM is CommunityInvariantsBase, CSMIntegrationBase {
         _checkCommonAccountingRoles();
 
         bytes32 setCurveRole = accounting.SET_BOND_CURVE_ROLE();
-        assertEq(accounting.getRoleMemberCount(setCurveRole), 3, "set bond curve");
-        assertTrue(accounting.hasRole(setCurveRole, deployParams.setResetBondCurveAddress), "set bond curve address");
+        assertEq(
+            accounting.getRoleMemberCount(setCurveRole),
+            deployParams.setResetBondCurveAddress == address(0) ? 2 : 3,
+            "set bond curve"
+        );
+        assertEq(
+            accounting.hasRole(setCurveRole, deployParams.setResetBondCurveAddress),
+            deployParams.setResetBondCurveAddress != address(0),
+            "set bond curve address"
+        );
         assertTrue(accounting.hasRole(setCurveRole, address(vettedGate)), "vetted gate set curve role");
         assertTrue(accounting.hasRole(setCurveRole, address(identifiedDVTClusterGate)), "IDVTC gate set curve role");
     }

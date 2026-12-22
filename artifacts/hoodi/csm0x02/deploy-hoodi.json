@@ -7,7 +7,7 @@
   "CircuitBreaker": "0x44a5789dFeDa59cD176Ab5709ec2F4829dE4d555",
   "DeployParams": {
     "aragonAgent": "0x0534aA41907c9631fae990960bCC72d75fA7cfeD",
-    "rewindTopUpQueueRoleHolder": "0x4AF43Ee34a6fcD1fEcA1e1F832124C763561dA53",
+    "rewindTopUpQueueRoleHolder": "0x0000000000000000000000000000000000000000",
     "defaultAttestationsWeight": 54,
     "circuitBreaker": "0x44a5789dFeDa59cD176Ab5709ec2F4829dE4d555",
     "defaultBlocksWeight": 8,
@@ -26,7 +26,7 @@
       "0x99B2B75F490fFC9A29E4E1f5987BE8e30E690aDF",
       "0x43C45C2455C49eed320F463fF4f1Ece3D2BF5aE2"
     ],
-    "generalDelayedPenaltyReporter": "0x4AF43Ee34a6fcD1fEcA1e1F832124C763561dA53",
+    "generalDelayedPenaltyReporter": "0x0000000000000000000000000000000000000000",
     "proxyAdmin": "0x0534aA41907c9631fae990960bCC72d75fA7cfeD",
     "defaultRewardShareBP": 10000,
     "defaultSyncWeight": 2,
