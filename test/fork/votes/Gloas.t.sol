@@ -5,16 +5,16 @@ pragma solidity 0.8.33;
 
 import { BaseModule } from "../../../src/abstract/BaseModule.sol";
 import { ICircuitBreaker } from "../../../src/interfaces/ICircuitBreaker.sol";
-import { GloasVerifiers, VerifierSwap } from "../../../script/votes/GloasVerifiers.sol";
+import { Gloas, VerifierSwap, ConsensusVersionBump } from "../../../script/votes/Gloas.sol";
 import { VoteTestBase } from "./VoteTestBase.sol";
 
 contract GloasVerifiersVoteTest is VoteTestBase {
     VerifierSwap internal swap;
 
     function setUp() public {
-        string memory json = _setUpVote(GloasVerifiers.NAME);
+        string memory json = _setUpVote(Gloas.NAME);
         string memory moduleKey = _moduleKey();
-        (bool found, VerifierSwap memory s) = GloasVerifiers.read(json, moduleKey);
+        (bool found, VerifierSwap memory s) = Gloas.readSwap(json, moduleKey);
         vm.skip(!found, string.concat("No Verifier swap for ", moduleKey));
         swap = s;
     }
@@ -69,5 +69,38 @@ contract GloasVerifiersVoteTest is VoteTestBase {
         assertEq(m.getRoleMember(verifierRole, 0), account, "VERIFIER_ROLE");
         assertEq(m.getRoleMemberCount(reportRole), 1, "REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE holders");
         assertEq(m.getRoleMember(reportRole, 0), account, "REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE");
+    }
+}
+
+contract GloasConsensusVersionVoteTest is VoteTestBase {
+    ConsensusVersionBump internal bump;
+
+    function setUp() public {
+        string memory json = _setUpVote(Gloas.NAME);
+        string memory moduleKey = _moduleKey();
+        (bool found, ConsensusVersionBump memory b) = Gloas.readBump(json, moduleKey);
+        vm.skip(!found, string.concat("No consensus version bump for ", moduleKey));
+        bump = b;
+    }
+
+    function test_consensusVersion_beforeVote() public {
+        _selectBeforeVote();
+        assertEq(oracle.getConsensusVersion(), bump.oldVersion, "consensus version");
+    }
+
+    function test_bumpMatchesDeployment() public view {
+        assertEq(bump.oracle, address(oracle), "oracle");
+    }
+
+    function test_consensusVersion_afterVote() public view {
+        assertEq(oracle.getConsensusVersion(), bump.newVersion, "consensus version");
+    }
+
+    function test_manageConsensusVersionRole_afterVote() public view {
+        assertEq(
+            oracle.getRoleMemberCount(oracle.MANAGE_CONSENSUS_VERSION_ROLE()),
+            0,
+            "MANAGE_CONSENSUS_VERSION_ROLE holders"
+        );
     }
 }

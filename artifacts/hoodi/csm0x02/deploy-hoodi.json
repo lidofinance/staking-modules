@@ -43,7 +43,7 @@
     "setResetBondCurveAddress": "0x4AF43Ee34a6fcD1fEcA1e1F832124C763561dA53",
     "topUpQueueLimit": 32,
     "chargePenaltyRecipient": "0x0534aA41907c9631fae990960bCC72d75fA7cfeD",
-    "consensusVersion": 4,
+    "consensusVersion": 5,
     "fastLaneLengthSlots": 100,
     "minBondLockPeriod": 86400,
     "defaultGeneralDelayedPenaltyAdditionalFine": 100000000000000000,

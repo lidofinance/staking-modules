@@ -13,7 +13,7 @@ import { Slot } from "../src/lib/Types.sol";
 import { WCType, toWC } from "./utils/WithdrawalCredentials.sol";
 import { DualGovernance } from "./utils/DualGovernance.sol";
 import { Votes } from "./votes/Votes.sol";
-import { GloasVerifiers, VerifierSwap } from "./votes/GloasVerifiers.sol";
+import { Gloas, VerifierSwap } from "./votes/Gloas.sol";
 
 struct GloasVerifierParams {
     address lidoLocatorAddress;
@@ -56,10 +56,10 @@ abstract contract DeployGloasVerifierBase is Script {
         if (verifierGloasSlot == type(uint64).max) revert GloasSlotNotSet();
 
         string memory path = vm.envString("DEPLOY_CONFIG");
-        string memory vote = Votes.open(GloasVerifiers.NAME, DualGovernance.getTimelock(config.resealManager));
+        string memory vote = Votes.open(Gloas.NAME, DualGovernance.getTimelock(config.resealManager));
 
         // A redeploy before the vote replaces the new Verifier only.
-        (bool found, VerifierSwap memory swap) = GloasVerifiers.read(vm.readFile(vote), moduleKey);
+        (bool found, VerifierSwap memory swap) = Gloas.readSwap(vm.readFile(vote), moduleKey);
         if (found && swap.module != module) revert ModuleMismatch({ actual: swap.module, expected: module });
         if (!found) {
             swap.module = module;
@@ -84,7 +84,7 @@ abstract contract DeployGloasVerifierBase is Script {
             curated ? ".CuratedDeployParams.verifierGloasSlot" : ".DeployParams.verifierGloasSlot"
         );
         vm.writeJson(string.concat('"', gitRef, '"'), path, ".git-ref");
-        GloasVerifiers.write(vote, moduleKey, swap);
+        Gloas.writeSwap(vote, moduleKey, swap);
     }
 
     function _deployVerifier() internal returns (address addr) {

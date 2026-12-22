@@ -8,13 +8,14 @@ import { console } from "forge-std/console.sol";
 
 import { BaseModule } from "../../src/abstract/BaseModule.sol";
 import { CuratedModule } from "../../src/CuratedModule.sol";
+import { FeeOracle } from "../../src/FeeOracle.sol";
 import { IStakingRouter } from "../../src/interfaces/IStakingRouter.sol";
 import { ITriggerableWithdrawalsGateway } from "../../src/interfaces/ITriggerableWithdrawalsGateway.sol";
 import { IBurner } from "../../src/interfaces/IBurner.sol";
 
 import { ICircuitBreaker } from "../../src/interfaces/ICircuitBreaker.sol";
 import { Votes } from "../votes/Votes.sol";
-import { GloasVerifiers, VerifierSwap } from "../votes/GloasVerifiers.sol";
+import { Gloas, VerifierSwap, ConsensusVersionBump } from "../votes/Gloas.sol";
 import { ForkHelpersCommon } from "./Common.sol";
 
 contract SimulateVote is Script, ForkHelpersCommon {
@@ -181,19 +182,22 @@ contract SimulateVote is Script, ForkHelpersCommon {
 
     /// @dev Simulates the pending votes of the chain found in `VOTES_DIR`, in the order they are to be executed.
     function run() external {
-        _gloasVerifiers();
+        _gloas();
     }
 
     /// @dev Simulation helper only.
     ///      In a real governance vote, all steps below are expected to be executed atomically
     ///      in a single transaction via a temporary vote executor contract.
-    function _gloasVerifiers() internal {
-        (bool pending, string memory json) = _pendingVote(GloasVerifiers.NAME);
+    function _gloas() internal {
+        (bool pending, string memory json) = _pendingVote(Gloas.NAME);
         if (!pending) return;
 
         _swapVerifier(json, "csm");
         _swapVerifier(json, "csm0x02");
         _swapVerifier(json, "curated");
+        _bumpConsensusVersion(json, "csm");
+        _bumpConsensusVersion(json, "csm0x02");
+        _bumpConsensusVersion(json, "curated");
     }
 
     /// @dev A vote is pending while its file exists and its Dual Governance proposal is not executed.
@@ -215,7 +219,7 @@ contract SimulateVote is Script, ForkHelpersCommon {
     }
 
     function _swapVerifier(string memory json, string memory moduleKey) internal {
-        (bool found, VerifierSwap memory swap) = GloasVerifiers.read(json, moduleKey);
+        (bool found, VerifierSwap memory swap) = Gloas.readSwap(json, moduleKey);
         if (!found) {
             console.log("No Verifier swap for", moduleKey);
             return;
@@ -237,6 +241,27 @@ contract SimulateVote is Script, ForkHelpersCommon {
         cb.registerPauser(swap.newVerifier, swap.pauser);
         // 6. Unregister the previous Verifier from CircuitBreaker (a zero pauser removes it)
         cb.registerPauser(swap.oldVerifier, address(0));
+        vm.stopBroadcast();
+    }
+
+    function _bumpConsensusVersion(string memory json, string memory moduleKey) internal {
+        (bool found, ConsensusVersionBump memory bump) = Gloas.readBump(json, moduleKey);
+        if (!found) {
+            console.log("No consensus version bump for", moduleKey);
+            return;
+        }
+
+        FeeOracle oracle = FeeOracle(bump.oracle);
+        bytes32 role = oracle.MANAGE_CONSENSUS_VERSION_ROLE();
+        address admin = _prepareAdmin(bump.oracle);
+
+        vm.startBroadcast(admin);
+        // 1. Grant MANAGE_CONSENSUS_VERSION_ROLE to the admin
+        oracle.grantRole(role, admin);
+        // 2. Set the new consensus version
+        oracle.setConsensusVersion(bump.newVersion);
+        // 3. Revoke MANAGE_CONSENSUS_VERSION_ROLE from the admin
+        oracle.revokeRole(role, admin);
         vm.stopBroadcast();
     }
 }
