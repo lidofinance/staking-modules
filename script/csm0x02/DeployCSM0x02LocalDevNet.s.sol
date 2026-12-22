@@ -22,7 +22,7 @@ contract DeployCSM0x02LocalDevNet is DeployCSM0x02Base {
         config.clGenesisTime = vm.envUint("DEVNET_GENESIS_TIME");
         config.oracleReportEpochsPerFrame = vm.envUint("CSM_EPOCHS_PER_FRAME");
         config.fastLaneLengthSlots = 0;
-        config.consensusVersion = 4;
+        config.consensusVersion = 5;
         (config.oracleMembers, config.hashConsensusQuorum) = _readAccountingHashConsensus();
         // Verifier
         config.verifierGloasSlot = vm.envUint("DEVNET_GLOAS_EPOCH") * config.slotsPerEpoch;
