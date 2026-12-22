@@ -19,7 +19,7 @@ contract DeployMainnet is DeployBase {
         config.clGenesisTime = 1606824023; // https://github.com/eth-clients/mainnet/blob/f6b7882618a5ad2c1d2731ae35e5d16a660d5bb7/README.md?plain=1#L10
         config.oracleReportEpochsPerFrame = 225 * 28;
         config.fastLaneLengthSlots = 300;
-        config.consensusVersion = 5;
+        config.consensusVersion = 6;
         config.oracleMembers = new address[](9);
         config.oracleMembers[0] = 0xC4f2704273598d51A0ec76A31C12553ec8f5A891; // MatrixedLink
         config.oracleMembers[1] = 0xE75A431A98487DC69A14Bdd13d858E3238e9C1b3; // Instadapp
