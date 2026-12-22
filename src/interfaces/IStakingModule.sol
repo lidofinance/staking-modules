@@ -22,8 +22,8 @@ interface IStakingModule {
     function getType() external view returns (bytes32);
 
     /// @notice Returns all-validators summary in the staking module
-    /// @return totalExitedValidators Total number of validators in the EXITED state
-    ///     on the Consensus Layer. This value can't decrease in normal conditions
+    /// @return totalExitedValidators Total number of validators with an exit recorded by the module.
+    ///     Includes proven scheduled exits before their exit epoch. This value can't decrease in normal conditions
     /// @return totalDepositedValidators Total number of validators deposited via the
     ///     official Deposit Contract. This value is a cumulative counter: even when the validator
     ///     goes into EXITED state this counter is not decreasing
@@ -42,8 +42,8 @@ interface IStakingModule {
     ///     costs were compensated to the Lido by the node operator
     /// @return stuckPenaltyEndTimestamp time when the penalty for stuck validators stops applying
     ///     to node operator rewards
-    /// @return totalExitedValidators total number of validators in the EXITED state
-    ///     on the Consensus Layer. This value can't decrease in normal conditions
+    /// @return totalExitedValidators total number of validators with an exit recorded by the module.
+    ///     Includes proven scheduled exits before their exit epoch. This value can't decrease in normal conditions
     /// @return totalDepositedValidators total number of validators deposited via the official
     ///     Deposit Contract. This value is a cumulative counter: even when the validator goes into
     ///     EXITED state this counter is not decreasing
@@ -171,6 +171,8 @@ interface IStakingModule {
 interface IStakingModuleV2 {
     /// @notice Returns the total tracked stake of the module in wei.
     /// @dev This is the activation base for deposited keys without a recorded exit plus tracked extra stake.
+    ///      StakingRouter applies the stake share limit to this value. A proven scheduled exit lowers it before
+    ///      the exit epoch, so the active stake of the module can temporarily exceed the limit.
     function getTotalModuleStake() external view returns (uint256 totalModuleStakeWei);
 
     /// @notice Returns the amount of ether the module can accept as top-ups at the moment.
