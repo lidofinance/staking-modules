@@ -73,7 +73,9 @@ contract DeployHoodi is DeployBase {
         config.defaultAllowedExitDelay = 4 days;
         config.defaultExitDelayFee = 0.01 ether;
         config.defaultMaxElWithdrawalRequestFee = 0.1 ether;
+        // TODO: recalculate the slashing penalty based on LIP-42.
         config.defaultSlashingPenalty = 1 ether;
+        // TODO: finalize the liveness threshold.
         config.defaultLivenessThresholdBP = 2500;
         config.penaltiesManager = 0x84DffcfB232594975C608DE92544Ff239a24c9E9; // CMC on Hoodi
 
@@ -198,6 +200,7 @@ contract DeployHoodi is DeployBase {
         config.secondAdminAddress = 0x39eA5eB5671E8629654659cf5fac094C91CEa8c1; // Staking Modules Dev multisig
 
         // CurveMultiplier
+        // TODO: finalize the bond multiplier reduction cooldown.
         config.additionalBondRegistryConfig.curveMultiplierReductionCooldown = 7 days;
         // TODO: reconsider — placeholder initial boost steps.
         config.additionalBondRegistryConfig.boostSteps.push(Step({ threshold: 5_000, value: 2_000 }));
@@ -215,6 +218,7 @@ contract DeployHoodi is DeployBase {
         config.ldoLockBoostProviderConfig.token = 0xEf2573966D009CcEA0Fc74451dee2193564198dc;
         config.ldoLockBoostProviderConfig.votingContract = 0x49B3512c44891bef83F8967d075121Bd1b07a01B;
         config.ldoLockBoostProviderConfig.snapshotDelegation = 0x469788fE6E9E9681C6ebF3bF78e7Fd26Fc015446;
+        // TODO: finalize LDO lock periods and boost steps.
         config.ldoLockBoostProviderConfig.minLockPeriod = 30 days;
         config.ldoLockBoostProviderConfig.lockPeriod = 30 days;
         config.ldoLockBoostProviderConfig.lockBoostSteps.push(Step({ threshold: 100_000 ether, value: 1_000 }));

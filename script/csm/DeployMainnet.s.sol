@@ -76,7 +76,9 @@ contract DeployMainnet is DeployBase {
         config.defaultAllowedExitDelay = 4 days;
         config.defaultExitDelayFee = 0.1 ether;
         config.defaultMaxElWithdrawalRequestFee = 0.1 ether;
+        // TODO: recalculate the slashing penalty based on LIP-42.
         config.defaultSlashingPenalty = 1 ether;
+        // TODO: finalize the liveness threshold.
         config.defaultLivenessThresholdBP = 2500;
         config.penaltiesManager = 0xC52fC3081123073078698F1EAc2f1Dc7Bd71880f; // CSM Committee MS
 

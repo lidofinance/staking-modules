@@ -74,7 +74,9 @@ contract DeployMainnet is DeployBase {
         config.defaultAllowedExitDelay = 4 days;
         config.defaultExitDelayFee = 0.01 ether;
         config.defaultMaxElWithdrawalRequestFee = 0.1 ether;
+        // TODO: recalculate the slashing penalty based on LIP-42.
         config.defaultSlashingPenalty = 1 ether;
+        // TODO: finalize the liveness threshold.
         config.defaultLivenessThresholdBP = 2500;
         config.penaltiesManager = 0x2570e0b22AD904501dfB0d49575991ACB801dD91; // CMC https://docs.lido.fi/multisigs/committees#220-curated-module-committee-cmc
 
@@ -201,6 +203,7 @@ contract DeployMainnet is DeployBase {
         config.resealManager = 0x7914b5a1539b97Bd0bbd155757F25FD79A522d24;
 
         // CurveMultiplier
+        // TODO: finalize the bond multiplier reduction cooldown.
         config.additionalBondRegistryConfig.curveMultiplierReductionCooldown = 7 days;
         // TODO: reconsider — placeholder initial boost steps.
         config.additionalBondRegistryConfig.boostSteps.push(Step({ threshold: 5_000, value: 2_000 }));
@@ -218,6 +221,7 @@ contract DeployMainnet is DeployBase {
         config.ldoLockBoostProviderConfig.token = 0x5A98FcBEA516Cf06857215779Fd812CA3beF1B32;
         config.ldoLockBoostProviderConfig.votingContract = 0x2e59A20f205bB85a89C53f1936454680651E618e;
         config.ldoLockBoostProviderConfig.snapshotDelegation = 0x469788fE6E9E9681C6ebF3bF78e7Fd26Fc015446;
+        // TODO: finalize LDO lock periods and boost steps.
         config.ldoLockBoostProviderConfig.minLockPeriod = 30 days;
         config.ldoLockBoostProviderConfig.lockPeriod = 30 days;
         config.ldoLockBoostProviderConfig.lockBoostSteps.push(Step({ threshold: 100_000 ether, value: 1_000 }));
