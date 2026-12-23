@@ -65,7 +65,7 @@ contract DeployLocalDevNet is DeployBase {
         config.defaultAllowedExitDelay = 4 days;
         config.defaultExitDelayFee = 0.01 ether;
         config.defaultMaxElWithdrawalRequestFee = 0.1 ether;
-        config.defaultSlashingPenalty = 1 ether;
+        config.defaultSlashingPenalty = 0.16 ether; // ~10 ETH for a 2048 ETH validator
         config.defaultLivenessThresholdBP = 2500;
         config.penaltiesManager = vm.envAddress("CSM_FIRST_ADMIN_ADDRESS"); // Dev team EOA
 

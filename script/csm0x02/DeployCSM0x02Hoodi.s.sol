@@ -71,8 +71,7 @@ contract DeployCSM0x02Hoodi is DeployCSM0x02Base {
         config.defaultAllowedExitDelay = 4 days;
         config.defaultExitDelayFee = 0.1 ether;
         config.defaultMaxElWithdrawalRequestFee = 0.1 ether;
-        // TODO: recalculate the slashing penalty based on LIP-42.
-        config.defaultSlashingPenalty = 1 ether;
+        config.defaultSlashingPenalty = 0.16 ether; // ~10 ETH for a 2048 ETH validator
         // TODO: finalize the liveness threshold.
         config.defaultLivenessThresholdBP = 2500;
         config.penaltiesManager = 0x4AF43Ee34a6fcD1fEcA1e1F832124C763561dA53; // Dev team EOA

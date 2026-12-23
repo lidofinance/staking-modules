@@ -73,8 +73,7 @@ contract DeployHoodi is DeployBase {
         config.defaultAllowedExitDelay = 4 days;
         config.defaultExitDelayFee = 0.01 ether;
         config.defaultMaxElWithdrawalRequestFee = 0.1 ether;
-        // TODO: recalculate the slashing penalty based on LIP-42.
-        config.defaultSlashingPenalty = 1 ether;
+        config.defaultSlashingPenalty = 0.16 ether; // ~10 ETH for a 2048 ETH validator
         // TODO: finalize the liveness threshold.
         config.defaultLivenessThresholdBP = 2500;
         config.penaltiesManager = 0x84DffcfB232594975C608DE92544Ff239a24c9E9; // CMC on Hoodi
