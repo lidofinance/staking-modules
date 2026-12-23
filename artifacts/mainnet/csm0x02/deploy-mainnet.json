@@ -76,7 +76,7 @@
     "circuitBreakerPauser": "0xC52fC3081123073078698F1EAc2f1Dc7Bd71880f",
     "circuitBreaker": "0x6019CB557978296BA3C08a7B73225C0975DFB2F7",
     "defaultStrikesThreshold": 3,
-    "verifierGloasSlot": "18446744073709551615",
+    "verifierGloasSlot": 16179200,
     "verifierWcType": 2
   },
   "Ejector": "0x2EE500885870b020e84E86a09A5d26D1EEec3E5E",
@@ -93,11 +93,11 @@
   "PermissionlessGate": "0x78e36353FE904c3685585D9F3204D4aAcb3Ad506",
   "ValidatorStrikes": "0x89bd84481F7679732EADDF7d99d02ABD8309df65",
   "ValidatorStrikesImpl": "0x855ead6778b1162bdB728e4613Af852cb2eb73c4",
-  "Verifier": "0x69b4C32a43565e768794D41b4A265F86dE61b861",
+  "Verifier": "0x2C76710BF900286623e4FcA9eAE6cA585Bd4CF54",
   "VettedGate": "0x0000000000000000000000000000000000000000",
   "VettedGateFactory": "0x0000000000000000000000000000000000000000",
   "VettedGateImpl": "0x0000000000000000000000000000000000000000",
-  "git-ref": "715c871d64a6771dacbc483528da58f1a3c734ad",
+  "git-ref": "483a7803be04849d22363cf2a60c5da36e971f8e",
   "ExternalLibraries": {
     "AssetRecovererLib": "0x37aDa408AE3c3992953688e2CCb9eE7a3dfdA902",
     "BondCurvesLib": "0xC4511d09639e5E174506083443da230D39196323",

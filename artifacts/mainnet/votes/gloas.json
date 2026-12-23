@@ -6,6 +6,13 @@
       "oracle": "0x4D4074628678Bd302921c20573EEa1ed38DdF7FB",
       "oldVersion": 4,
       "newVersion": 5
+    },
+    "verifier": {
+      "module": "0xdA7dE2ECdDfccC6c3AF10108Db212ACBBf9EA83F",
+      "circuitBreaker": "0x6019CB557978296BA3C08a7B73225C0975DFB2F7",
+      "oldVerifier": "0xfce7aB839e55de77730716D05b3553e45ab3A5Ba",
+      "newVerifier": "0x8F54FaEEc3801c20Dc04ab8380E9dfd01f68c96F",
+      "pauser": "0xC52fC3081123073078698F1EAc2f1Dc7Bd71880f"
     }
   },
   "csm0x02": {
@@ -13,6 +20,13 @@
       "oracle": "0x0fB5EC09Cc975d8E1aF43063e51882798814f311",
       "oldVersion": 4,
       "newVersion": 5
+    },
+    "verifier": {
+      "module": "0x792Cd25e4aE3578375031FB55e048E163A804F7B",
+      "circuitBreaker": "0x6019CB557978296BA3C08a7B73225C0975DFB2F7",
+      "oldVerifier": "0x69b4C32a43565e768794D41b4A265F86dE61b861",
+      "newVerifier": "0x2C76710BF900286623e4FcA9eAE6cA585Bd4CF54",
+      "pauser": "0xC52fC3081123073078698F1EAc2f1Dc7Bd71880f"
     }
   },
   "curated": {
@@ -20,6 +34,13 @@
       "oracle": "0x8EeFCdbD984c30E472BcbF545783D051CB5114e5",
       "oldVersion": 4,
       "newVersion": 5
+    },
+    "verifier": {
+      "module": "0xDa5F930cE326EB5205085D66c72A4E79d60cB8C1",
+      "circuitBreaker": "0x6019CB557978296BA3C08a7B73225C0975DFB2F7",
+      "oldVerifier": "0x8c9C8c8C91D6de09D256264B33E7C54794feb033",
+      "newVerifier": "0x3eBBbab64306dea773d430A2934edeb1B353b203",
+      "pauser": "0x2570e0b22AD904501dfB0d49575991ACB801dD91"
     }
   }
 }
