@@ -27,8 +27,16 @@ contract CommunityInvariantsCSM0x02 is CommunityInvariantsBase, CSM0x02Integrati
         assertTrue(module.hasRole(createRole, address(permissionlessGate)), "permissionless gate create role");
 
         bytes32 rewindRole = module.REWIND_TOP_UP_QUEUE_ROLE();
-        assertEq(module.getRoleMemberCount(rewindRole), 1, "rewind top-up queue");
-        assertTrue(module.hasRole(rewindRole, rewindTopUpQueueRoleHolder), "rewind role address");
+        assertEq(
+            module.getRoleMemberCount(rewindRole),
+            rewindTopUpQueueRoleHolder == address(0) ? 0 : 1,
+            "rewind top-up queue"
+        );
+        assertEq(
+            module.hasRole(rewindRole, rewindTopUpQueueRoleHolder),
+            rewindTopUpQueueRoleHolder != address(0),
+            "rewind role address"
+        );
     }
 
     function test_accountingRoles() public view {

@@ -1,0 +1,25 @@
+{
+  "dgTimelock": "0xCE0425301C85c5Ea2A0873A2dEe44d78E02D2316",
+  "dgProposalId": 0,
+  "csm": {
+    "feeOracle": {
+      "oracle": "0x4D4074628678Bd302921c20573EEa1ed38DdF7FB",
+      "oldVersion": 4,
+      "newVersion": 5
+    }
+  },
+  "csm0x02": {
+    "feeOracle": {
+      "oracle": "0x0fB5EC09Cc975d8E1aF43063e51882798814f311",
+      "oldVersion": 4,
+      "newVersion": 5
+    }
+  },
+  "curated": {
+    "feeOracle": {
+      "oracle": "0x8EeFCdbD984c30E472BcbF545783D051CB5114e5",
+      "oldVersion": 4,
+      "newVersion": 5
+    }
+  }
+}

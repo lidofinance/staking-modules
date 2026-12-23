@@ -20,7 +20,7 @@ contract DeployHoodi is DeployBase {
         config.clGenesisTime = 1742213400;
         config.oracleReportEpochsPerFrame = 225 * 7; // 14 days
         config.fastLaneLengthSlots = 100;
-        config.consensusVersion = 4;
+        config.consensusVersion = 5;
         config.oracleMembers = new address[](12);
         config.oracleMembers[0] = 0xf7aE520e99ed3C41180B5E12681d31Aa7302E4e5;
         config.oracleMembers[1] = 0x948A62cc0414979dc7aa9364BA5b96ECb29f8736;

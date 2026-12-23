@@ -41,11 +41,12 @@ abstract contract CommunityInvariantsBase is ModuleTypeBase {
 
         assertEq(
             module.getRoleMemberCount(module.REPORT_GENERAL_DELAYED_PENALTY_ROLE()),
-            1,
+            deployParams.generalDelayedPenaltyReporter == address(0) ? 0 : 1,
             "report general delayed penalty"
         );
-        assertTrue(
+        assertEq(
             module.hasRole(module.REPORT_GENERAL_DELAYED_PENALTY_ROLE(), deployParams.generalDelayedPenaltyReporter),
+            deployParams.generalDelayedPenaltyReporter != address(0),
             "report general delayed penalty address"
         );
 
