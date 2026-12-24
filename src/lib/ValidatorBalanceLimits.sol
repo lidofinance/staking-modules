@@ -8,9 +8,8 @@ library ValidatorBalanceLimits {
     uint256 internal constant MAX_EFFECTIVE_BALANCE = 2048 ether;
     uint256 internal constant MAX_EXTRA_BALANCE = MAX_EFFECTIVE_BALANCE - MIN_ACTIVATION_BALANCE;
 
-    // The deposit contract accepts whole gwei only.
+    // The deposit contract accepts at least 1 ether, in whole gwei.
     uint256 internal constant TOP_UP_STEP = 1 gwei;
-    // StakingRouter expects non-zero top-up allocations to be at least 1 ether.
     uint256 internal constant MIN_TOP_UP = 1 ether;
 
     function normalizeExtraBalance(uint256 balanceWei) internal pure returns (uint256) {

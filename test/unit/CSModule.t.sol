@@ -1178,6 +1178,8 @@ contract CSMTopUpQueue is CSMCommon {
 
         assertEq(allocations, UintArr(2 ether, 0));
         assertEq(_getTopUpQueueLength(), 1);
+        (, uint256 keyIndex) = csm.getTopUpQueueItem(0);
+        assertEq(keyIndex, 1);
     }
 
     function test_topUp_removesKeyWhenRestOfLimitIsBelowMinimum() public {
@@ -1192,6 +1194,23 @@ contract CSMTopUpQueue is CSMCommon {
         });
 
         assertEq(allocations, UintArr(1 ether + 1 gwei, 0));
+        assertEq(_getTopUpQueueLength(), 1);
+        (, uint256 keyIndex) = csm.getTopUpQueueItem(0);
+        assertEq(keyIndex, 1);
+    }
+
+    function test_topUp_keepsKeyWhenRestOfLimitIsMinimum() public {
+        createNodeOperator(1);
+        csm.obtainDepositData(1, "");
+
+        (, uint256[] memory allocations) = csm.allocateDeposits({
+            maxDepositAmount: 1 ether,
+            keyIndices: UintArr(0),
+            operatorIds: UintArr(0),
+            topUpLimits: UintArr(2 ether)
+        });
+
+        assertEq(allocations, UintArr(1 ether));
         assertEq(_getTopUpQueueLength(), 1);
     }
 

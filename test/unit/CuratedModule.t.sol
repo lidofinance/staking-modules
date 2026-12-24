@@ -2080,6 +2080,13 @@ contract CuratedGetNodeOperatorTopUpCapacity is CuratedCommon {
         _assertCapacity(noId, ValidatorBalanceLimits.MAX_EXTRA_BALANCE - 3.5 ether);
     }
 
+    function test_getNodeOperatorTopUpCapacity_minimum() public assertInvariants {
+        uint256 noId = _createDepositedOperator(1);
+        curatedHarness.exposedSetKeyAllocatedBalance(noId, 0, ValidatorBalanceLimits.MAX_EXTRA_BALANCE - 1 ether);
+
+        _assertCapacity(noId, 1 ether);
+    }
+
     function test_getNodeOperatorTopUpCapacity_belowMinimum() public assertInvariants {
         uint256 noId = _createDepositedOperator(1);
         curatedHarness.exposedSetKeyAllocatedBalance(
