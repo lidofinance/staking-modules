@@ -2721,6 +2721,35 @@ contract CSMMisc is ModuleMisc, CSMCommon {
         assertEq(nonceAfter, nonceBefore + 1);
     }
 
+    function test_requestFullDepositInfoUpdate_noopWhenRequested() public {
+        createNodeOperator(1);
+        vm.startPrank(address(accounting));
+        module.requestFullDepositInfoUpdate();
+
+        uint256 nonceBefore = module.getNonce();
+        vm.recordLogs();
+        module.requestFullDepositInfoUpdate();
+        vm.stopPrank();
+
+        assertEq(vm.getRecordedLogs().length, 0);
+        assertEq(module.getNonce(), nonceBefore);
+        assertEq(module.getNodeOperatorDepositInfoToUpdateCount(), 1);
+    }
+
+    function test_requestFullDepositInfoUpdate_restartsPartialUpdate() public {
+        createNodeOperator(1);
+        createNodeOperator(1);
+        vm.startPrank(address(accounting));
+        module.requestFullDepositInfoUpdate();
+        module.batchDepositInfoUpdate(1);
+        assertEq(module.getNodeOperatorDepositInfoToUpdateCount(), 1);
+
+        module.requestFullDepositInfoUpdate();
+        vm.stopPrank();
+
+        assertEq(module.getNodeOperatorDepositInfoToUpdateCount(), 2);
+    }
+
     function test_requestFullDepositInfoUpdate_revertWhen_SenderIsNotEligible() public {
         createNodeOperator(1);
 
