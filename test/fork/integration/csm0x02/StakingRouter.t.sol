@@ -7,7 +7,6 @@ import { IStakingModuleV2 } from "src/interfaces/IStakingModule.sol";
 import { ICSModule } from "src/interfaces/ICSModule.sol";
 import { IBaseModule, NodeOperator } from "src/interfaces/IBaseModule.sol";
 import { ValidatorBalanceLimits } from "src/lib/ValidatorBalanceLimits.sol";
-import { TopUpQueueOps } from "src/lib/TopUpQueueOps.sol";
 import { Vm } from "forge-std/Vm.sol";
 
 import { CSM0x02IntegrationBase } from "../common/ModuleTypeBase.sol";
@@ -163,13 +162,13 @@ contract StakingRouterIntegrationTestCSM0x02 is StakingRouterIntegrationTestBase
         (uint256[] memory noIds, uint256[] memory keyIdxs, uint256 checkedAt) = _topUpAndDeepRewind(type(uint256).max);
 
         uint256 keyAllocatedBalanceBefore = module.getKeyAllocatedBalances(noIds[checkedAt], keyIdxs[checkedAt], 1)[0];
-        assertLt(_remainingTopUpCapacity(noIds[checkedAt], keyIdxs[checkedAt]), TopUpQueueOps.TOP_UP_STEP);
+        assertLt(_remainingTopUpCapacity(noIds[checkedAt], keyIdxs[checkedAt]), ValidatorBalanceLimits.MIN_TOP_UP);
 
         (, , uint256 queueLengthBefore, ) = module.getTopUpQueue();
 
         uint256[] memory topUpLimits = new uint256[](noIds.length);
         for (uint256 i; i < noIds.length; i++) {
-            topUpLimits[i] = (i == checkedAt) ? TopUpQueueOps.TOP_UP_STEP : 1 ether;
+            topUpLimits[i] = (i == checkedAt) ? ValidatorBalanceLimits.MIN_TOP_UP : 0;
         }
 
         uint256 budget = _getExpectedRouterTopUpAmount();
@@ -194,18 +193,18 @@ contract StakingRouterIntegrationTestCSM0x02 is StakingRouterIntegrationTestBase
 
         uint256[] memory topUpLimits = new uint256[](noIds.length);
         for (uint256 i; i < noIds.length; i++) {
-            topUpLimits[i] = (i == checkedAt) ? remainingCapacity : 1 ether;
+            topUpLimits[i] = (i == checkedAt) ? remainingCapacity : 0;
         }
 
-        uint256 budget = _getExpectedRouterTopUpAmount();
+        // Not the router amount: it is rounded down to 32 ETH and does not fill the key.
         vm.recordLogs();
         vm.prank(address(stakingRouter));
-        module.allocateDeposits(budget, keyIdxs, noIds, topUpLimits);
+        module.allocateDeposits(remainingCapacity, keyIdxs, noIds, topUpLimits);
 
         assertEq(_countKeyAllocatedBalanceChangedEvents(), 1);
         assertEq(
             module.getKeyAllocatedBalances(noIds[checkedAt], keyIdxs[checkedAt], 1)[0],
-            keyAllocatedBalanceBefore + remainingCapacity - (remainingCapacity % TopUpQueueOps.TOP_UP_STEP)
+            keyAllocatedBalanceBefore + remainingCapacity
         );
         (, , uint256 queueLengthAfter, ) = module.getTopUpQueue();
         assertEq(queueLengthAfter + noIds.length, queueLengthBefore);

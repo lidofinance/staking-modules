@@ -254,6 +254,33 @@ contract DepositAllocatorGreedyTest is Test {
         assertEq(fills[1], 0);
     }
 
+    function test_minAmount_stopsAtImbalanceBelowIt() public {
+        uint256[] memory weights = _arr3(1, 1, 1);
+        uint256[] memory amounts = _arr3(20, 0, 5);
+        uint256[] memory caps = _arr3(100, 100, 100);
+
+        // The targets are 25, so the operators lack 5, 25 and 20.
+        (uint256 allocated, uint256[] memory fills) = _runAllocate(weights, amounts, caps, 50, 1, 10);
+
+        assertEq(allocated, 45);
+        assertEq(fills[0], 0);
+        assertEq(fills[1], 25);
+        assertEq(fills[2], 20);
+    }
+
+    function test_minAmount_stopsWhenRemainderIsBelowIt() public {
+        uint256[] memory weights = _arr2(1, 1);
+        uint256[] memory amounts = _arr2(0, 0);
+        uint256[] memory caps = _arr2(20, 20);
+
+        // Targets are rounded up to 11, so the second operator is left with 10.
+        (uint256 allocated, uint256[] memory fills) = _runAllocate(weights, amounts, caps, 21, 1, 11);
+
+        assertEq(allocated, 11);
+        assertEq(fills[0], 11);
+        assertEq(fills[1], 0);
+    }
+
     function _runAllocate(
         uint256[] memory weights,
         uint256[] memory amounts,
@@ -261,9 +288,20 @@ contract DepositAllocatorGreedyTest is Test {
         uint256 inflow,
         uint256 step
     ) internal returns (uint256 allocated, uint256[] memory fills) {
+        return _runAllocate(weights, amounts, caps, inflow, step, step);
+    }
+
+    function _runAllocate(
+        uint256[] memory weights,
+        uint256[] memory amounts,
+        uint256[] memory caps,
+        uint256 inflow,
+        uint256 step,
+        uint256 minAmount
+    ) internal returns (uint256 allocated, uint256[] memory fills) {
         AllocationState memory state = _buildState(_copy(weights), _copy(amounts), _copy(caps));
 
-        (allocated, fills) = harness.allocate(state, inflow, step);
+        (allocated, fills) = harness.allocate(state, inflow, step, minAmount);
     }
 
     function _buildState(
@@ -341,8 +379,9 @@ contract DepositAllocatorGreedyHarness {
     function allocate(
         AllocationState memory state,
         uint256 inflow,
-        uint256 step
+        uint256 step,
+        uint256 minAmount
     ) external pure returns (uint256 allocated, uint256[] memory fills) {
-        return DepositAllocatorGreedy._allocate(state, inflow, step);
+        return DepositAllocatorGreedy._allocate(state, inflow, step, minAmount);
     }
 }

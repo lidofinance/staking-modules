@@ -8,7 +8,6 @@ import { IBaseModule } from "src/interfaces/IBaseModule.sol";
 import { ICuratedModule } from "src/interfaces/ICuratedModule.sol";
 import { IMetaRegistry } from "src/interfaces/IMetaRegistry.sol";
 import { ValidatorBalanceLimits } from "src/lib/ValidatorBalanceLimits.sol";
-import { CuratedDepositAllocator } from "src/lib/allocator/CuratedDepositAllocator.sol";
 import { CuratedVerifier } from "src/CuratedVerifier.sol";
 import { MetaRegistry } from "src/MetaRegistry.sol";
 
@@ -86,7 +85,7 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         (uint256 noId, uint256 keyIndex, bytes memory pubkey) = integrationHelpers.getDepositableTopUpNodeOperator(
             nextAddress()
         );
-        uint256 topUpLimit = CuratedDepositAllocator.TOP_UP_STEP;
+        uint256 topUpLimit = ValidatorBalanceLimits.MIN_TOP_UP;
         uint256 keyAllocatedBalanceBefore = module.getKeyAllocatedBalances(noId, keyIndex, 1)[0];
         uint256 operatorBalanceBefore = curatedModule.getNodeOperatorBalance(noId);
 
@@ -138,23 +137,19 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         (uint256 noId, address owner) = _addDepositedNodeOperator();
 
         // The first deposit leaves top-up allocation disabled.
-        assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "new operator");
+        assertEq(_topUpFirstKey(noId, ValidatorBalanceLimits.MIN_TOP_UP), 0, "new operator");
 
         _enableTopUpAllocation(noId);
-        assertEq(
-            _topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP),
-            CuratedDepositAllocator.TOP_UP_STEP,
-            "enabled"
-        );
+        assertEq(_topUpFirstKey(noId, ValidatorBalanceLimits.MIN_TOP_UP), ValidatorBalanceLimits.MIN_TOP_UP, "enabled");
 
         vm.prank(owner);
         curatedModule.disableTopUpAllocation(noId);
-        assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "disabled by owner");
+        assertEq(_topUpFirstKey(noId, ValidatorBalanceLimits.MIN_TOP_UP), 0, "disabled by owner");
 
         _enableTopUpAllocation(noId);
         assertEq(
-            _topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP),
-            CuratedDepositAllocator.TOP_UP_STEP,
+            _topUpFirstKey(noId, ValidatorBalanceLimits.MIN_TOP_UP),
+            ValidatorBalanceLimits.MIN_TOP_UP,
             "enabled again"
         );
     }
@@ -162,8 +157,8 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
     function test_allocateDeposits_balanceProofRaisesAllocatedBalance() public whenGloasVerifier assertInvariants {
         (uint256 noId, ) = _addDepositedNodeOperator();
         _enableTopUpAllocation(noId);
-        uint256 allocated = _topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP);
-        assertEq(allocated, CuratedDepositAllocator.TOP_UP_STEP, "topped up");
+        uint256 allocated = _topUpFirstKey(noId, ValidatorBalanceLimits.MIN_TOP_UP);
+        assertEq(allocated, ValidatorBalanceLimits.MIN_TOP_UP, "topped up");
 
         uint256 operatorBalanceBefore = curatedModule.getNodeOperatorBalance(noId);
         // The confirmed balance above the allocated one raises the allocated balance of the key.
@@ -184,14 +179,14 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
         uint256 noId = integrationHelpers.addDepositedNodeOperator(nextAddress(), 2);
         _enableTopUpAllocation(noId);
         assertEq(
-            _topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP),
-            CuratedDepositAllocator.TOP_UP_STEP,
+            _topUpFirstKey(noId, ValidatorBalanceLimits.MIN_TOP_UP),
+            ValidatorBalanceLimits.MIN_TOP_UP,
             "topped up"
         );
 
         verifier.processSlashedProof(BaseVerifierProofs.slashedProof(verifier, noId, 0));
 
-        assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "slashed");
+        assertEq(_topUpFirstKey(noId, ValidatorBalanceLimits.MIN_TOP_UP), 0, "slashed");
     }
 
     function test_allocateDeposits_slashedOperatorIsNotAllocatedUntilSettleDeadline()
@@ -204,32 +199,28 @@ contract StakingRouterIntegrationTestCurated is StakingRouterIntegrationTestBase
 
         verifier.processSlashedProof(BaseVerifierProofs.slashedProof(verifier, noId, 1));
 
-        assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "settlement period");
+        assertEq(_topUpFirstKey(noId, ValidatorBalanceLimits.MIN_TOP_UP), 0, "settlement period");
 
         vm.warp(module.getSlashingSettleDeadline(noId));
-        assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "deposit info is not updated");
+        assertEq(_topUpFirstKey(noId, ValidatorBalanceLimits.MIN_TOP_UP), 0, "deposit info is not updated");
 
         module.updateDepositInfo(noId);
-        assertEq(
-            _topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP),
-            CuratedDepositAllocator.TOP_UP_STEP,
-            "settled"
-        );
+        assertEq(_topUpFirstKey(noId, ValidatorBalanceLimits.MIN_TOP_UP), ValidatorBalanceLimits.MIN_TOP_UP, "settled");
     }
 
     function test_allocateDeposits_withdrawnKeyIsNotAllocated() public whenGloasVerifier assertInvariants {
         uint256 noId = integrationHelpers.addDepositedNodeOperator(nextAddress(), 2);
         _enableTopUpAllocation(noId);
         assertEq(
-            _topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP),
-            CuratedDepositAllocator.TOP_UP_STEP,
+            _topUpFirstKey(noId, ValidatorBalanceLimits.MIN_TOP_UP),
+            ValidatorBalanceLimits.MIN_TOP_UP,
             "topped up"
         );
 
         CuratedVerifier curatedVerifier = CuratedVerifier(address(verifier));
         curatedVerifier.processWithdrawnProof(CuratedVerifierProofs.withdrawnProof(curatedVerifier, noId, 0));
 
-        assertEq(_topUpFirstKey(noId, CuratedDepositAllocator.TOP_UP_STEP), 0, "withdrawn");
+        assertEq(_topUpFirstKey(noId, ValidatorBalanceLimits.MIN_TOP_UP), 0, "withdrawn");
     }
 
     function test_allocateDeposits_revertsOnUndepositedKey() public {

@@ -9,7 +9,6 @@ import { StakeTracker } from "src/lib/StakeTracker.sol";
 import { KeyPointerLib } from "src/lib/KeyPointerLib.sol";
 import { TopUpAllocationLib } from "src/lib/TopUpAllocationLib.sol";
 import { ValidatorBalanceLimits } from "src/lib/ValidatorBalanceLimits.sol";
-import { CuratedDepositAllocator } from "src/lib/allocator/CuratedDepositAllocator.sol";
 import { CuratedModule } from "src/CuratedModule.sol";
 import { IBaseModule, NodeOperator, NodeOperatorManagementProperties, WithdrawnValidatorInfo } from "src/interfaces/IBaseModule.sol";
 import { IBondCurve } from "src/interfaces/IBondCurve.sol";
@@ -1023,11 +1022,11 @@ contract CuratedAllocateDeposits is CuratedCommon {
         assertEq(module.getNonce(), nonce);
     }
 
-    function test_allocateDeposits_roundsDownToStep() public assertInvariants {
+    function test_allocateDeposits_roundsDownToGwei() public assertInvariants {
         uint256 noId = createNodeOperator(1);
         module.obtainDepositData(1, "");
 
-        uint256 depositAmount = 2 ether + 0.5 ether;
+        uint256 depositAmount = 2.5 ether + 1.5 gwei;
 
         (, uint256[] memory allocations) = cm.allocateDeposits(
             depositAmount,
@@ -1036,7 +1035,7 @@ contract CuratedAllocateDeposits is CuratedCommon {
             UintArr(10 ether)
         );
 
-        assertEq(allocations[0], 2 ether);
+        assertEq(allocations[0], 2.5 ether + 1 gwei);
     }
 
     function test_allocateDeposits_capacityAndKeyCapsLeaveRemainder() public assertInvariants {
@@ -1094,7 +1093,7 @@ contract CuratedAllocateDeposits is CuratedCommon {
         assertEq(allocations[1], 4 ether);
     }
 
-    function test_allocateDeposits_topUpLimitsRoundedToStep() public assertInvariants {
+    function test_allocateDeposits_topUpLimitsRoundedDownToGwei() public assertInvariants {
         uint256 noId = createNodeOperator(2);
         module.obtainDepositData(2, "");
 
@@ -1102,11 +1101,11 @@ contract CuratedAllocateDeposits is CuratedCommon {
             10 ether,
             UintArr(0, 1),
             UintArr(noId, noId),
-            UintArr(4.5 ether, 5.1 ether)
+            UintArr(4.5 ether + 1.5 gwei, 5.1 ether)
         );
 
-        assertEq(allocations[0], 4 ether);
-        assertEq(allocations[1], 4 ether);
+        assertEq(allocations[0], 4.5 ether + 1 gwei);
+        assertEq(allocations[1], 5.1 ether);
     }
 
     function test_allocateDeposits_matchesPredepositAllocation() public assertInvariants {
@@ -1346,6 +1345,22 @@ contract CuratedAllocateDeposits is CuratedCommon {
         assertEq(allocs[0], 2 ether);
     }
 
+    function test_getDepositsAllocation_skipsOperatorWithShareBelowMinimum() public assertInvariants {
+        uint256 firstId = createNodeOperator(1);
+        uint256 secondId = createNodeOperator(1);
+        module.obtainDepositData(2, "");
+
+        curatedHarness.exposedIncreaseKeyBalances(UintArr(secondId), UintArr(0), UintArr(2 ether));
+
+        // Both operators have the target of 34.5 ETH, so the second one lacks only 0.5 ETH.
+        (uint256 allocated, uint256[] memory ids, uint256[] memory allocs) = cm.getDepositsAllocation(3 ether);
+
+        assertEq(allocated, 2.5 ether);
+        assertEq(ids.length, 1);
+        assertEq(ids[0], firstId);
+        assertEq(allocs[0], 2.5 ether);
+    }
+
     function test_getDepositsAllocation_capacityCapsAllocation() public assertInvariants {
         uint256 noId = createNodeOperator(1);
         module.obtainDepositData(1, "");
@@ -1402,8 +1417,8 @@ contract CuratedAllocateDeposits is CuratedCommon {
 
         assertEq(allocations.length, 2);
         assertEq(allocations[0], 2 ether);
-        assertEq(allocations[1], 4 ether);
-        assertEq(allocations[0] + allocations[1], 6 ether);
+        assertEq(allocations[1], 5 ether);
+        assertEq(allocations[0] + allocations[1], 7 ether);
     }
 
     function test_allocateDeposits_emptyKeysReturnsEmpty() public assertInvariants {
@@ -1534,7 +1549,7 @@ contract CuratedAllocateDeposits is CuratedCommon {
             UintArr(readyId, disabledId, readyId),
             UintArr(3 ether, 10 ether, 10 ether)
         );
-        assertEq(allocations, UintArr(2 ether, 0, 8 ether));
+        assertEq(allocations, UintArr(3 ether, 0, 7 ether));
         assertEq(cm.getNodeOperatorBalance(disabledId), 32 ether);
         assertEq(cm.getNodeOperatorBalance(readyId), 74 ether);
     }
@@ -1679,7 +1694,7 @@ contract CuratedAllocateDeposits is CuratedCommon {
         cm.disableTopUpAllocation(disabledId);
         budget = bound(budget, 0, 3000 ether);
         uint256 expected = budget < 2016 ether ? budget : 2016 ether;
-        expected -= expected % 2 ether;
+        expected = expected < 1 ether ? 0 : expected - (expected % 1 gwei);
 
         (uint256 allocated, , ) = cm.getDepositsAllocation(budget);
         assertEq(allocated, expected);
@@ -1718,14 +1733,78 @@ contract CuratedAllocateDeposits is CuratedCommon {
         assertEq(allocations[1], 2 ether);
     }
 
-    function test_allocateDeposits_belowStepAllocatesZero() public assertInvariants {
+    function test_allocateDeposits_fillsKeyToMaxEffectiveBalance() public assertInvariants {
+        uint256 noId = createNodeOperator(1);
+        module.obtainDepositData(1, "");
+        cm.syncValidatorBalance(noId, 0, 32.5 ether, 10);
+
+        (, uint256[] memory allocations) = cm.allocateDeposits(
+            3000 ether,
+            UintArr(0),
+            UintArr(noId),
+            UintArr(2016 ether)
+        );
+
+        assertEq(allocations, UintArr(2015.5 ether));
+        assertEq(cm.getNodeOperatorBalance(noId), ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE);
+    }
+
+    function test_allocateDeposits_skipsKeyWhenRestOfAllocationIsBelowMinimum() public assertInvariants {
+        uint256 noId = createNodeOperator(2);
+        module.obtainDepositData(2, "");
+
+        (, uint256[] memory allocations) = cm.allocateDeposits(
+            10 ether,
+            UintArr(0, 1),
+            UintArr(noId, noId),
+            UintArr(9.5 ether, 10 ether)
+        );
+
+        assertEq(allocations, UintArr(9.5 ether, 0));
+    }
+
+    function testFuzz_allocateDeposits_allocationsAreDepositable(
+        uint256 amount,
+        uint256[4] memory balances,
+        uint256[4] memory limits
+    ) public assertInvariants {
+        uint256 firstId = createNodeOperator(2);
+        uint256 secondId = createNodeOperator(2);
+        module.obtainDepositData(4, "");
+        amount = bound(amount, 1, 9000 ether);
+        uint256[] memory operatorIds = new uint256[](4);
+        uint256[] memory keyIndices = new uint256[](4);
+        uint256[] memory topUpLimits = new uint256[](4);
+        for (uint256 i; i < 4; ++i) {
+            // Balances are proven in gwei.
+            balances[i] = bound(balances[i], 33 ether / 1 gwei, 2048 ether / 1 gwei) * 1 gwei;
+            topUpLimits[i] = bound(limits[i], 0, 2016 ether);
+            operatorIds[i] = i < 2 ? firstId : secondId;
+            keyIndices[i] = i % 2;
+            cm.syncValidatorBalance(operatorIds[i], keyIndices[i], balances[i], 10);
+        }
+
+        (, uint256[] memory allocations) = cm.allocateDeposits(amount, keyIndices, operatorIds, topUpLimits);
+
+        uint256 total;
+        for (uint256 i; i < 4; ++i) {
+            total += allocations[i];
+            assertLe(allocations[i], topUpLimits[i]);
+            assertLe(balances[i] + allocations[i], ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE);
+            assertEq(allocations[i] % 1 gwei, 0);
+            assertTrue(allocations[i] == 0 || allocations[i] >= 1 ether);
+        }
+        assertLe(total, amount);
+    }
+
+    function test_allocateDeposits_belowMinimumAllocatesZero() public assertInvariants {
         uint256 noId = createNodeOperator(1);
         module.obtainDepositData(1, "");
 
         uint256 limitWei = 10 ether;
 
         (, uint256[] memory allocations) = cm.allocateDeposits(
-            2 ether - 1,
+            1 ether - 1,
             UintArr(0),
             UintArr(noId),
             UintArr(limitWei)
@@ -1994,16 +2073,20 @@ contract CuratedGetNodeOperatorTopUpCapacity is CuratedCommon {
         _assertCapacity(noId, 2 * ValidatorBalanceLimits.MAX_EXTRA_BALANCE);
     }
 
-    function test_getNodeOperatorTopUpCapacity_roundedDownToStep() public assertInvariants {
+    function test_getNodeOperatorTopUpCapacity_fractionalBalance() public assertInvariants {
         uint256 noId = _createDepositedOperator(1);
-        curatedHarness.exposedSetKeyAllocatedBalance(noId, 0, 3 ether);
+        curatedHarness.exposedSetKeyAllocatedBalance(noId, 0, 3.5 ether);
 
-        _assertCapacity(noId, ValidatorBalanceLimits.MAX_EXTRA_BALANCE - 4 ether);
+        _assertCapacity(noId, ValidatorBalanceLimits.MAX_EXTRA_BALANCE - 3.5 ether);
     }
 
-    function test_getNodeOperatorTopUpCapacity_belowStep() public assertInvariants {
+    function test_getNodeOperatorTopUpCapacity_belowMinimum() public assertInvariants {
         uint256 noId = _createDepositedOperator(1);
-        curatedHarness.exposedSetKeyAllocatedBalance(noId, 0, ValidatorBalanceLimits.MAX_EXTRA_BALANCE - 1 ether);
+        curatedHarness.exposedSetKeyAllocatedBalance(
+            noId,
+            0,
+            ValidatorBalanceLimits.MAX_EXTRA_BALANCE - 1 ether + 1 gwei
+        );
 
         _assertCapacity(noId, 0);
     }
@@ -2114,30 +2197,29 @@ contract CuratedGetTopUpCapacity is CuratedCommon {
     function test_getTopUpCapacity_balanceSync() public assertInvariants {
         uint256 noId = _createDepositedOperator(1);
 
-        cm.syncValidatorBalance(noId, 0, 35 ether, 10);
-        // The capacity is not rounded to the top-up step.
-        _assertCapacity(KEY_CAPACITY - 3 ether);
+        cm.syncValidatorBalance(noId, 0, 35.5 ether, 10);
+        _assertCapacity(KEY_CAPACITY - 3.5 ether);
     }
 
-    function test_getTopUpCapacity_belowTopUpStep() public assertInvariants {
+    function test_getTopUpCapacity_belowMinimumTopUp() public assertInvariants {
         uint256 noId = _createDepositedOperator(1);
 
-        cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - 1 ether, 10);
+        cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - 1 ether + 1 gwei, 10);
         _assertCapacity(0);
     }
 
-    function test_getTopUpCapacity_belowTopUpStepAfterTopUp() public assertInvariants {
+    function test_getTopUpCapacity_belowMinimumTopUpAfterTopUp() public assertInvariants {
         uint256 noId = _createDepositedOperator(2);
-        cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - 2.9 ether, 10);
+        cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - 2.4 ether, 10);
         cm.syncValidatorBalance(noId, 1, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE - 0.9 ether, 10);
-        _assertCapacity(3.8 ether);
+        _assertCapacity(3.3 ether);
 
-        // A top-up leaves a capacity below the top-up step, which stays until the next update of the node operator.
-        cm.allocateDeposits(2 ether, UintArr(0), UintArr(noId), UintArr(2 ether));
-        _assertCapacity(1.8 ether);
+        // A top-up leaves a capacity below the minimum top-up, which stays until the next update of the node operator.
+        cm.allocateDeposits(2.4 ether, UintArr(0), UintArr(noId), UintArr(2.4 ether));
+        _assertCapacity(0.9 ether);
 
         // A balance report is such an update.
-        cm.syncValidatorBalance(noId, 0, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE, 11);
+        cm.syncValidatorBalance(noId, 1, ValidatorBalanceLimits.MAX_EFFECTIVE_BALANCE, 11);
         _assertCapacity(0);
     }
 
@@ -2300,7 +2382,7 @@ contract CuratedGetTopUpCapacity is CuratedCommon {
         module.obtainDepositData(keysCount, "");
     }
 
-    /// @dev The module capacity is the sum of the node operator capacities plus less than a top-up step for each.
+    /// @dev The module capacity is the sum of the node operator capacities plus less than the minimum top-up for each.
     function _assertCapacity(uint256 expected) internal view {
         assertEq(cm.getTopUpCapacity(), expected, "capacity");
 
@@ -2310,7 +2392,7 @@ contract CuratedGetTopUpCapacity is CuratedCommon {
             capacity += cm.getNodeOperatorTopUpCapacity(i);
         }
         assertGe(expected, capacity, "node operators capacity");
-        assertLe(expected - capacity, count * CuratedDepositAllocator.TOP_UP_STEP, "rounding");
+        assertLe(expected - capacity, count * ValidatorBalanceLimits.MIN_TOP_UP, "rounding");
     }
 }
 
@@ -3331,7 +3413,7 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
         cm.obtainDepositData(1, "");
 
         vm.expectEmit(address(cm));
-        emit IBaseModule.KeyAllocatedBalanceChanged(0, 0, 4 ether);
+        emit IBaseModule.KeyAllocatedBalanceChanged(0, 0, 5 ether);
 
         cm.allocateDeposits({
             maxDepositAmount: 5 ether,
@@ -3405,11 +3487,11 @@ contract CuratedTopUpKeyAllocatedBalance is CuratedCommon {
         });
 
         // Slashed head key gets no allocation; remaining key receives the full per-key limit.
-        assertEq(allocations, UintArr(0, 4 ether));
-        assertEq(cm.getKeyAllocatedBalances(noId, 0, 2), UintArr(0, 4 ether));
+        assertEq(allocations, UintArr(0, 5 ether));
+        assertEq(cm.getKeyAllocatedBalances(noId, 0, 2), UintArr(0, 5 ether));
         // The slashed key is withdrawn right on the report, so only the topped-up key is left staked.
-        assertEq(module.getTotalModuleStake(), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 4 ether);
-        assertEq(cm.getNodeOperatorBalance(noId), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 4 ether);
+        assertEq(module.getTotalModuleStake(), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 5 ether);
+        assertEq(cm.getNodeOperatorBalance(noId), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 5 ether);
     }
 
     function test_topUp_duplicateKeySharesRemainingHeadroom() public {

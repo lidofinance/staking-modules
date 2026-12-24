@@ -907,7 +907,7 @@ contract CSMTopUpQueue is CSMCommon {
         assertEq(_getTopUpQueueLength(), 0);
     }
 
-    function test_topUp_skipsSubStepTopUpLimits() public {
+    function test_topUp_skipsTopUpLimitsBelowMinimum() public {
         createNodeOperator(2);
         csm.obtainDepositData(2, "");
 
@@ -915,7 +915,7 @@ contract CSMTopUpQueue is CSMCommon {
             maxDepositAmount: 2 ether,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
-            topUpLimits: UintArr(2 ether - 1 gwei, 2 ether)
+            topUpLimits: UintArr(1 ether - 1 gwei, 2 ether)
         });
 
         assertEq(allocations, UintArr(0, 2 ether));
@@ -988,17 +988,17 @@ contract CSMTopUpQueue is CSMCommon {
         assertEq(_getTopUpQueueLength(), 2);
 
         (, uint256[] memory allocations) = csm.allocateDeposits({
-            maxDepositAmount: 4 ether,
+            maxDepositAmount: 5 ether,
             keyIndices: UintArr(0, 1),
             operatorIds: UintArr(0, 0),
             topUpLimits: UintArr(5 ether, 5 ether)
         });
 
-        assertEq(allocations, UintArr(0, 4 ether));
-        assertEq(csm.getKeyAllocatedBalances(0, 0, 2), UintArr(0, 4 ether));
+        assertEq(allocations, UintArr(0, 5 ether));
+        assertEq(csm.getKeyAllocatedBalances(0, 0, 2), UintArr(0, 5 ether));
         // The slashed key is withdrawn right on the report, so only the topped-up key is left staked.
-        assertEq(module.getTotalModuleStake(), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 4 ether);
-        assertEq(module.getNodeOperatorBalance(0), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 4 ether);
+        assertEq(module.getTotalModuleStake(), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 5 ether);
+        assertEq(module.getNodeOperatorBalance(0), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 5 ether);
         // Both the slashed head key and the topped-up follower must be cleared from the queue.
         assertEq(_getTopUpQueueLength(), 0);
     }
@@ -1096,7 +1096,7 @@ contract CSMTopUpQueue is CSMCommon {
         csm.obtainDepositData(1, "");
 
         vm.expectEmit(address(csm));
-        emit IBaseModule.KeyAllocatedBalanceChanged(0, 0, 4 ether);
+        emit IBaseModule.KeyAllocatedBalanceChanged(0, 0, 5 ether);
 
         csm.allocateDeposits({
             maxDepositAmount: 5 ether,
@@ -1144,35 +1144,83 @@ contract CSMTopUpQueue is CSMCommon {
         }
     }
 
-    function test_topUp_quantizesDepositAmountToStep() public {
-        createNodeOperator(1);
-        csm.obtainDepositData(1, "");
+    function test_topUp_roundsAmountsDownToGwei() public {
+        createNodeOperator(2);
+        csm.obtainDepositData(2, "");
 
-        (, uint256[] memory firstAllocations) = csm.allocateDeposits({
-            maxDepositAmount: 3 ether,
-            keyIndices: UintArr(0),
-            operatorIds: UintArr(0),
-            topUpLimits: UintArr(4 ether)
+        (, uint256[] memory allocations) = csm.allocateDeposits({
+            maxDepositAmount: 5 ether + 1.5 gwei,
+            keyIndices: UintArr(0, 1),
+            operatorIds: UintArr(0, 0),
+            topUpLimits: UintArr(2.5 ether + 1.5 gwei, 4 ether)
         });
 
-        assertEq(firstAllocations, UintArr(2 ether));
+        assertEq(allocations, UintArr(2.5 ether + 1 gwei, 2.5 ether));
+        assertEq(csm.getKeyAllocatedBalances(0, 0, 2), allocations);
+        assertEq(
+            module.getNodeOperatorBalance(0),
+            2 * ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 5 ether + 1 gwei
+        );
+        // The first key got its whole limit, the second one waits for the rest.
         assertEq(_getTopUpQueueLength(), 1);
-        assertEq(csm.getKeyAllocatedBalances(0, 0, 1), UintArr(2 ether));
-        assertEq(module.getTotalModuleStake(), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 2 ether);
-        assertEq(module.getNodeOperatorBalance(0), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 2 ether);
+    }
 
-        (, uint256[] memory secondAllocations) = csm.allocateDeposits({
-            maxDepositAmount: 2 ether,
-            keyIndices: UintArr(0),
-            operatorIds: UintArr(0),
-            topUpLimits: UintArr(2 ether)
+    function test_topUp_keepsKeyWhenRestOfDepositAmountIsBelowMinimum() public {
+        createNodeOperator(2);
+        csm.obtainDepositData(2, "");
+
+        (, uint256[] memory allocations) = csm.allocateDeposits({
+            maxDepositAmount: 3 ether - 1 gwei,
+            keyIndices: UintArr(0, 1),
+            operatorIds: UintArr(0, 0),
+            topUpLimits: UintArr(2 ether, 2 ether)
         });
 
-        assertEq(secondAllocations, UintArr(2 ether));
-        assertEq(_getTopUpQueueLength(), 0);
-        assertEq(csm.getKeyAllocatedBalances(0, 0, 1), UintArr(4 ether));
-        assertEq(module.getTotalModuleStake(), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 4 ether);
-        assertEq(module.getNodeOperatorBalance(0), ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE + 4 ether);
+        assertEq(allocations, UintArr(2 ether, 0));
+        assertEq(_getTopUpQueueLength(), 1);
+    }
+
+    function test_topUp_removesKeyWhenRestOfLimitIsBelowMinimum() public {
+        createNodeOperator(2);
+        csm.obtainDepositData(2, "");
+
+        (, uint256[] memory allocations) = csm.allocateDeposits({
+            maxDepositAmount: 1 ether + 1 gwei,
+            keyIndices: UintArr(0, 1),
+            operatorIds: UintArr(0, 0),
+            topUpLimits: UintArr(2 ether, 2 ether)
+        });
+
+        assertEq(allocations, UintArr(1 ether + 1 gwei, 0));
+        assertEq(_getTopUpQueueLength(), 1);
+    }
+
+    function testFuzz_topUp_allocationsAreDepositable(uint256 amount, uint256[3] memory limits) public {
+        createNodeOperator(3);
+        csm.obtainDepositData(3, "");
+
+        // The first two keys always fit, so only the last one can be allocated partially.
+        limits[0] = bound(limits[0], 0, 2016 ether);
+        limits[1] = bound(limits[1], 0, 2016 ether);
+        limits[2] = bound(limits[2], 0, 2016 ether);
+        amount = bound(amount, limits[0] + limits[1], 7000 ether);
+
+        (, uint256[] memory allocations) = csm.allocateDeposits({
+            maxDepositAmount: amount,
+            keyIndices: UintArr(0, 1, 2),
+            operatorIds: UintArr(0, 0, 0),
+            topUpLimits: UintArr(limits[0], limits[1], limits[2])
+        });
+
+        uint256 total;
+        for (uint256 i; i < 3; ++i) {
+            total += allocations[i];
+            assertLe(allocations[i], limits[i]);
+            assertEq(allocations[i] % 1 gwei, 0);
+            assertTrue(allocations[i] == 0 || allocations[i] >= 1 ether);
+        }
+        assertLe(total, amount);
+        assertEq(csm.getKeyAllocatedBalances(0, 0, 3), allocations);
     }
 
     function test_topUp_noEmitWhenKeyAtCap() public {

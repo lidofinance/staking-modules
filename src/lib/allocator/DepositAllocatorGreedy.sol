@@ -27,15 +27,17 @@ library DepositAllocatorGreedy {
     uint256 internal constant S_SCALE = uint256(1) << 96;
 
     /// @dev Expected input invariants:
-    ///      - state.capacities[i] > 0
+    ///      - state.capacities[i] >= minAmount
     ///      - state.sharesX96[i] > 0
     ///      - step > 0
+    ///      - minAmount > 0, a multiple of step
     ///      - all arrays in state have the same length n, and entries correspond to the same operators across arrays.
     ///      for i in [0..n).
     function _allocate(
         AllocationState memory state,
         uint256 allocationAmount,
-        uint256 step
+        uint256 step,
+        uint256 minAmount
     ) internal pure returns (uint256 allocated, uint256[] memory allocations) {
         uint256 n = state.sharesX96.length;
         allocations = new uint256[](n);
@@ -56,6 +58,9 @@ library DepositAllocatorGreedy {
             if (possible == 0) continue;
 
             uint256 toGive = Math.min(possible, remainder);
+            // Operators go from the largest imbalance to the smallest, so the next ones cannot get more.
+            if (toGive < minAmount) break;
+
             allocations[opIdx] = toGive;
             unchecked {
                 remainder -= toGive;

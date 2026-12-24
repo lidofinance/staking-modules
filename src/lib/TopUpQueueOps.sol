@@ -13,6 +13,7 @@ import { StakeTracker } from "./StakeTracker.sol";
 import { TopUpQueueLib, TopUpQueueItem } from "./TopUpQueueLib.sol";
 import { SigningKeys } from "./SigningKeys.sol";
 import { TransientUintUintMap, TransientUintUintMapLib } from "./TransientUintUintMapLib.sol";
+import { ValidatorBalanceLimits } from "./ValidatorBalanceLimits.sol";
 
 /// @dev External deployment-linked library used by CSModule to reduce bytecode size.
 library TopUpQueueOps {
@@ -31,9 +32,6 @@ library TopUpQueueOps {
         TransientUintUintMap operatorIndexes;
         uint256 operatorsCount;
     }
-
-    // StakingRouter expects non-zero top-up allocations to be at least 1 ether.
-    uint256 internal constant TOP_UP_STEP = 2 ether;
 
     function allocateDeposits(
         ModuleLinearStorage.BaseModuleStorage storage $,
@@ -62,9 +60,6 @@ library TopUpQueueOps {
         uint256 maxDepositAmount,
         TopUpKeyParams memory data
     ) private returns (bytes[] memory pubkeys, uint256[] memory allocations) {
-        // Keep batch allocations on the same top-up step as per-key limits.
-        maxDepositAmount = _quantizeAmount(maxDepositAmount);
-
         uint256 keyCount = data.keyIndices.length;
         pubkeys = new bytes[](keyCount);
         allocations = new uint256[](keyCount);
@@ -83,10 +78,12 @@ library TopUpQueueOps {
 
             pubkeys[i] = SigningKeys.loadKeys(item.noId(), item.keyIndex(), 1);
 
-            uint256 limit = _quantizeAmount(data.topUpLimits[i]);
+            uint256 limit = data.topUpLimits[i];
 
-            if (maxDepositAmount > 0 && limit > 0) {
-                allocations[i] = Math.min(limit, maxDepositAmount);
+            // The rest of the deposit amount can be below MIN_TOP_UP, not only the limit.
+            allocations[i] = ValidatorBalanceLimits.quantizeTopUp(Math.min(limit, maxDepositAmount));
+
+            if (allocations[i] > 0) {
                 maxDepositAmount -= allocations[i];
 
                 _applyKeyAllocation({
@@ -98,7 +95,8 @@ library TopUpQueueOps {
                 });
             }
 
-            if (allocations[i] == limit) {
+            // The key leaves the queue when it has no room for one more top-up.
+            if (limit - allocations[i] < ValidatorBalanceLimits.MIN_TOP_UP) {
                 topUpQueue.dequeue();
                 emit ICSModule.TopUpQueueItemProcessed(item.noId(), item.keyIndex());
             } else if (i < keyCount - 1) revert ICSModule.UnexpectedExtraKey();
@@ -131,12 +129,6 @@ library TopUpQueueOps {
             unchecked {
                 applied.increments[operatorIndex - 1] += increment;
             }
-        }
-    }
-
-    function _quantizeAmount(uint256 value) private pure returns (uint256 quantized) {
-        unchecked {
-            quantized = value - (value % TOP_UP_STEP);
         }
     }
 }
