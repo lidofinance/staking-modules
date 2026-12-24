@@ -33,7 +33,6 @@ library CuratedDepositAllocator {
     }
 
     uint256 internal constant DEPOSIT_STEP = 1;
-    uint256 internal constant TOP_UP_STEP = 2 ether;
 
     /// @notice Allocate new validator deposits across curated operators.
     /// @dev Input preparation and iteration behavior:
@@ -60,6 +59,7 @@ library CuratedDepositAllocator {
         (allocated, allocations) = _computeAllocations({
             operatorsData: data,
             step: DEPOSIT_STEP,
+            minAmount: DEPOSIT_STEP,
             allocationAmount: depositsCount
         });
 
@@ -167,7 +167,8 @@ library CuratedDepositAllocator {
         uint256[] memory eligibleAllocations;
         (allocated, eligibleAllocations) = _computeAllocations({
             operatorsData: data,
-            step: TOP_UP_STEP,
+            step: ValidatorBalanceLimits.TOP_UP_STEP,
+            minAmount: ValidatorBalanceLimits.MIN_TOP_UP,
             allocationAmount: allocationAmount
         });
 
@@ -310,7 +311,7 @@ library CuratedDepositAllocator {
         if (ExcludedTopUpCapacity.get(operatorId) != 0) return (0, 0, 0);
 
         uint256 balance = StakeTracker.getOperatorBalance($, operatorId);
-        capacity = quantizeForTopUp(_topUpHeadroomWei($.nodeOperators[operatorId], balance));
+        capacity = ValidatorBalanceLimits.quantizeTopUp(_topUpHeadroomWei($.nodeOperators[operatorId], balance));
         if (capacity == 0) return (0, 0, 0);
 
         uint256 externalStake;
@@ -430,7 +431,7 @@ library CuratedDepositAllocator {
     /// @notice Returns the top-up capacity of an operator as the top-up allocation counts it.
     /// @param $ Base module storage pointer.
     /// @param operatorId Operator id.
-    /// @return capacity Capacity in wei, a multiple of TOP_UP_STEP. Zero for an operator left out of the allocation.
+    /// @return capacity Capacity in wei, at least MIN_TOP_UP. Zero for an operator left out of the allocation.
     function getOperatorTopUpCapacity(
         ModuleLinearStorage.BaseModuleStorage storage $,
         uint256 operatorId
@@ -440,7 +441,7 @@ library CuratedDepositAllocator {
 
     /// @notice Returns the top-up capacity of an operator skipped by the top-up allocation, zero otherwise.
     /// @dev An operator is skipped when:
-    ///         - its capacity is below TOP_UP_STEP
+    ///         - its capacity is below MIN_TOP_UP
     ///         - its top-up allocation is disabled
     ///         - its slashing settlement period has not passed
     ///         - its explicit target limit is exceeded
@@ -455,7 +456,7 @@ library CuratedDepositAllocator {
         NodeOperator storage no = $.nodeOperators[operatorId];
         excluded = _topUpHeadroomWei(no, StakeTracker.getOperatorBalance($, operatorId));
 
-        if (excluded < TOP_UP_STEP) return excluded;
+        if (excluded < ValidatorBalanceLimits.MIN_TOP_UP) return excluded;
         if (!TopUpAllocationLib.isEnabled(operatorId)) return excluded;
         if (block.timestamp < $.slashingSettleDeadline[operatorId]) return excluded;
         if (NodeOperatorOps.isTargetLimitExceeded(no)) return excluded;
@@ -463,11 +464,6 @@ library CuratedDepositAllocator {
         if (ICuratedModule(address(this)).META_REGISTRY().getNodeOperatorWeight(operatorId) == 0) return excluded;
 
         return 0;
-    }
-
-    /// @dev Quantizes a value down to the nearest multiple of TOP_UP_STEP.
-    function quantizeForTopUp(uint256 value) internal pure returns (uint256) {
-        return DepositAllocatorGreedy._quantize(value, TOP_UP_STEP);
     }
 
     function _distributeAllocationsWithinLimits(
@@ -490,12 +486,10 @@ library CuratedDepositAllocator {
                 --allocationIndex;
 
                 uint256 remaining = remainingOperatorAllocations[allocationIndex];
-                if (remaining == 0) continue;
+                // The rest of the operator allocation can be below MIN_TOP_UP, not only the limit.
+                uint256 amount = ValidatorBalanceLimits.quantizeTopUp(Math.min(remaining, topUpLimits[i]));
+                if (amount == 0) continue;
 
-                uint256 limit = quantizeForTopUp(topUpLimits[i]);
-                if (limit == 0) continue;
-
-                uint256 amount = Math.min(remaining, limit);
                 allocations[i] = amount;
                 remainingOperatorAllocations[allocationIndex] = remaining - amount;
             }
@@ -539,13 +533,19 @@ library CuratedDepositAllocator {
     function _computeAllocations(
         DepositableOperatorsData memory operatorsData,
         uint256 step,
+        uint256 minAmount,
         uint256 allocationAmount
     ) private pure returns (uint256 allocated, uint256[] memory allocations) {
-        // allocationAmount > 0 and step > 0 are guaranteed by the callers.
+        // allocationAmount > 0, step > 0 and minAmount > 0 are guaranteed by the callers.
 
         _normalizeWeightsToShares(operatorsData);
 
-        (allocated, allocations) = DepositAllocatorGreedy._allocate(operatorsData.alloc, allocationAmount, step);
+        (allocated, allocations) = DepositAllocatorGreedy._allocate(
+            operatorsData.alloc,
+            allocationAmount,
+            step,
+            minAmount
+        );
     }
 
     function _compactAllocations(

@@ -30,12 +30,14 @@ library DepositAllocatorGreedy {
     ///      - state.capacities[i] > 0
     ///      - state.sharesX96[i] > 0
     ///      - step > 0
+    ///      - minAmount > 0
     ///      - all arrays in state have the same length n, and entries correspond to the same operators across arrays.
     ///      for i in [0..n).
     function _allocate(
         AllocationState memory state,
         uint256 allocationAmount,
-        uint256 step
+        uint256 step,
+        uint256 minAmount
     ) internal pure returns (uint256 allocated, uint256[] memory allocations) {
         uint256 n = state.sharesX96.length;
         allocations = new uint256[](n);
@@ -46,14 +48,14 @@ library DepositAllocatorGreedy {
         allocationAmount = _quantize(allocationAmount, step);
         uint256 remainder = allocationAmount;
 
-        while (heapSize > 0 && remainder > 0) {
+        while (heapSize > 0 && remainder >= minAmount) {
             PackedSortKey key = heap.popMax(heapSize);
             unchecked {
                 --heapSize;
             }
             uint256 opIdx = key.unpackIndex();
             uint256 possible = Math.min(key.unpackImbalance(), _quantize(state.capacities[opIdx], step));
-            if (possible == 0) continue;
+            if (possible < minAmount) continue;
 
             uint256 toGive = Math.min(possible, remainder);
             allocations[opIdx] = toGive;

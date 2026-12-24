@@ -10,6 +10,7 @@ import { Arrays } from "@openzeppelin/contracts/utils/Arrays.sol";
 
 import { BondCurve } from "src/abstract/BondCurve.sol";
 import { IBondCurve } from "src/interfaces/IBondCurve.sol";
+import { MAX_BP } from "src/lib/Constants.sol";
 
 contract BondCurveTestable is BondCurve {
     function initialize(IBondCurve.BondCurveIntervalInput[] calldata bondCurve) public initializer {
@@ -536,7 +537,6 @@ contract BondCurveTest is Test {
 }
 
 contract BondCurveScaledTest is BondCurveTest {
-    uint256 internal constant MAX_BP = 10_000;
     uint256 internal constant MUL_1_5X = 15_000;
 
     function test_getBondAmountByKeysCount_withMultiplier_IdentityAtMaxBP() public view {
@@ -612,7 +612,6 @@ contract BondCurveFuzz is Test {
     uint256 public constant MAX_BOND_CURVE_INTERVALS_COUNT = 100;
     uint256 public constant MAX_FROM_KEYS_COUNT_VALUE = 10000;
     uint256 public constant MAX_TREND_VALUE = 1000 ether;
-    uint256 public constant MAX_BP = 10_000;
     uint256 public constant MAX_MULTIPLIER = 100_000_000;
 
     function testFuzz_keysAndBondValues(

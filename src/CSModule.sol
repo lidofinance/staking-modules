@@ -109,6 +109,7 @@ contract CSModule is ICSModule, BaseModule {
     /// @dev The function strictly follows the top-up queue.
     ///      If the provided deposit amount can be distributed only on 4 keys, but 5 keys were provided, then the function reverts.
     ///      Keys of an operator above its explicit target limit get a zero allocation and are dequeued when processed.
+    ///      A key is dequeued when less than 1 ETH of its top-up limit is left, since the minimum top-up is 1 ETH.
     function allocateDeposits(
         uint256 maxDepositAmount,
         uint256[] calldata keyIndices,

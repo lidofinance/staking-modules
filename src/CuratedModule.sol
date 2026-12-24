@@ -287,9 +287,9 @@ contract CuratedModule is ICuratedModule, BaseModule {
     }
 
     /// @inheritdoc IStakingModuleV2
-    /// @dev A key takes top-ups in whole steps, so its capacity below one top-up step is counted here but never
-    ///      accepted. It is not rounded off: that needs rounded key balances, which the stake and the penalties
-    ///      are counted from. The remainder is gone once the key is reported at MAX_EFFECTIVE_BALANCE.
+    /// @dev A key takes top-ups of at least 1 ETH, so its capacity below 1 ETH is counted here but never accepted.
+    ///      It is not rounded off: that needs rounded key balances, which the stake and the penalties are counted
+    ///      from. The remainder is gone once the key is reported at MAX_EFFECTIVE_BALANCE.
     function getTopUpCapacity() external view returns (uint256) {
         BaseModuleStorage storage $ = _baseStorage();
         // Top-ups are not accepted until the deposit info is refreshed. Zero is returned instead of reverting,
@@ -389,7 +389,7 @@ contract CuratedModule is ICuratedModule, BaseModule {
 
     /// @dev Updates the excluded top-up capacity of the Node Operator. Has to be called on every change of its
     ///      keys, balance, limits, weight or top-up allocation flag. Two things are picked up only by the next call:
-    ///      a capacity below the top-up step left by a top-up, and the end of a slashing settlement period.
+    ///      a capacity below the minimum top-up left by a top-up, and the end of a slashing settlement period.
     function _syncTopUpCapacity(uint256 nodeOperatorId) internal {
         ExcludedTopUpCapacity.set(
             nodeOperatorId,

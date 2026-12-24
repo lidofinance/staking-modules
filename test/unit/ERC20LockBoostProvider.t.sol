@@ -21,6 +21,7 @@ import { IStepwiseWeightBoost, Step } from "src/interfaces/IStepwiseWeightBoost.
 import { ISnapshotDelegationLockVault } from "src/interfaces/ISnapshotDelegationLockVault.sol";
 import { MetaRegistry } from "src/MetaRegistry.sol";
 import { NodeOperator, NodeOperatorManagementProperties } from "src/interfaces/IBaseModule.sol";
+import { MAX_BP } from "src/lib/Constants.sol";
 
 import { CuratedMock } from "../helpers/mocks/CuratedMock.sol";
 import { StakingRouterMock } from "../helpers/mocks/StakingRouterMock.sol";
@@ -100,7 +101,6 @@ contract ERC20LockBoostProviderBaseTest is Test, Utilities, Fixtures {
     uint256 internal constant NODE_OPERATOR_ID = 0;
     uint256 internal constant GROUP_ID = 1;
     uint256 internal constant BASE_WEIGHT = 10000;
-    uint16 internal constant MAX_BP = 10000;
     uint256 internal constant MIN_LOCK_PERIOD = 1 days;
     uint256 internal constant MAX_LOCK_PERIOD = 365 days;
     uint256 internal constant LOCK_PERIOD = 30 days;
