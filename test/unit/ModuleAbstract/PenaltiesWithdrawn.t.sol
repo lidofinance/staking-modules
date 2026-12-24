@@ -37,6 +37,7 @@ abstract contract ModuleProofBasedExitAccounting is ModuleFixtures {
         assertEq(uint256(vm.load(address(module), statusSlot)), 1);
 
         _finalizeExitAccountingUpgrade();
+        module.batchDepositInfoUpdate(1);
         module.updateExitedValidatorsCount(_encodeNodeOperatorId(noId), _encodeUint128Value(3));
 
         assertEq(uint256(module.getKeyExitStatus(noId, 0)), uint256(ExitStatus.WITHDRAWN));

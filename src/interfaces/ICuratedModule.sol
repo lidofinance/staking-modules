@@ -78,7 +78,7 @@ interface ICuratedModule is IBaseModule, IStakingModuleV2 {
         uint256 keyIndex
     ) external view returns (uint64 slot, uint64 withdrawalIndex);
 
-    /// @notice Migrates a V2 proxy to proof-based exit accounting.
+    /// @notice Migrates a V2 proxy to proof-based exit accounting and requests a full update of deposit info.
     /// @dev Must be called atomically with the proxy upgrade.
     function finalizeUpgradeV3() external;
 
