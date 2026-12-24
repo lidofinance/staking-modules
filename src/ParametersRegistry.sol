@@ -8,6 +8,7 @@ import { Initializable } from "@openzeppelin/contracts-upgradeable/proxy/utils/I
 import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
 import { IParametersRegistry } from "./interfaces/IParametersRegistry.sol";
+import { MAX_BP } from "./lib/Constants.sol";
 
 /// @dev There are no upper limit checks except for the basis points (BP) values
 ///      since with the introduction of Dual Governance any malicious changes to the parameters can be objected by stETH holders.
@@ -25,10 +26,6 @@ contract ParametersRegistry is IParametersRegistry, Initializable, AccessControl
     bytes32 public constant MANAGE_REWARD_SHARE_ROLE = keccak256("MANAGE_REWARD_SHARE_ROLE");
     bytes32 public constant MANAGE_VALIDATOR_EXIT_PARAMETERS_ROLE = keccak256("MANAGE_VALIDATOR_EXIT_PARAMETERS_ROLE");
     bytes32 public constant MANAGE_CURVE_PARAMETERS_ROLE = keccak256("MANAGE_CURVE_PARAMETERS_ROLE");
-
-    /// @dev Maximal value for basis points (BP)
-    ///      1 BP = 0.01%
-    uint256 internal constant MAX_BP = 10000;
 
     /// @dev QUEUE_LOWEST_PRIORITY identifies the range of available priorities: [0; QUEUE_LOWEST_PRIORITY].
     ///      Unused in CuratedModule.sol

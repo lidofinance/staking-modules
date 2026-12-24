@@ -11,6 +11,7 @@ import { NodeOperatorStrikes } from "src/NodeOperatorStrikes.sol";
 import { INodeOperatorStrikes, StrikeInput, Strike } from "src/interfaces/INodeOperatorStrikes.sol";
 import { IWeightBoostProvider } from "src/interfaces/IWeightBoostProvider.sol";
 import { IStepwiseWeightBoost, Step } from "src/interfaces/IStepwiseWeightBoost.sol";
+import { MAX_BP } from "src/lib/Constants.sol";
 
 import { CuratedProviderFixture } from "../helpers/CuratedProviderFixture.sol";
 import { StepwiseWeightBoostBehaviour } from "../helpers/StepwiseWeightBoostBehaviour.sol";
@@ -24,7 +25,6 @@ contract NodeOperatorStrikesBaseTest is Test, Utilities, Fixtures, CuratedProvid
     address public committee;
     address public stranger;
 
-    uint256 internal constant MAX_BP = 10_000;
     uint256 internal constant LIFETIME = 30 days;
     bytes32 internal constant CATEGORY = keccak256("performance");
     uint256 internal constant NO_ID = 0;

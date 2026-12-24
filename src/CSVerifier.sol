@@ -5,6 +5,7 @@ pragma solidity 0.8.33;
 
 import { BeaconBlockHeader, Slot, Validator, Withdrawal, gweiToWei } from "./lib/Types.sol";
 import { BaseVerifier } from "./abstract/BaseVerifier.sol";
+import { MAX_BP } from "./lib/Constants.sol";
 import { SSZ } from "./lib/SSZ.sol";
 
 import { ICSVerifier } from "./interfaces/ICSVerifier.sol";
@@ -17,8 +18,6 @@ contract CSVerifier is ICSVerifier, BaseVerifier {
     using SSZ for BeaconBlockHeader;
     using SSZ for Withdrawal;
     using SSZ for Validator;
-
-    uint256 internal constant MAX_BP = 10_000;
 
     /// @dev Minimum withdrawal amount as a ratio of the expected validator balance,
     ///      expressed in basis points (10 000 = 100%).

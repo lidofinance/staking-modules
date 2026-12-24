@@ -11,6 +11,7 @@ import { CustomFeeRegistry } from "src/CustomFeeRegistry.sol";
 import { ICustomFeeRegistry } from "src/interfaces/ICustomFeeRegistry.sol";
 import { IWeightBoostProvider } from "src/interfaces/IWeightBoostProvider.sol";
 import { IStepwiseWeightBoost, Step } from "src/interfaces/IStepwiseWeightBoost.sol";
+import { MAX_BP } from "src/lib/Constants.sol";
 
 import { CuratedProviderFixture } from "../helpers/CuratedProviderFixture.sol";
 import { StepwiseWeightBoostBehaviour } from "../helpers/StepwiseWeightBoostBehaviour.sol";
@@ -24,7 +25,6 @@ contract CustomFeeRegistryBaseTest is Test, Utilities, Fixtures, CuratedProvider
     address public nodeOperatorOwner;
     address public stranger;
 
-    uint256 internal constant MAX_BP = 10_000;
     uint256 internal constant COOLDOWN = 15 days;
     uint256 internal constant NO_ID = 0;
 
