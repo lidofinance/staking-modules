@@ -63,11 +63,8 @@ contract CuratedModule is ICuratedModule, BaseModule {
     /// @inheritdoc ICuratedModule
     function finalizeUpgradeV3() external reinitializer(INITIALIZED_VERSION) {
         NodeOperatorOps.migrateExitedValidatorsCount(_baseStorage());
-        uint256 operatorsCount = _baseStorage().nodeOperatorsCount;
-        for (uint256 i; i < operatorsCount; ++i) {
-            _syncTopUpCapacity(i);
-        }
-        _incrementModuleNonce();
+        // The batch update fills the excluded top-up capacity, deposits and top-ups are on hold until it is done.
+        _requestFullDepositInfoUpdate();
     }
 
     /// @inheritdoc ICuratedModule

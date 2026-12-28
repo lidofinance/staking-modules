@@ -387,9 +387,7 @@ abstract contract BaseModule is
     /// @inheritdoc IBaseModule
     function requestFullDepositInfoUpdate() external {
         _canRequestDepositInfoUpdate();
-        _baseStorage().upToDateOperatorDepositInfoCount = 0;
-        emit FullDepositInfoUpdateRequested();
-        _incrementModuleNonce();
+        _requestFullDepositInfoUpdate();
     }
 
     /// @inheritdoc IBaseModule
@@ -631,6 +629,16 @@ abstract contract BaseModule is
 
         // Module is on pause initially and should be resumed during the vote
         _pauseFor(PausableUntil.PAUSE_INFINITELY);
+    }
+
+    function _requestFullDepositInfoUpdate() internal {
+        BaseModuleStorage storage $ = _baseStorage();
+        // Nothing to request: the next batch update starts from the first operator anyway.
+        if ($.upToDateOperatorDepositInfoCount == 0) return;
+
+        $.upToDateOperatorDepositInfoCount = 0;
+        emit FullDepositInfoUpdateRequested();
+        _incrementModuleNonce();
     }
 
     function _updateDepositInfo(uint256 nodeOperatorId) internal virtual {

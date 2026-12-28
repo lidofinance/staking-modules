@@ -6,6 +6,7 @@ pragma solidity 0.8.33;
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { NodeOperator } from "src/interfaces/IBaseModule.sol";
 import { IStakingRouter } from "src/interfaces/IStakingRouter.sol";
+import { ValidatorBalanceLimits } from "src/lib/ValidatorBalanceLimits.sol";
 
 import { ModuleTypeBase } from "./ModuleTypeBase.sol";
 
@@ -241,8 +242,9 @@ abstract contract StakingRouterIntegrationTestBase is ModuleTypeBase {
         for (uint256 i; i < stakingModuleIds.length; ++i) {
             if (stakingModuleIds[i] == moduleId) {
                 expected = allocated[i];
-                uint256 maxTopUpPerBlockWei = uint256(stakingRouter.getMaxTopUpPerBlockGwei()) * 1 gwei;
-                expected = Math.min(expected, maxTopUpPerBlockWei);
+                uint256 maxTopUp = stakingRouter.getStakingModuleMaxDepositsPerBlock(moduleId) *
+                    ValidatorBalanceLimits.MIN_ACTIVATION_BALANCE;
+                expected = Math.min(expected, maxTopUp);
                 return expected - (expected % 1 gwei);
             }
         }

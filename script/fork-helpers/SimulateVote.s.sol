@@ -3,20 +3,56 @@
 
 pragma solidity 0.8.33;
 
+import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { Script } from "forge-std/Script.sol";
 import { console } from "forge-std/console.sol";
 
 import { IStakingRouter } from "../../src/interfaces/IStakingRouter.sol";
 import { IBurner } from "../../src/interfaces/IBurner.sol";
+import { ICircuitBreaker } from "../../src/interfaces/ICircuitBreaker.sol";
+import { IMetaRegistry } from "../../src/interfaces/IMetaRegistry.sol";
+import { ICSModule } from "../../src/interfaces/ICSModule.sol";
+import { ICuratedModule } from "../../src/interfaces/ICuratedModule.sol";
+import { IValidatorStrikes } from "../../src/interfaces/IValidatorStrikes.sol";
+import { BaseModule } from "../../src/abstract/BaseModule.sol";
+import { BaseVerifier } from "../../src/abstract/BaseVerifier.sol";
+import { Ejector } from "../../src/Ejector.sol";
+import { FeeOracle } from "../../src/FeeOracle.sol";
+import { ParametersRegistry } from "../../src/ParametersRegistry.sol";
+import { OssifiableProxy } from "../../src/lib/proxy/OssifiableProxy.sol";
 
+import { IEmergencyProtectedTimelock } from "../interfaces/IEmergencyProtectedTimelock.sol";
 import { Votes } from "../votes/Votes.sol";
+import { Phase2Upgrade, ModuleUpgrade, MetaRegistryUpgrade } from "../votes/Phase2Upgrade.sol";
 import { ForkHelpersCommon } from "./Common.sol";
 
 contract SimulateVote is Script, ForkHelpersCommon {
     // curated-onchain-v1, the only external module allowed by LIP-33.
     uint8 internal constant NOR_MODULE_ID = 1;
 
+    // Dropped by the Phase-2 modules.
+    bytes32 internal constant REPORT_SLASHED_WITHDRAWN_VALIDATORS_ROLE =
+        keccak256("REPORT_SLASHED_WITHDRAWN_VALIDATORS_ROLE");
+
+    // Aragon CallsScript, the EVM script format of Agent.forward
+    bytes4 internal constant CALLS_SCRIPT_SPEC_ID = 0x00000001;
+    // CallsScript copies the whole script to memory three times per step, so one script with all the steps costs
+    // millions of gas.
+    uint256 internal constant STEPS_PER_FORWARD = 25;
+
+    struct Call {
+        address target;
+        bytes data;
+    }
+
+    /// @dev The steps of the pending votes, every one of them made by the Agent.
+    Call[] internal _calls;
+    address internal _dgTimelock;
+    address internal _agent;
+
     error WrongModuleType();
+    error MetaRegistryUpgradeMissing();
+    error UnexpectedAdmin(address actual, address expected);
 
     /// @dev Simulation helper only.
     ///      In a real governance vote, all steps below are expected to be executed atomically
@@ -165,7 +201,188 @@ contract SimulateVote is Script, ForkHelpersCommon {
     }
 
     /// @dev Simulates the pending votes of the chain found in `VOTES_DIR`, in the order they are to be executed.
-    function run() external {}
+    function run() external {
+        address agent = _phase2Upgrade();
+        if (agent == address(0)) return;
+
+        vm.startBroadcast(agent);
+        for (uint256 i; i < _calls.length; ++i) {
+            (bool success, bytes memory result) = _calls[i].target.call(_calls[i].data);
+            if (!success) {
+                // Bubble up the revert data of the failed step.
+                assembly ("memory-safe") {
+                    revert(add(result, 32), mload(result))
+                }
+            }
+        }
+        vm.stopBroadcast();
+    }
+
+    /// @dev Writes the pending votes as one Dual Governance proposal to `PROPOSAL_FILE`: the calldata of
+    ///      `EmergencyProtectedTimelock.submit` with calls of `Agent.forward`, the timelock, its governance and delays.
+    ///      `just vote-pending-dg` executes it as real transactions.
+    function writeDualGovernanceProposal() external {
+        address agent = _phase2Upgrade();
+        if (agent == address(0)) return;
+
+        uint256 count = Math.ceilDiv(_calls.length, STEPS_PER_FORWARD);
+        IEmergencyProtectedTimelock.ExternalCall[] memory calls = new IEmergencyProtectedTimelock.ExternalCall[](count);
+        for (uint256 i; i < count; ++i) {
+            // Aragon CallsScript: the spec id, then the target, the calldata length and the calldata of every call.
+            bytes memory evmScript = abi.encodePacked(CALLS_SCRIPT_SPEC_ID);
+            uint256 end = Math.min((i + 1) * STEPS_PER_FORWARD, _calls.length);
+            for (uint256 j = i * STEPS_PER_FORWARD; j < end; ++j) {
+                bytes memory data = _calls[j].data;
+                evmScript = abi.encodePacked(evmScript, _calls[j].target, uint32(data.length), data);
+            }
+            calls[i] = IEmergencyProtectedTimelock.ExternalCall({
+                target: agent,
+                value: 0,
+                payload: abi.encodeWithSignature("forward(bytes)", evmScript)
+            });
+        }
+
+        IEmergencyProtectedTimelock timelock = IEmergencyProtectedTimelock(_dgTimelock);
+        bytes memory submit = abi.encodeCall(timelock.submit, (timelock.getAdminExecutor(), calls));
+
+        string memory out = "proposal";
+        vm.serializeAddress(out, "timelock", address(timelock));
+        vm.serializeAddress(out, "governance", timelock.getGovernance());
+        vm.serializeUint(out, "afterSubmitDelay", timelock.getAfterSubmitDelay());
+        vm.serializeUint(out, "afterScheduleDelay", timelock.getAfterScheduleDelay());
+        vm.serializeUint(out, "stepsCount", _calls.length);
+        vm.writeJson(vm.serializeBytes(out, "submitCalldata", submit), vm.envString("PROPOSAL_FILE"));
+    }
+
+    /// @dev Collects the steps of the vote into `_calls`, every one of them made by the Agent. Returns the Agent, or
+    ///      zero when the vote is not pending.
+    ///      In a real governance vote, all steps are executed atomically in a single transaction by the Dual
+    ///      Governance proposal.
+    function _phase2Upgrade() internal returns (address agent) {
+        (bool pending, string memory json) = _pendingVote(Phase2Upgrade.NAME);
+        if (!pending) return address(0);
+        _dgTimelock = vm.parseJsonAddress(json, ".dgTimelock");
+
+        // The core upgrade is executed before these steps. It also sets the gateway limits of the new Ejectors.
+        _upgradeModule(json, "csm");
+        _upgradeModule(json, "csm0x02");
+        _upgradeModule(json, "curated");
+        return _agent;
+    }
+
+    function _upgradeModule(string memory json, string memory moduleKey) internal {
+        (bool found, ModuleUpgrade memory u) = Phase2Upgrade.readModule(json, moduleKey);
+        if (!found) {
+            console.log("No Phase-2 upgrade for", moduleKey);
+            return;
+        }
+
+        bool curated = keccak256(bytes(moduleKey)) == keccak256("curated");
+        MetaRegistryUpgrade memory m;
+        if (curated) {
+            (found, m) = Phase2Upgrade.readMetaRegistry(json);
+            if (!found) revert MetaRegistryUpgradeMissing();
+        }
+
+        address agent = _prepareAdmin(u.module);
+        address proxyAdmin = OssifiableProxy(payable(u.module)).proxy__getAdmin();
+        if (proxyAdmin != agent) revert UnexpectedAdmin(proxyAdmin, agent);
+        if (_agent != address(0) && _agent != agent) revert UnexpectedAdmin(agent, _agent);
+        _agent = agent;
+        vm.label(agent, "agent");
+
+        // 1. Upgrade ParametersRegistry and finalize v4 in a single call
+        _call(
+            u.parametersRegistry,
+            abi.encodeCall(
+                OssifiableProxy.proxy__upgradeToAndCall,
+                (
+                    u.parametersRegistryImpl,
+                    abi.encodeCall(ParametersRegistry.finalizeUpgradeV4, (u.slashingPenalty, u.livenessThreshold))
+                )
+            )
+        );
+        // 2. Upgrade Accounting
+        _call(u.accounting, abi.encodeCall(OssifiableProxy.proxy__upgradeTo, (u.accountingImpl)));
+        // 3-5. Set the consensus version of FeeOracle, holding the role for this step only
+        FeeOracle oracle = FeeOracle(u.feeOracle);
+        bytes32 versionRole = oracle.MANAGE_CONSENSUS_VERSION_ROLE();
+        _call(u.feeOracle, abi.encodeCall(oracle.grantRole, (versionRole, agent)));
+        _call(u.feeOracle, abi.encodeCall(oracle.setConsensusVersion, (u.consensusVersion)));
+        _call(u.feeOracle, abi.encodeCall(oracle.revokeRole, (versionRole, agent)));
+        // 6. Upgrade ExitPenalties
+        _call(u.exitPenalties, abi.encodeCall(OssifiableProxy.proxy__upgradeTo, (u.exitPenaltiesImpl)));
+        // 7. Upgrade MetaRegistry (Curated only)
+        if (curated) _call(m.metaRegistry, abi.encodeCall(OssifiableProxy.proxy__upgradeTo, (m.metaRegistryImpl)));
+        // 8. Upgrade the module and run its finalizer in a single call
+        bytes memory finalizer = curated
+            ? abi.encodeCall(ICuratedModule.finalizeUpgradeV3, ())
+            : abi.encodeCall(ICSModule.finalizeUpgradeV4, ());
+        _call(u.module, abi.encodeCall(OssifiableProxy.proxy__upgradeToAndCall, (u.moduleImpl, finalizer)));
+
+        BaseModule moduleImpl = BaseModule(u.moduleImpl);
+        BaseVerifier oldVerifier = BaseVerifier(u.oldVerifier);
+        Ejector oldEjector = Ejector(payable(u.oldEjector));
+
+        // 9-10. Revoke the module roles of the previous Verifier
+        _call(u.module, abi.encodeCall(moduleImpl.revokeRole, (moduleImpl.VERIFIER_ROLE(), u.oldVerifier)));
+        _call(
+            u.module,
+            abi.encodeCall(
+                moduleImpl.revokeRole,
+                (moduleImpl.REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE(), u.oldVerifier)
+            )
+        );
+        // 11-12. Grant the module roles to the new Verifier
+        _call(u.module, abi.encodeCall(moduleImpl.grantRole, (moduleImpl.VERIFIER_ROLE(), u.newVerifier)));
+        _call(
+            u.module,
+            abi.encodeCall(moduleImpl.grantRole, (moduleImpl.REPORT_REGULAR_WITHDRAWN_VALIDATORS_ROLE(), u.newVerifier))
+        );
+        // 13. Register the new Verifier in CircuitBreaker with the pauser of the previous one
+        _call(u.circuitBreaker, abi.encodeCall(ICircuitBreaker.registerPauser, (u.newVerifier, u.verifierPauser)));
+        // 14. Unregister the previous Verifier from CircuitBreaker (a zero pauser removes it)
+        _call(u.circuitBreaker, abi.encodeCall(ICircuitBreaker.registerPauser, (u.oldVerifier, address(0))));
+        // 15-16. Revoke the roles of ResealManager on the previous Verifier
+        _call(u.oldVerifier, abi.encodeCall(oldVerifier.revokeRole, (oldVerifier.PAUSE_ROLE(), u.resealManager)));
+        _call(u.oldVerifier, abi.encodeCall(oldVerifier.revokeRole, (oldVerifier.RESUME_ROLE(), u.resealManager)));
+
+        // 17. Point ValidatorStrikes to the new Ejector
+        _call(u.strikes, abi.encodeCall(IValidatorStrikes.setEjector, (u.newEjector)));
+        // 18. Register the new Ejector in CircuitBreaker with the pauser of the previous one
+        _call(u.circuitBreaker, abi.encodeCall(ICircuitBreaker.registerPauser, (u.newEjector, u.ejectorPauser)));
+        // 19. Unregister the previous Ejector from CircuitBreaker
+        _call(u.circuitBreaker, abi.encodeCall(ICircuitBreaker.registerPauser, (u.oldEjector, address(0))));
+        // 20-21. Revoke the roles of ResealManager on the previous Ejector
+        _call(u.oldEjector, abi.encodeCall(oldEjector.revokeRole, (oldEjector.PAUSE_ROLE(), u.resealManager)));
+        _call(u.oldEjector, abi.encodeCall(oldEjector.revokeRole, (oldEjector.RESUME_ROLE(), u.resealManager)));
+
+        // 22. Revoke the role the new module drops
+        if (u.slashedWithdrawnReporter != address(0)) {
+            _call(
+                u.module,
+                abi.encodeCall(
+                    moduleImpl.revokeRole,
+                    (REPORT_SLASHED_WITHDRAWN_VALIDATORS_ROLE, u.slashedWithdrawnReporter)
+                )
+            );
+        }
+
+        if (!curated) return;
+
+        // 23. Add NodeOperatorStrikes to MetaRegistry as a weight boost provider
+        _call(
+            m.metaRegistry,
+            abi.encodeCall(
+                IMetaRegistry.addWeightBoostProvider,
+                (m.nodeOperatorStrikes, IMetaRegistry.WeightBoostProviderMode.PerNodeOperator)
+            )
+        );
+    }
+
+    function _call(address target, bytes memory data) internal {
+        _calls.push(Call({ target: target, data: data }));
+    }
 
     /// @dev A vote is pending while its file exists and its Dual Governance proposal is not executed.
     function _pendingVote(string memory name) internal view returns (bool pending, string memory json) {

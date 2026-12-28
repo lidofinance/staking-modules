@@ -24,10 +24,6 @@ contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
     CommonDeployParams internal deployParams;
     uint256 internal defaultSlashingPenalty;
     uint256 internal defaultLivenessThreshold;
-    uint256 expectedModuleScratchNonce;
-    uint256 expectedModuleScratchNonceFromGates;
-    uint256 expectedModuleScratchNonceFromWeightBoostProviders;
-    uint256 expectedModuleScratchNonceFromWeightBoostProviderConfigChanges;
 
     function setUp() public {
         Env memory env = envVars();
@@ -44,29 +40,6 @@ contract DeploymentBaseTest is Test, Utilities, DeploymentFixtures {
         if (vm.keyExistsJson(config, thresholdKey)) {
             defaultLivenessThreshold = vm.parseJsonUint(config, thresholdKey);
         }
-
-        if (moduleType == ModuleType.Curated) {
-            // Curated deployment sets bond-curve weights once per gate. Each set triggers
-            // requestFullDepositInfoUpdate(), which increments module nonce.
-            expectedModuleScratchNonceFromGates = vm.parseJsonAddressArray(config, ".CuratedGates").length;
-
-            // Each registered weight boost provider also requests full update and contributes one nonce.
-            expectedModuleScratchNonceFromWeightBoostProviders = metaRegistry.getWeightBoostProviders().length;
-
-            // Each async weight boost provider config change also requests full update.
-            string memory configChangesKey = ".CuratedDeployParams.weightBoostProviderConfigChangesCount";
-            if (vm.keyExistsJson(config, configChangesKey)) {
-                expectedModuleScratchNonceFromWeightBoostProviderConfigChanges = vm.parseJsonUint(
-                    config,
-                    configChangesKey
-                );
-            }
-
-            expectedModuleScratchNonce =
-                expectedModuleScratchNonceFromGates +
-                expectedModuleScratchNonceFromWeightBoostProviders +
-                expectedModuleScratchNonceFromWeightBoostProviderConfigChanges;
-        }
     }
 }
 
@@ -74,7 +47,7 @@ contract ModuleDeploymentTest is DeploymentBaseTest {
     function test_state_scratch_onlyFull() public view {
         assertTrue(module.isPaused());
         assertEq(module.getNodeOperatorsCount(), 0);
-        assertEq(module.getNonce(), expectedModuleScratchNonce);
+        assertEq(module.getNonce(), 0);
     }
 
     function test_state_afterVote() public view {

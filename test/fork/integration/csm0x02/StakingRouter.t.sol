@@ -172,10 +172,9 @@ contract StakingRouterIntegrationTestCSM0x02 is StakingRouterIntegrationTestBase
             topUpLimits[i] = (i == checkedAt) ? TopUpQueueOps.TOP_UP_STEP : 1 ether;
         }
 
-        uint256 budget = _getExpectedRouterTopUpAmount();
         vm.recordLogs();
         vm.prank(address(stakingRouter));
-        module.allocateDeposits(budget, keyIdxs, noIds, topUpLimits);
+        module.allocateDeposits(KEY_BALANCE_CAP, keyIdxs, noIds, topUpLimits);
 
         assertEq(_countKeyAllocatedBalanceChangedEvents(), 0);
         assertEq(module.getKeyAllocatedBalances(noIds[checkedAt], keyIdxs[checkedAt], 1)[0], keyAllocatedBalanceBefore);
@@ -197,10 +196,9 @@ contract StakingRouterIntegrationTestCSM0x02 is StakingRouterIntegrationTestBase
             topUpLimits[i] = (i == checkedAt) ? remainingCapacity : 1 ether;
         }
 
-        uint256 budget = _getExpectedRouterTopUpAmount();
         vm.recordLogs();
         vm.prank(address(stakingRouter));
-        module.allocateDeposits(budget, keyIdxs, noIds, topUpLimits);
+        module.allocateDeposits(KEY_BALANCE_CAP, keyIdxs, noIds, topUpLimits);
 
         assertEq(_countKeyAllocatedBalanceChangedEvents(), 1);
         assertEq(
@@ -245,9 +243,8 @@ contract StakingRouterIntegrationTestCSM0x02 is StakingRouterIntegrationTestBase
         uint256 remaining = _remainingTopUpCapacity(noId, keyIndex);
         uint256 limit = topUpLimit < remaining ? topUpLimit : remaining;
 
-        uint256 budget = _getExpectedRouterTopUpAmount();
         vm.prank(address(stakingRouter));
-        module.allocateDeposits(budget, UintArr(keyIndex), UintArr(noId), UintArr(limit));
+        module.allocateDeposits(KEY_BALANCE_CAP, UintArr(keyIndex), UintArr(noId), UintArr(limit));
     }
 
     function _countKeyAllocatedBalanceChangedEvents() internal returns (uint256 count) {

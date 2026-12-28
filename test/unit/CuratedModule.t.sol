@@ -2290,7 +2290,17 @@ contract CuratedGetTopUpCapacity is CuratedCommon {
         assertEq(cm.getTopUpCapacity(), 3 * KEY_CAPACITY);
 
         vm.store(address(module), INITIALIZABLE_STORAGE, bytes32(uint256(module.getInitializedVersion() - 1)));
+        uint256 nonce = module.getNonce();
+        vm.expectEmit(address(module));
+        emit IBaseModule.FullDepositInfoUpdateRequested();
         cm.finalizeUpgradeV3();
+
+        // Deposits and top-ups are on hold until the batch update.
+        assertEq(module.getNodeOperatorDepositInfoToUpdateCount(), 2);
+        assertEq(module.getNonce(), nonce + 1);
+        assertEq(cm.getTopUpCapacity(), 0);
+
+        module.batchDepositInfoUpdate(2);
         _assertCapacity(2 * KEY_CAPACITY);
     }
 
@@ -3745,6 +3755,35 @@ contract CuratedMisc is ModuleMisc, CuratedCommon {
 
         assertEq(module.getNodeOperatorDepositInfoToUpdateCount(), 1);
         assertEq(nonceAfter, nonceBefore + 1);
+    }
+
+    function test_requestFullDepositInfoUpdate_noopWhenRequested() public {
+        createNodeOperator(1);
+        vm.startPrank(address(accounting));
+        module.requestFullDepositInfoUpdate();
+
+        uint256 nonceBefore = module.getNonce();
+        vm.recordLogs();
+        module.requestFullDepositInfoUpdate();
+        vm.stopPrank();
+
+        assertEq(vm.getRecordedLogs().length, 0);
+        assertEq(module.getNonce(), nonceBefore);
+        assertEq(module.getNodeOperatorDepositInfoToUpdateCount(), 1);
+    }
+
+    function test_requestFullDepositInfoUpdate_restartsPartialUpdate() public {
+        createNodeOperator(1);
+        createNodeOperator(1);
+        vm.startPrank(address(accounting));
+        module.requestFullDepositInfoUpdate();
+        module.batchDepositInfoUpdate(1);
+        assertEq(module.getNodeOperatorDepositInfoToUpdateCount(), 1);
+
+        module.requestFullDepositInfoUpdate();
+        vm.stopPrank();
+
+        assertEq(module.getNodeOperatorDepositInfoToUpdateCount(), 2);
     }
 
     function test_requestFullDepositInfoUpdate_revertWhen_SenderIsNotEligible() public {

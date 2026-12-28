@@ -623,7 +623,7 @@
   "ParametersRegistryImpl": "0x4F5C45d88Fa9fFd409b5a6D933BC41256a893cfb",
   "ValidatorStrikes": "0x4c427Ec826F403339719C0FABfb3209e80939eA6",
   "ValidatorStrikesImpl": "0xc6215d060F26e1F6F34d53d09C626e46bf4a46A3",
-  "Verifier": "0xd82f10880590dc6C67D1e84098357DBbc88058EA",
+  "Verifier": "0x0D350E8223604896581F58f1d51927911C9818F3",
   "git-ref": "aef05f5af13e4065cef795cf4ff954c0a7072a7e",
   "ExternalLibraries": {
     "AssetRecovererLib": "0x37aDa408AE3c3992953688e2CCb9eE7a3dfdA902",
