@@ -31,6 +31,8 @@ disable_code_size_limit := if env("DISABLE_CODE_SIZE_LIMIT", "") != "" { "--disa
 anvil_hardfork := "--hardfork amsterdam"
 local_artifacts_dir := "./artifacts/local" / chain
 votes_dir := env("VOTES_DIR", "./artifacts" / chain / "votes")
+# Gas limit of the Dual Governance execute transaction; set so cast skips estimating it.
+dg_execute_gas_limit := env("DG_EXECUTE_GAS_LIMIT", "100000000")
 
 # Shared deployment helpers
 _assert-clean-workspace:
@@ -288,6 +290,82 @@ test-integration-fork *args:
 # One thread, as concurrent reads of past blocks through anvil are flaky.
 test-votes *args:
     VOTES_DIR={{votes_dir}} forge test --match-path 'test/fork/votes/**' --threads 1 -vvv {{args}}
+
+# Deploy the Phase-2 upgrade of every module into a fresh copy of the chain artifacts on the local fork
+deploy-phase2-upgrade *args: _local-artifacts
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    for module in csm csm0x02 curated; do
+        just _deploy-phase2-upgrade "${module}" {{anvil_rpc_url}} {{local_artifacts_dir}} --broadcast {{args}}
+    done
+
+# Deploy the Phase-2 upgrade on a local fork, simulate the pending votes and run their tests for every module
+test-phase2-upgrade-local *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    eval "$(just _fork-up-and-down)"
+
+    just deploy-phase2-upgrade --silent --private-key="$(just _local-private-key)" {{disable_code_size_limit}}
+    export VOTES_DIR={{local_artifacts_dir}}/votes
+    export RPC_URL={{anvil_rpc_url}}
+    export VOTE_PREV_BLOCK="$(cast block-number --rpc-url "$RPC_URL")"
+    just vote-pending
+    for module in csm csm0x02 curated; do
+        DEPLOY_CONFIG={{local_artifacts_dir}}/"${module}"/$(just _phase2-upgrade-config-name "${module}") \
+            just test-votes {{args}}
+    done
+
+# Execute the pending votes as one Dual Governance proposal on the local fork and print the gas of its execution
+vote-pending-dg:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    rpc={{anvil_rpc_url}}
+    proposal={{local_artifacts_dir}}/dg-proposal.json
+    VOTES_DIR={{votes_dir}} PROPOSAL_FILE="${proposal}" \
+        forge script SimulateVote --sig="writeDualGovernanceProposal()" --rpc-url "${rpc}" --silent
+    timelock=$(jq -r .timelock "${proposal}")
+    governance=$(jq -r .governance "${proposal}")
+
+    cast rpc --rpc-url "${rpc}" anvil_impersonateAccount "${governance}" > /dev/null
+    cast rpc --rpc-url "${rpc}" anvil_setBalance "${governance}" 0xDE0B6B3A7640000 > /dev/null
+    cast send --rpc-url "${rpc}" --unlocked --from "${governance}" "${timelock}" "$(jq -r .submitCalldata "${proposal}")" > /dev/null
+    id=$(cast call --rpc-url "${rpc}" "${timelock}" "getProposalsCount()(uint256)")
+    cast rpc --rpc-url "${rpc}" evm_increaseTime "$(jq -r .afterSubmitDelay "${proposal}")" > /dev/null
+    cast rpc --rpc-url "${rpc}" evm_mine > /dev/null
+    cast send --rpc-url "${rpc}" --unlocked --from "${governance}" "${timelock}" "schedule(uint256)" "${id}" > /dev/null
+    cast rpc --rpc-url "${rpc}" anvil_stopImpersonatingAccount "${governance}" > /dev/null
+    cast rpc --rpc-url "${rpc}" evm_increaseTime "$(jq -r .afterScheduleDelay "${proposal}")" > /dev/null
+    cast rpc --rpc-url "${rpc}" evm_mine > /dev/null
+
+    receipt=$(cast send --rpc-url "${rpc}" --private-key "$(just _local-private-key)" --json \
+        --gas-limit {{dg_execute_gas_limit}} --timeout 900 "${timelock}" "execute(uint256)" "${id}")
+    receipt=$(jq '.data // .' <<< "${receipt}")
+    echo "Proposal ${id}: $(jq -r .stepsCount "${proposal}") steps, status $(jq -r .status <<< "${receipt}"), gas used $(cast to-dec "$(jq -r .gasUsed <<< "${receipt}")")"
+
+# Deploy the Phase-2 upgrade on a local fork and execute it as one Dual Governance proposal, printing its gas
+gas-phase2-upgrade-local *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    eval "$(just _fork-up-and-down)"
+
+    just deploy-phase2-upgrade --silent --private-key="$(just _local-private-key)" {{disable_code_size_limit}} {{args}}
+    VOTES_DIR={{local_artifacts_dir}}/votes just vote-pending-dg
+
+_phase2-upgrade-config-name module:
+    @echo {{ if module == "csm" { "upgrade-v3-" + chain + ".json" } else { "deploy-" + chain + ".json" } }}
+
+_phase2-upgrade-script module:
+    @echo {{ if module == "csm" { "script/csm/DeployPhase2Upgrade" + chain_script_suffix + ".s.sol:DeployPhase2Upgrade" + chain_script_suffix } else if module == "csm0x02" { "script/csm0x02/DeployCSM0x02Phase2Upgrade" + chain_script_suffix + ".s.sol:DeployCSM0x02Phase2Upgrade" + chain_script_suffix } else { "script/curated/DeployPhase2Upgrade" + chain_script_suffix + ".s.sol:DeployPhase2Upgrade" + chain_script_suffix } }}
+
+_deploy-phase2-upgrade module rpc_url artifacts_dir *args:
+    DEPLOY_CONFIG={{artifacts_dir}}/{{module}}/$(just _phase2-upgrade-config-name {{module}}) \
+    VOTES_DIR={{artifacts_dir}}/votes \
+    forge script $(just _phase2-upgrade-script {{module}}) --sig="deployUpgrade(string)" \
+        --rpc-url {{rpc_url}} --slow {{args}} -- `git rev-parse HEAD`
 
 # Run tests for utility contracts
 test-utils *args:

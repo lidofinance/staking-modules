@@ -9,8 +9,6 @@ import { InvariantAsserts } from "../../../helpers/InvariantAsserts.sol";
 import { BeaconProofs } from "../../../helpers/BeaconProofs.sol";
 
 abstract contract ModuleTypeBase is DeploymentFixtures, Utilities, InvariantAsserts {
-    uint256 private constant MIN_STAKING_ROUTER_VERSION_WITHOUT_EXIT_HOOK = 5;
-
     IForkIntegrationHelpers internal integrationHelpers;
 
     /// @dev Proofs built by `test/helpers/*Proofs.sol` follow the interface of the Gloas verifiers and the Gloas state
@@ -34,10 +32,9 @@ abstract contract ModuleTypeBase is DeploymentFixtures, Utilities, InvariantAsse
     }
 
     function _skipOnLegacyRouter() internal {
-        vm.skip(
-            stakingRouter.getContractVersion() < MIN_STAKING_ROUTER_VERSION_WITHOUT_EXIT_HOOK,
-            "Requires StakingRouter without onValidatorExitTriggered module hook"
-        );
+        // The core upgrade keeps the contract version, but removes this getter together with the hook.
+        (bool legacy, ) = address(stakingRouter).staticcall(abi.encodeWithSignature("getMaxTopUpPerBlockGwei()"));
+        vm.skip(legacy, "Requires StakingRouter without onValidatorExitTriggered module hook");
     }
 }
 

@@ -347,11 +347,14 @@ contract DeploymentHelpers is Asserts {
         deploymentConfig.metaRegistryImpl = vm.parseJsonAddress(config, ".MetaRegistryImpl");
         vm.label(deploymentConfig.metaRegistryImpl, "metaRegistryImpl");
 
-        deploymentConfig.additionalBondRegistry = vm.parseJsonAddress(config, ".AdditionalBondRegistry");
-        vm.label(deploymentConfig.additionalBondRegistry, "additionalBondRegistry");
+        // Only the scratch deployment has all the weight boost providers.
+        if (vm.keyExistsJson(config, ".AdditionalBondRegistry")) {
+            deploymentConfig.additionalBondRegistry = vm.parseJsonAddress(config, ".AdditionalBondRegistry");
+            vm.label(deploymentConfig.additionalBondRegistry, "additionalBondRegistry");
 
-        deploymentConfig.additionalBondRegistryImpl = vm.parseJsonAddress(config, ".AdditionalBondRegistryImpl");
-        vm.label(deploymentConfig.additionalBondRegistryImpl, "additionalBondRegistryImpl");
+            deploymentConfig.additionalBondRegistryImpl = vm.parseJsonAddress(config, ".AdditionalBondRegistryImpl");
+            vm.label(deploymentConfig.additionalBondRegistryImpl, "additionalBondRegistryImpl");
+        }
 
         deploymentConfig.nodeOperatorStrikes = vm.parseJsonAddress(config, ".NodeOperatorStrikes");
         vm.label(deploymentConfig.nodeOperatorStrikes, "nodeOperatorStrikes");
@@ -359,23 +362,27 @@ contract DeploymentHelpers is Asserts {
         deploymentConfig.nodeOperatorStrikesImpl = vm.parseJsonAddress(config, ".NodeOperatorStrikesImpl");
         vm.label(deploymentConfig.nodeOperatorStrikesImpl, "nodeOperatorStrikesImpl");
 
-        deploymentConfig.ldoLockBoostProvider = vm.parseJsonAddress(config, ".LDOLockBoostProvider");
-        vm.label(deploymentConfig.ldoLockBoostProvider, "ldoLockBoostProvider");
+        if (vm.keyExistsJson(config, ".LDOLockBoostProvider")) {
+            deploymentConfig.ldoLockBoostProvider = vm.parseJsonAddress(config, ".LDOLockBoostProvider");
+            vm.label(deploymentConfig.ldoLockBoostProvider, "ldoLockBoostProvider");
 
-        deploymentConfig.ldoLockBoostProviderImpl = vm.parseJsonAddress(config, ".LDOLockBoostProviderImpl");
-        vm.label(deploymentConfig.ldoLockBoostProviderImpl, "ldoLockBoostProviderImpl");
+            deploymentConfig.ldoLockBoostProviderImpl = vm.parseJsonAddress(config, ".LDOLockBoostProviderImpl");
+            vm.label(deploymentConfig.ldoLockBoostProviderImpl, "ldoLockBoostProviderImpl");
 
-        deploymentConfig.ldoLockVaultImpl = vm.parseJsonAddress(config, ".LDOLockVaultImpl");
-        vm.label(deploymentConfig.ldoLockVaultImpl, "ldoLockVaultImpl");
+            deploymentConfig.ldoLockVaultImpl = vm.parseJsonAddress(config, ".LDOLockVaultImpl");
+            vm.label(deploymentConfig.ldoLockVaultImpl, "ldoLockVaultImpl");
 
-        deploymentConfig.ldoLockVaultBeacon = vm.parseJsonAddress(config, ".LDOLockVaultBeacon");
-        vm.label(deploymentConfig.ldoLockVaultBeacon, "ldoLockVaultBeacon");
+            deploymentConfig.ldoLockVaultBeacon = vm.parseJsonAddress(config, ".LDOLockVaultBeacon");
+            vm.label(deploymentConfig.ldoLockVaultBeacon, "ldoLockVaultBeacon");
+        }
 
-        deploymentConfig.customFeeRegistry = vm.parseJsonAddress(config, ".CustomFeeRegistry");
-        vm.label(deploymentConfig.customFeeRegistry, "customFeeRegistry");
+        if (vm.keyExistsJson(config, ".CustomFeeRegistry")) {
+            deploymentConfig.customFeeRegistry = vm.parseJsonAddress(config, ".CustomFeeRegistry");
+            vm.label(deploymentConfig.customFeeRegistry, "customFeeRegistry");
 
-        deploymentConfig.customFeeRegistryImpl = vm.parseJsonAddress(config, ".CustomFeeRegistryImpl");
-        vm.label(deploymentConfig.customFeeRegistryImpl, "customFeeRegistryImpl");
+            deploymentConfig.customFeeRegistryImpl = vm.parseJsonAddress(config, ".CustomFeeRegistryImpl");
+            vm.label(deploymentConfig.customFeeRegistryImpl, "customFeeRegistryImpl");
+        }
 
         if (vm.keyExistsJson(config, ".CuratedGateFactory")) {
             deploymentConfig.curatedGateFactory = vm.parseJsonAddress(config, ".CuratedGateFactory");
