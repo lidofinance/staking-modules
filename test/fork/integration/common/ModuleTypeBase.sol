@@ -26,6 +26,24 @@ abstract contract ModuleTypeBase is DeploymentFixtures, Utilities, InvariantAsse
         Env memory env = envVars();
         vm.createSelectFork(env.RPC_URL);
         initializeFromDeployment();
+        _restorePausedModule();
+    }
+
+    /// @dev The live module can be on pause, while the suites need a working one. A pause through CircuitBreaker also
+    ///      removes the pauser of the module, so register the pauser of Accounting for it again.
+    function _restorePausedModule() private {
+        if (module.isPaused()) {
+            address resumer = module.getRoleMember(module.RESUME_ROLE(), 0);
+            vm.prank(resumer);
+            module.resume();
+        }
+
+        if (circuitBreaker.getPauser(address(module)) == address(0)) {
+            address pauser = circuitBreaker.getPauser(address(accounting));
+            address admin = module.getRoleMember(module.DEFAULT_ADMIN_ROLE(), 0);
+            vm.prank(admin);
+            circuitBreaker.registerPauser(address(module), pauser);
+        }
     }
 }
 
